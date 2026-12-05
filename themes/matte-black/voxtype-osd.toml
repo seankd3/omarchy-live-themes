@@ -1,4 +1,4 @@
 # Matte Black's dictation popup. Voxtype's Quickshell OSD loads it from the
 # current theme, in the colours of its colors.toml.
 name = "matte-black"
-qml_entry = "voxtype-osd-matte-black.qml"
+qml_entry = "osd-matte-black/VoxtypeOsd.qml"

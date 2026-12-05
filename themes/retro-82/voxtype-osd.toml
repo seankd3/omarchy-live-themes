@@ -1,4 +1,4 @@
 # Retro 82's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "retro-82"
-qml_entry = "voxtype-osd-retro-82.qml"
+qml_entry = "osd-retro-82/VoxtypeOsd.qml"

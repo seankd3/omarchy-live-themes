@@ -204,9 +204,14 @@ if [[ -z $remove ]]; then
     fi
     python3 "$here/tools/theme-build.py" "$theme" >/dev/null
     python3 "$here/tools/folders.py" "$theme" >/dev/null
-    # A film's dictation popup builds on FilmOsd, which must sit beside it:
-    # Omarchy copies the theme on its own when it applies it.
-    [[ -f $theme/voxtype-osd.toml ]] && install -m 644 "$here/osd/FilmOsd.qml" "$theme/FilmOsd.qml"
+    # A film's dictation popup lives in its own osd-<slug>/ subdirectory so
+    # Qt's QQmlTypeLoader sees a fresh directory path on every theme switch
+    # inside ~/.local/state/omarchy/current/theme/ instead of hitting a stale
+    # directory cache ("File name case mismatch"). FilmOsd sits beside it.
+    if [[ -f $theme/voxtype-osd.toml && -d $theme/osd-$slug ]]; then
+      install -m 644 "$here/osd/FilmOsd.qml" "$theme/osd-$slug/FilmOsd.qml"
+      rm -f "$theme/FilmOsd.qml"
+    fi
     link "$theme" ~/.config/omarchy/themes/"$slug"
   done
 fi

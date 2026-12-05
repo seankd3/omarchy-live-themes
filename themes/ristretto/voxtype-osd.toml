@@ -1,4 +1,4 @@
 # Ristretto's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "ristretto"
-qml_entry = "voxtype-osd-ristretto.qml"
+qml_entry = "osd-ristretto/VoxtypeOsd.qml"

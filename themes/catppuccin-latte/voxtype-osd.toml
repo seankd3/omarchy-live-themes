@@ -1,4 +1,4 @@
 # Catppuccin Latte's dictation popup. Voxtype's Quickshell OSD loads it
 # from the current theme, in the colours of its colors.toml.
 name = "catppuccin-latte"
-qml_entry = "voxtype-osd-catppuccin-latte.qml"
+qml_entry = "osd-catppuccin-latte/VoxtypeOsd.qml"

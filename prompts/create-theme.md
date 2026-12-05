@@ -38,7 +38,7 @@ Steps:
    - Never call dFdx/dFdy/fwidth inside divergent branches; attenuate fine
      patterns with `spread` so frost never moires.
 4. Optional dictation popup: add themes/<slug>/voxtype-osd.toml and
-   voxtype-osd-<slug>.qml building on FilmOsd.qml.
+   osd-<slug>/VoxtypeOsd.qml building on FilmOsd.qml.
 5. Build and verify mathematically:
      tools/live-theme check themes/<slug>
      tools/live-theme build themes/<slug>

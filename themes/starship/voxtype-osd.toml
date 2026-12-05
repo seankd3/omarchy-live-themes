@@ -1,4 +1,4 @@
 # Starship's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "starship"
-qml_entry = "voxtype-osd-starship.qml"
+qml_entry = "osd-starship/VoxtypeOsd.qml"

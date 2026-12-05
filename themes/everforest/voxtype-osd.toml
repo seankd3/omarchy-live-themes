@@ -1,4 +1,4 @@
 # Everforest's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "everforest"
-qml_entry = "voxtype-osd-everforest.qml"
+qml_entry = "osd-everforest/VoxtypeOsd.qml"

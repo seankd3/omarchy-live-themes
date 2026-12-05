@@ -1,4 +1,4 @@
 # Miasma's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "miasma"
-qml_entry = "voxtype-osd-miasma.qml"
+qml_entry = "osd-miasma/VoxtypeOsd.qml"
