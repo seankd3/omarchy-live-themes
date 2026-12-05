@@ -39,11 +39,9 @@ bright_cyan = "#007399"
 bright_blue = "#1e66b5"
 bright_magenta = "#7c4ab8"
 
-# Clear frosted porcelain: half of a window's background is the studio's
-# light through a light frost, lifted in its own hue, so the silver and the
-# cyan ribbons glow through windows and the sidebar.
-glass = "0.48"
-frost = "2"
+# Solid opaque porcelain windows over the brushed Wii silver-gray studio
+# backdrop, matching the real Wii System Menu (film.lua, plugin/main.cpp).
+glass = "1"
 
 # Reaches furthest (contract.glsl, REACH): its lift's light, exp(-d / 120).
 reach = "600"
@@ -51,7 +49,7 @@ reach = "600"
 # Material tokens (tools/theme-build.py)
 radius = "14"
 control_shape = "pill"
-line = "accent"
+line = "foreground"
 line_width = "1"
 elevation = "bevel"
 label_font = "sans"

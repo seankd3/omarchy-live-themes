@@ -20,7 +20,6 @@ const vec3 WII_CYAN = vec3(0.080, 0.625, 0.865);
 const vec3 WII_GLOW = vec3(0.340, 0.825, 0.980);
 const vec3 BAR_GRAY = vec3(0.835, 0.880, 0.930);
 const vec2 LIGHT_DIR = vec2(-0.15, -0.989);
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 // A thin painted stroke `d` px away, `w` wide: 1 on the line.
 float stroke(float d, float w) {
@@ -112,24 +111,6 @@ vec3 forecastSky(vec2 px, float leanX, float ripple) {
     return col;
 }
 
-// The light the glass reads: each colour's chroma more than doubled in linear
-// light, then each colour darker than LIFT raised to it, smoothly, keeping
-// its hue and as much of its colour as the gamut allows, so the sky reads as
-// bright cerulean, the clouds as white, and the glass holds muted text at
-// 4.5:1 over all of it.
-const float LIFT = 0.44;
-vec3 frosted(vec3 c) {
-    vec3 l = c * c;
-    float y = dot(l, LUMA);
-    l = max(vec3(y) + (l - y) * 2.2, 0.0) + 0.002;
-    y = dot(l, LUMA);
-    float want = 0.5 * (y + LIFT + sqrt((y - LIFT) * (y - LIFT) + 0.0064));
-    vec3 s = l * (want / y);
-    float top = max(max(s.r, s.g), s.b);
-    s = mix(s, vec3(want), clamp((top - 1.0) / max(top - want, 1e-4), 0.0, 1.0));
-    return sqrt(s);
-}
-
 // One-shot answers to desktop impulses: x = porcelain lift, y = Wii cyan ink,
 // z = hairline catch. Calm at rest; pulses once on focus, open, close, land.
 vec3 answers(vec2 px) {
@@ -211,7 +192,8 @@ vec4 backdrop(vec2 px) {
 
     vec3 a = answers(px);
     float leanX = clamp(focusVelocity().x * 0.0005, -1.0, 1.0);
-    vec3 col = forecastSky(px, leanX, a.z);
+    vec3 studio = forecastSky(px, leanX, a.z);
+    vec3 col = studio;
 
     if (nearest > -1.0) {
         col = mix(col, PORCELAIN, near * 0.14 + lifted * 0.18);
@@ -241,13 +223,15 @@ vec4 backdrop(vec2 px) {
         col = mix(col, vec3(1.0), min(a.x + trail, 1.0) * 0.84);
     }
 
-    // Drawn coarse, the world is the glass's alone (its frost and the
-    // frames' sides): under each window a porcelain sheen and the focused
-    // one's cyan bloom ~34 px inside the rim; then all of it is lifted to
-    // the light the glass reads, so the sky glows through the pane in its
-    // own colour.
+    // Milk-white Wii acrylic glass: half porcelain, half the frosted studio,
+    // so the ribbons glow through the pane while ink keeps 15:1, and the
+    // focused cyan bloom bleeds gently ~36 px inside the glass rim.
+    if (inside > 0.0) {
+        vec3 milk = mix(studio, PORCELAIN, 0.56);
+        col = mix(col, milk, inside);
+    }
     int over = seen.over;
-    if (spread > 0.0 && over >= 0) {
+    if (over >= 0) {
         Window o = window(px, over);
         vec4 r = o.rect;
         float topSheen = exp(-max(px.y - r.y, 0.0) / 90.0);
@@ -259,7 +243,6 @@ vec4 backdrop(vec2 px) {
             col = mix(col, WII_GLOW, innerBloom * aWin);
         }
     }
-    if (spread > 0.0) col = frosted(col);
 
     // Top taskbar: glossy Wii porcelain-to-silver acrylic bevel with a crisp
     // pure-white lower specular lip above a machined silver-slate hairline.
