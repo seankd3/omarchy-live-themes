@@ -105,8 +105,11 @@ namespace {
     constexpr double PACED_RATE_AC      = 30.0; // Hz
     constexpr double PACED_RATE_BATTERY = 20.0; // Hz
     // The desktop is at rest once nothing in its scene has changed for this
-    // long, and no impulse or voice is alive.
+    // long, and no impulse or voice is alive; after IDLE_SETTLE with zero
+    // activity it holds still (0% idle GPU) until the next change, unless
+    // OMARCHY_CINEMA_CONTINUOUS=1 or a theme's rest_fps keeps it ticking.
     constexpr auto   REST_AFTER  = std::chrono::milliseconds(250);
+    constexpr auto   IDLE_SETTLE = std::chrono::seconds(3);
     // How often the power supply is read, at most.
     constexpr auto   POWER_EVERY = std::chrono::seconds(5);
     // The lettering is 16 by 6 cells; anything larger than this is not an
@@ -298,6 +301,10 @@ void main() {
         std::vector<GLuint>   textures, fbos;
         std::array<GLuint, 2> frostFbos{};
         GLuint                feed = 0;
+        // Logical-resolution backdrop cache for HiDPI (scale >= 1.5) when large
+        // unoccluded areas are damaged (e.g., empty desktop): cuts 4K shading 4x.
+        GLuint                hiTex = 0, hiFbo = 0;
+        std::array<int, 2>    hiSize{};
         Mat3x3              proj;
         uint64_t            feedUploaded = 0;
         uint32_t            feedCount = 0, feedPos = 0;
@@ -397,6 +404,10 @@ void main() {
         forgetLevels(coarse);
         if (coarse.feed)
             glDeleteTextures(1, &coarse.feed);
+        if (coarse.hiTex)
+            glDeleteTextures(1, &coarse.hiTex);
+        if (coarse.hiFbo)
+            glDeleteFramebuffers(1, &coarse.hiFbo);
         if (frosted) {
             const SGuest guest;
             glActiveTexture(GL_TEXTURE4);
@@ -1010,8 +1021,10 @@ void main() {
     void addImpulse(const Vector2D& at, float strength, int kind, const PHLWINDOW& window) {
         if (!answering())
             return;
+        const auto now = Clock::now();
+        g->changed     = now;
         g->impulses.push_back(
-            {.at = at, .start = Clock::now(), .strength = strength, .kind = kind, .window = window ? window->metadata().stableID() : 0});
+            {.at = at, .start = now, .strength = strength, .kind = kind, .window = window ? window->metadata().stableID() : 0});
         if (g->impulses.size() > IMPULSES)
             g->impulses.pop_front();
         g->impulseGeneration++;
@@ -1516,9 +1529,11 @@ void main() {
         if (g->agents && now - g->feedReceived > FEED_STALE)
             ownWords();
         const std::pair<float, bool> heard{voice ? g->voice : 0.F, g->agents};
-        if (heard != g->heard)
+        if (heard != g->heard) {
+            g->changed = now;
             for (const auto& monitor : State::monitorState()->monitors())
                 g_pHyprRenderer->damageMonitor(monitor);
+        }
         g->heard  = heard;
         auto ends = Clock::time_point::max();
         if (voice)
@@ -1651,7 +1666,15 @@ void main() {
             HyprlandAPI::addNotification(g->handle, "[backdrop] this Hyprland's window shader has changed shape; windows stay solid", CHyprColor{1.0, 0.6, 0.2, 1.0}, 10000);
             return "";
         }
-        const auto vec3 = [](const std::array<float, 3>& c) { return std::format("vec3({:.6f}, {:.6f}, {:.6f})", c[0], c[1], c[2]); };
+        const auto vec3   = [](const std::array<float, 3>& c) { return std::format("vec3({:.6f}, {:.6f}, {:.6f})", c[0], c[1], c[2]); };
+        const auto toLin  = [](float v) { return v <= 0.04045F ? v / 12.92F : std::pow((v + 0.055F) / 1.055F, 2.4F); };
+        const auto lumaOf = [&](const std::array<float, 3>& c) { return 0.2126F * toLin(c[0]) + 0.7152F * toLin(c[1]) + 0.0722F * toLin(c[2]); };
+        const auto toSrgb = [](float l) { return l <= 0.0031308F ? l * 12.92F : 1.055F * std::pow(l, 1.0F / 2.4F) - 0.055F; };
+        const float mLum  = lumaOf(g->muted);
+        const float bLum  = lumaOf(*g->shades[0]);
+        const float side  = mLum > bLum ? 1.0F : (mLum < bLum ? -1.0F : 0.0F);
+        const float limit = side > 0.0F ? (mLum + 0.05F) / 4.5F - 0.05F : 4.5F * (mLum + 0.05F) - 0.05F;
+        const float grey  = toSrgb(std::max(limit, 0.0F));
         std::string keys;
         for (const auto& c : g->shades)
             keys += (keys.empty() ? "" : ", ") + vec3(c.value_or(*g->shades[0]));
@@ -1660,8 +1683,10 @@ const vec3  CINEMA_BACKGROUNDS[{}] = vec3[]({});
 const float CINEMA_GLASS = {:.4f};
 const int   CINEMA_FROST_LEVEL = {}, CINEMA_FROST_DEEP_LEVEL = {};
 const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
+#define CINEMA_GREY {:.6f}
+const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
 )",
-                                      SHADES.size(), keys, glass, frostLevel(), frostLevel() + 1, vec3(*g->shades[0]), vec3(g->muted)) +
+                                      SHADES.size(), keys, glass, frostLevel(), frostLevel() + 1, vec3(*g->shades[0]), vec3(g->muted), grey, side, limit) +
                               DITHER + GLASS);
         source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor), cinemaCard);\n#endif\n\n");
         source = std::regex_replace(source, std::regex(R"(\w+\.a <= discardAlphaValue)"), "cinemaOwn <= discardAlphaValue");
@@ -1937,9 +1962,57 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             }
             // At full size over the damage Hyprland leaves it: all of it but
-            // what frosted windows cover (CGlassPass); never kept (a copy cost
-            // as much, specs/smoothness.md).
-            drawSquare(ctx, coarse, ctx.m_data.damage, set);
+            // what frosted/solid windows cover (CGlassPass). On HiDPI panels
+            // (scale >= 1.5, unrotated) where a large share of the backdrop is
+            // exposed (empty or sparse desktop), render once at logical 1:1
+            // resolution and linearly blit to avoid shading 4x redundant subpixels.
+            double damagedArea = 0.0;
+            ctx.m_data.damage.forEachRect([&](const auto& rect) { damagedArea += double(rect.x2 - rect.x1) * double(rect.y2 - rect.y1); });
+            const double screenArea = double(monitor->m_transformedSize.x) * double(monitor->m_transformedSize.y);
+            const bool   useLogical = monitor->m_scale >= 1.5F && monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && screenArea > 0.0 && damagedArea > screenArea * 0.30;
+            if (useLogical) {
+                const std::array<int, 2> want{std::max(1, int(std::round(monitor->m_size.x))), std::max(1, int(std::round(monitor->m_size.y)))};
+                GLint                    draw = 0, read = 0;
+                glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+                std::array<GLint, 4> viewport{};
+                glGetIntegerv(GL_VIEWPORT, viewport.data());
+                if (!coarse.hiTex || coarse.hiSize != want) {
+                    if (!coarse.hiTex)
+                        glGenTextures(1, &coarse.hiTex);
+                    if (!coarse.hiFbo)
+                        glGenFramebuffers(1, &coarse.hiFbo);
+                    glActiveTexture(GL_TEXTURE4);
+                    glBindTexture(GL_TEXTURE_2D, coarse.hiTex);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, want[0], want[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                    glBindFramebuffer(GL_FRAMEBUFFER, coarse.hiFbo);
+                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.hiTex, 0);
+                    coarse.hiSize = want;
+                }
+                g_pHyprOpenGL->disableScissor();
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.hiFbo);
+                glViewport(0, 0, want[0], want[1]);
+                prepare(coarse, false, [&] {
+                    setUniforms(gpu.backdrop, monitor, state.drawn, state.answered, proj, CBox{0, 0, monitor->m_size.x, monitor->m_size.y});
+                });
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, coarse.hiFbo);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+                glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+                const int pw = int(monitor->m_transformedSize.x), ph = int(monitor->m_transformedSize.y);
+                ctx.m_data.damage.forEachRect([&](const auto& rect) {
+                    g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
+                    glBlitFramebuffer(0, 0, want[0], want[1], 0, 0, pw, ph, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+                });
+                g_pHyprOpenGL->disableScissor();
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+            } else {
+                drawSquare(ctx, coarse, ctx.m_data.damage, set);
+            }
             return {};
         }
 
@@ -2146,6 +2219,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
         if (!g)
             return;
         g->settling = nullptr;
+        g->changed  = Clock::now();
         applyGlass();
         if (!answering())
             letGo();
@@ -2186,9 +2260,19 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
         return now - g->changed >= REST_AFTER && g->impulses.empty() && !voice;
     }
 
+    bool continuousMotion() {
+        static const bool always = [] {
+            const char* v = getenv("OMARCHY_CINEMA_CONTINUOUS");
+            return v && *v && std::string_view(v) != "0";
+        }();
+        return always;
+    }
+
     double targetRestRate(Clock::time_point now) {
         if (g->restRateOverride)
             return *g->restRateOverride;
+        if (!continuousMotion() && now - g->changed >= IDLE_SETTLE)
+            return 0.0;
         const double cap = onBattery(now) ? PACED_RATE_BATTERY : PACED_RATE_AC;
         return std::min(g->restRate, cap);
     }
