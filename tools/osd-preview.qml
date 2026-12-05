@@ -80,7 +80,7 @@ Window {
     Loader {
         id: film
         anchors.fill: parent
-        source: "file://" + win.themeDir + "/voxtype-osd-" + win.slug + ".qml"
+        source: "file://" + win.themeDir + "/osd-" + win.slug + "/VoxtypeOsd.qml"
         onLoaded: {
             item.theme = style;
             item.audio = audio;

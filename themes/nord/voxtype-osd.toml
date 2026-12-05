@@ -1,4 +1,4 @@
 # Nord's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "nord"
-qml_entry = "voxtype-osd-nord.qml"
+qml_entry = "osd-nord/VoxtypeOsd.qml"

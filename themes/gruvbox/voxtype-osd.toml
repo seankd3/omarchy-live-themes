@@ -1,4 +1,4 @@
 # Gruvbox's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "gruvbox"
-qml_entry = "voxtype-osd-gruvbox.qml"
+qml_entry = "osd-gruvbox/VoxtypeOsd.qml"

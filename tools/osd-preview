@@ -15,7 +15,7 @@ out=$here/scratch/preview
 backdrop=$out/$slug-windows-12.png
 [[ -f $backdrop ]] || uv run -q "$here/tools/preview.py" "$theme" 12 >/dev/null
 # The film's popup builds on FilmOsd, which ./install puts beside it.
-install -m 644 "$here/osd/FilmOsd.qml" "$theme/FilmOsd.qml"
+install -m 644 "$here/osd/FilmOsd.qml" "$theme/osd-$slug/FilmOsd.qml"
 
 for state in recording transcribing; do
   QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 \

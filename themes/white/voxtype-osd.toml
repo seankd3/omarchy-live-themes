@@ -1,4 +1,4 @@
 # White's dictation popup. Voxtype's Quickshell OSD loads it
 # from the current theme, in the colours of its colors.toml.
 name = "white"
-qml_entry = "voxtype-osd-white.qml"
+qml_entry = "osd-white/VoxtypeOsd.qml"

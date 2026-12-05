@@ -31,7 +31,7 @@ fi
 tree=$(mktemp -d)
 trap 'rm -rf "$tree"' EXIT
 git -C "$here" archive "$commit" "$src" | tar -x -C "$tree" --strip-components=2
-git -C "$here" cat-file -e "$commit:$src/voxtype-osd.toml" 2>/dev/null && git -C "$here" show "$commit:osd/FilmOsd.qml" >"$tree/FilmOsd.qml"
+git -C "$here" cat-file -e "$commit:$src/voxtype-osd.toml" 2>/dev/null && [[ -d $tree/osd-$slug ]] && git -C "$here" show "$commit:osd/FilmOsd.qml" >"$tree/osd-$slug/FilmOsd.qml"
 python3 "$here/tools/theme-build.py" "$tree" >/dev/null
 git -C "$here" show "$commit:tools/folders.py" | python3 - "$tree" "$slug" >/dev/null
 git -C "$here" show "$commit:LICENSE" >"$tree/LICENSE"

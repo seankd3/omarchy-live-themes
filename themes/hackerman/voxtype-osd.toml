@@ -1,4 +1,4 @@
 # Hackerman's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "hackerman"
-qml_entry = "voxtype-osd-hackerman.qml"
+qml_entry = "osd-hackerman/VoxtypeOsd.qml"

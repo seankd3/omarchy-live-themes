@@ -1,4 +1,4 @@
 # Lupine's dictation popup. Voxtype's Quickshell OSD loads it
 # from the current theme, in the colours of its colors.toml.
 name = "lupine"
-qml_entry = "voxtype-osd-lupine.qml"
+qml_entry = "osd-lupine/VoxtypeOsd.qml"

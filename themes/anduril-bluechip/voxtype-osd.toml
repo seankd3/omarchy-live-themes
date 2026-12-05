@@ -1,4 +1,4 @@
 # Anduril Bluechip's dictation popup. Voxtype's Quickshell OSD loads it from
 # the current theme, in the colours of its colors.toml.
 name = "anduril-bluechip"
-qml_entry = "voxtype-osd-anduril-bluechip.qml"
+qml_entry = "osd-anduril-bluechip/VoxtypeOsd.qml"

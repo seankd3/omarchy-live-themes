@@ -1,4 +1,4 @@
 # Evangelion's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "evangelion"
-qml_entry = "voxtype-osd-evangelion.qml"
+qml_entry = "osd-evangelion/VoxtypeOsd.qml"

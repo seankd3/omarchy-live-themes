@@ -1,4 +1,4 @@
 # Kanagawa's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "kanagawa"
-qml_entry = "voxtype-osd-kanagawa.qml"
+qml_entry = "osd-kanagawa/VoxtypeOsd.qml"

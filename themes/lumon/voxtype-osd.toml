@@ -1,4 +1,4 @@
 # Lumon's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "lumon"
-qml_entry = "voxtype-osd-lumon.qml"
+qml_entry = "osd-lumon/VoxtypeOsd.qml"

@@ -1,4 +1,4 @@
 # Flexoki Light's dictation popup. Voxtype's Quickshell OSD loads it
 # from the current theme, in the colours of its colors.toml.
 name = "flexoki-light"
-qml_entry = "voxtype-osd-flexoki-light.qml"
+qml_entry = "osd-flexoki-light/VoxtypeOsd.qml"

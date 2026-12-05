@@ -1,5 +1,5 @@
 // A film theme's dictation popup. Voxtype's Quickshell OSD loads the theme's
-// voxtype-osd-<film>.qml, which is one of these with the film's drawing in
+// osd-<film>/VoxtypeOsd.qml, which is one of these with the film's drawing in
 // `draw`; this holds what every film needs: where the popup sits, the voice
 // over the last second, a clock, and a canvas redrawn each frame it shows.
 // ./install copies it into each film theme, beside the file that uses it.

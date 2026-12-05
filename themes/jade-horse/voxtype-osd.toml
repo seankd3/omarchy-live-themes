@@ -1,4 +1,4 @@
 # Jade Horse's dictation popup. Voxtype's Quickshell OSD loads it from the current
 # theme, in the colours of its colors.toml.
 name = "jade-horse"
-qml_entry = "voxtype-osd-jade-horse.qml"
+qml_entry = "osd-jade-horse/VoxtypeOsd.qml"

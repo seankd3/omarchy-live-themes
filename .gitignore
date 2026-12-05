@@ -3,6 +3,7 @@ plugin/build/
 themes/*/icons/
 themes/*/icons.theme
 themes/*/FilmOsd.qml
+themes/*/osd-*/FilmOsd.qml
 themes/*/theme.json
 themes/*/theme.css
 themes/*/t3code.json

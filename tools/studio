@@ -279,8 +279,9 @@ def save_and_build(slug, colors, scenes=None):
     if folders_py.is_file():
         subprocess.run([sys.executable, str(folders_py), str(theme_dir)], check=False, capture_output=True)
     osd_qml = ROOT / "osd/FilmOsd.qml"
-    if (theme_dir / "voxtype-osd.toml").is_file() and osd_qml.is_file():
-        shutil.copy2(osd_qml, theme_dir / "FilmOsd.qml")
+    osd_dir = theme_dir / f"osd-{theme_dir.name}"
+    if (theme_dir / "voxtype-osd.toml").is_file() and osd_dir.is_dir() and osd_qml.is_file():
+        shutil.copy2(osd_qml, osd_dir / "FilmOsd.qml")
 
     problems = TB.verify_theme(theme_dir)
     shader_errors = []

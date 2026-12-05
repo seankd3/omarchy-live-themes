@@ -1,4 +1,4 @@
 # Rosé Pine's dictation popup. Voxtype's Quickshell OSD loads it
 # from the current theme, in the colours of its colors.toml.
 name = "rose-pine"
-qml_entry = "voxtype-osd-rose-pine.qml"
+qml_entry = "osd-rose-pine/VoxtypeOsd.qml"
