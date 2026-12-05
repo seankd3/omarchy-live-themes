@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+"""Local visual Theme Studio for Omarchy Live Themes.
+
+Serves a browser-based visual theme editor with a real-time WebGL2 desktop
+preview (reusing play/scene.js and plugin/*.glsl), visual color/glass/frost/
+material pickers, live WCAG contrast & glass-gap checks (tools/theme-build.py),
+shader editing, theme creation/cloning, and 1-click live desktop apply.
+
+    tools/studio [--port 4173] [--no-open]
+    tools/live-theme studio
+"""
+
+import argparse
+import base64
+import importlib.util
+import json
+import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+THEMES_DIR = ROOT / "themes"
+STUDIO_DIR = ROOT / "studio"
+STOCK_THEMES = Path("/usr/share/omarchy/themes")
+STATE_THEME_NAME = Path.home() / ".local/state/omarchy/current/theme.name"
+USER_THEMES_DIR = Path.home() / ".config/omarchy/themes"
+FOOT_HOOK = Path.home() / ".config/omarchy/hooks/theme-set.d/omarchy-cinema-foot"
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+COLOR_KEY_ORDER = [
+    ("Mode", ["mode"]),
+    ("Accent & Selection", ["accent", "selection", "muted"]),
+    ("Surfaces (Glass Layers)", ["background", "dark_background", "darker_background", "lighter_background"]),
+    ("Ink", ["foreground", "dark_foreground", "light_foreground", "bright_foreground"]),
+    ("Window Borders", ["active_border_color", "active_tab_background", "hyprland_active_border", "hyprland_inactive_border"]),
+    ("Semantic & ANSI", ["red", "yellow", "orange", "green", "cyan", "blue", "magenta", "brown"]),
+    ("Bright ANSI", ["bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta"]),
+    ("Glass & Motion", ["glass", "frost", "reach"]),
+    ("Material Tokens", ["radius", "control_shape", "line", "line_width", "elevation", "label_font", "label_case", "label_tracking", "label_weight", "alert", "motion"]),
+]
+KNOWN_KEYS = {k for _, keys in COLOR_KEY_ORDER for k in keys}
+
+
+def load_theme_builder():
+    spec = importlib.util.spec_from_file_location("theme_build", ROOT / "tools/theme-build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+TB = load_theme_builder()
+
+
+def contract_version():
+    header = (ROOT / "plugin/contract.glsl").read_text().splitlines()
+    for line in header[:5]:
+        m = re.match(r"^// omarchy-cinema contract ([1-9][0-9]*)$", line.strip())
+        if m:
+            return m.group(1)
+    return "17"
+
+
+def active_theme_slug():
+    try:
+        return STATE_THEME_NAME.read_text().strip()
+    except OSError:
+        return ""
+
+
+def parse_colors_toml(text):
+    raw = {}
+    for line in text.splitlines():
+        m = re.match(r'^\s*([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"', line)
+        if m:
+            raw[m.group(1)] = m.group(2)
+    return raw
+
+
+def serialize_colors_toml(existing_text, colors):
+    """Updates existing colors.toml preserving comments/order where possible,
+    appending any newly set keys and removing keys explicitly cleared to empty."""
+    remaining = {k: str(v) for k, v in colors.items() if v is not None and str(v) != ""}
+    out = []
+    seen = set()
+    if existing_text:
+        for line in existing_text.splitlines():
+            m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)"([^"]*)"(.*)$', line)
+            if m:
+                indent, key, eq, _old, tail = m.groups()
+                seen.add(key)
+                if key in remaining:
+                    val = remaining.pop(key).replace('"', '\\"')
+                    out.append(f'{indent}{key}{eq}"{val}"{tail}')
+                # If key was cleared (e.g. frost removed when glass=1), drop the line.
+                continue
+            out.append(line)
+        if remaining:
+            if out and out[-1].strip() != "":
+                out.append("")
+            for _, keys in COLOR_KEY_ORDER:
+                for key in keys:
+                    if key in remaining:
+                        val = remaining.pop(key).replace('"', '\\"')
+                        out.append(f'{key} = "{val}"')
+            for key, val in sorted(remaining.items()):
+                out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
+        return "\n".join(out).rstrip() + "\n"
+
+    # Fresh canonical colors.toml for newly created themes.
+    for _, keys in COLOR_KEY_ORDER:
+        section = []
+        for key in keys:
+            if key in remaining:
+                val = remaining.pop(key).replace('"', '\\"')
+                section.append(f'{key} = "{val}"')
+        if section:
+            if out:
+                out.append("")
+            out.extend(section)
+    for key, val in sorted(remaining.items()):
+        out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
+    return "\n".join(out) + "\n"
+
+
+def theme_wallpapers(theme_dir):
+    found = []
+    seen = set()
+    for base in (theme_dir / "backgrounds", STOCK_THEMES / theme_dir.name / "backgrounds"):
+        if not base.is_dir():
+            continue
+        for p in sorted(base.iterdir()):
+            if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.name != "omarchy.webp" and p.name not in seen:
+                seen.add(p.name)
+                found.append(p.name)
+    return found
+
+
+def theme_scenes(theme_dir):
+    scenes = {}
+    main_frag = theme_dir / "backdrop.frag"
+    if main_frag.is_file():
+        scenes["backdrop.frag"] = main_frag.read_text()
+    bg_dir = theme_dir / "backgrounds"
+    if bg_dir.is_dir():
+        for p in sorted(bg_dir.glob("*.frag")):
+            scenes[f"backgrounds/{p.name}"] = p.read_text()
+    return scenes
+
+
+def build_theme_dir(theme_dir):
+    _, files = TB.generate_files(theme_dir)
+    stock = STOCK_THEMES / theme_dir.resolve().name
+    for name, stock_wins in TB.TARGETS:
+        if stock_wins and (stock / name).is_file():
+            files.pop(name, None)
+            (theme_dir / name).unlink(missing_ok=True)
+    for name, content in files.items():
+        TB.write_atomic(theme_dir / name, content)
+    return list(files.keys())
+
+
+def compute_preview(slug, colors):
+    contract, flat = TB.resolve_material(colors, slug)
+    theme_css = TB.render_template("theme.css.tpl", flat)
+    glasses = (contract["glass"]["base"], contract["glass"]["raised"], contract["glass"]["sunken"], contract["glass"]["deep"])
+    surfaces = (contract["surface"]["base"], contract["surface"]["hover"], contract["surface"]["selected"], contract["surface"]["muted"], contract["surface"]["overlay"])
+    text_base = contract["text"]["base"]
+    text_muted = contract["text"]["muted"]
+    min_fg_glass = min(TB.contrast(text_base, g) for g in glasses)
+    min_muted_glass = min(TB.contrast(text_muted, g) for g in glasses)
+    accent_contrast = TB.contrast(contract["text"]["onAccent"], contract["accent"]["fill"])
+    min_surface_gap = min(TB.glass_gap(s, glasses) for s in surfaces)
+    focus_contrast = TB.contrast(contract["focus"], contract["glass"]["base"])
+    return {
+        "contract": contract,
+        "flat": flat,
+        "themeCss": theme_css,
+        "metrics": {
+            "fgOnGlass": round(min_fg_glass, 2),
+            "mutedOnGlass": round(min_muted_glass, 2),
+            "onAccent": round(accent_contrast, 2),
+            "focusOnGlass": round(focus_contrast, 2),
+            "minGlassGap": int(min_surface_gap),
+        },
+    }
+
+
+def list_themes():
+    active = active_theme_slug()
+    items = []
+    for d in sorted(THEMES_DIR.iterdir()):
+        if not d.is_dir() or not (d / "colors.toml").is_file() or not (d / "backdrop.frag").is_file():
+            continue
+        raw = parse_colors_toml((d / "colors.toml").read_text())
+        bg = raw.get("background", "#0a0d12")
+        accent = raw.get("accent", "#39c8ff")
+        fg = raw.get("foreground", "#ffffff")
+        mode = raw.get("mode", "dark")
+        glass = float(raw.get("glass", "0.85") or "0.85")
+        frost = raw.get("frost", "3")
+        is_showcase = not (STOCK_THEMES / d.name).is_dir()
+        items.append({
+            "slug": d.name,
+            "displayName": d.name.replace("-", " ").title(),
+            "mode": mode,
+            "background": bg,
+            "accent": accent,
+            "foreground": fg,
+            "glass": glass,
+            "frost": frost,
+            "showcase": is_showcase,
+            "active": d.name == active,
+            "hasPreview": (d / "preview.png").is_file(),
+        })
+    items.sort(key=lambda x: (not x["showcase"], x["slug"]))
+    return items
+
+
+def read_theme_payload(slug):
+    theme_dir = THEMES_DIR / slug
+    if not (theme_dir / "colors.toml").is_file():
+        return None
+    colors_text = (theme_dir / "colors.toml").read_text()
+    colors = parse_colors_toml(colors_text)
+    scenes = theme_scenes(theme_dir)
+    preview = compute_preview(slug, colors)
+    problems = []
+    try:
+        problems = TB.verify_theme(theme_dir)
+    except Exception as e:
+        problems = [str(e)]
+    return {
+        "slug": slug,
+        "displayName": slug.replace("-", " ").title(),
+        "active": slug == active_theme_slug(),
+        "colors": colors,
+        "colorsToml": colors_text,
+        "scenes": scenes,
+        "wallpapers": theme_wallpapers(theme_dir),
+        "hasGlyphs": (theme_dir / "glyphs.png").is_file(),
+        "contract": preview["contract"],
+        "flat": preview["flat"],
+        "themeCss": preview["themeCss"],
+        "metrics": preview["metrics"],
+        "problems": problems,
+    }
+
+
+def save_and_build(slug, colors, scenes=None):
+    theme_dir = THEMES_DIR / slug
+    if not theme_dir.is_dir():
+        raise ValueError(f"Theme '{slug}' does not exist")
+    toml_path = theme_dir / "colors.toml"
+    existing = toml_path.read_text() if toml_path.is_file() else ""
+    toml_path.write_text(serialize_colors_toml(existing, colors))
+
+    if isinstance(scenes, dict):
+        for rel, src in scenes.items():
+            if rel == "backdrop.frag":
+                target = theme_dir / "backdrop.frag"
+            elif rel.startswith("backgrounds/") and rel.endswith(".frag") and "/" not in rel[len("backgrounds/"):]:
+                target = theme_dir / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+            else:
+                continue
+            target.write_text(src)
+
+    # Rebuild derived app themes and folder icons.
+    written = build_theme_dir(theme_dir)
+    folders_py = ROOT / "tools/folders.py"
+    if folders_py.is_file():
+        subprocess.run([sys.executable, str(folders_py), str(theme_dir)], check=False, capture_output=True)
+    osd_qml = ROOT / "osd/FilmOsd.qml"
+    if (theme_dir / "voxtype-osd.toml").is_file() and osd_qml.is_file():
+        shutil.copy2(osd_qml, theme_dir / "FilmOsd.qml")
+
+    problems = TB.verify_theme(theme_dir)
+    shader_errors = []
+    check_film = ROOT / "tools/check-film"
+    if check_film.is_file() and shutil.which("glslangValidator"):
+        res = subprocess.run([str(check_film), str(theme_dir)], capture_output=True, text=True)
+        if res.returncode != 0:
+            shader_errors = [line for line in (res.stderr + "\n" + res.stdout).splitlines() if line.strip()]
+
+    return {
+        "ok": not problems and not shader_errors,
+        "written": written,
+        "problems": problems,
+        "shaderErrors": shader_errors,
+        "theme": read_theme_payload(slug),
+    }
+
+
+def apply_live(slug):
+    theme_dir = THEMES_DIR / slug
+    if not theme_dir.is_dir():
+        raise ValueError(f"Theme '{slug}' does not exist")
+    USER_THEMES_DIR.mkdir(parents=True, exist_ok=True)
+    link = USER_THEMES_DIR / slug
+    if link.is_symlink() or not link.exists():
+        link.unlink(missing_ok=True)
+        link.symlink_to(theme_dir)
+
+    # Ensure film.lua installed beside backdrop.so stays in sync when running from a checkout.
+    installed_film = Path.home() / ".local/lib/omarchy-cinema/film.lua"
+    if installed_film.parent.is_dir() and (ROOT / "film.lua").is_file():
+        try:
+            shutil.copy2(ROOT / "film.lua", installed_film)
+        except OSError:
+            pass
+
+    if active_theme_slug() == slug and shutil.which("omarchy-theme-refresh"):
+        res = subprocess.run(["omarchy-theme-refresh"], capture_output=True, text=True)
+    elif shutil.which("omarchy-theme-set"):
+        res = subprocess.run(["omarchy-theme-set", slug], capture_output=True, text=True)
+    else:
+        return {"ok": False, "error": "omarchy-theme-set is not installed on PATH"}
+
+    if FOOT_HOOK.is_file():
+        subprocess.run(["bash", str(FOOT_HOOK)], capture_output=True, text=True)
+    return {
+        "ok": res.returncode == 0,
+        "stdout": res.stdout.strip(),
+        "stderr": res.stderr.strip(),
+        "active": active_theme_slug(),
+    }
+
+
+def starter_shader(slug, preset):
+    ver = contract_version()
+    title = slug.replace("-", " ").title()
+    if preset == "grid":
+        return f"""// omarchy-cinema contract {ver}
+// {title}: perspective light grid under a calm horizon with focus rims.
+
+vec2 floorAt(vec2 px, float horizon) {{
+    float dy = max(px.y - horizon, 0.5);
+    float depth = 140.0 * resolution.y / dy;
+    float x = (px.x - resolution.x * 0.5) * depth / resolution.y;
+    return vec2(x, depth + cycle(16.0) * 320.0);
+}}
+
+vec4 backdrop(vec2 px) {{
+    float horizon = resolution.y * 0.40;
+    vec3 col = background;
+    vec3 light = vec3(0.0);
+    Seen seen = UNSEEN;
+    float near = 0.0;
+    uint left = windowsAt(px);
+    for (int i = -1; next(left, i);) {{
+        Window w = window(px, i);
+        see(seen, w);
+        near += exp(-max(w.d, 0.0) / 90.0);
+    }}
+    near = clamp(near, 0.0, 1.0);
+    vec2 world = floorAt(px, horizon);
+    vec2 unit = fwidth(px.x) / max(fwidth(world), vec2(1e-4));
+    if (px.y > horizon) {{
+        vec2 cells = 40.0 * unit;
+        float gx = 1.0 - smoothstep(0.0, 1.1 / cells.x, abs(fract(world.x / 40.0 + 0.5) - 0.5));
+        float gy = 1.0 - smoothstep(0.0, 1.1 / cells.y, abs(fract(world.y / 40.0 + 0.5) - 0.5));
+        float fade = exp(-(world.y - cycle(16.0) * 320.0 + 160.0) / 2400.0);
+        light += accent * max(gx, gy) * fade * (0.35 + 0.85 * near);
+    }} else {{
+        float above = horizon - px.y;
+        light += accent * 0.22 * exp(-above / (52.0 + 30.0 * voice)) * (1.0 + 0.6 * voice);
+    }}
+    float below;
+    if (atBar(px, below)) {{
+        light += accent * glowLine(abs(below), 1.2, vec2(0.25, 5.0)) * 0.55;
+    }}
+    return vec4(col + (1.0 - exp(-light * 1.3)), 1.0);
+}}
+"""
+    if preset == "studio":
+        return f"""// omarchy-cinema contract {ver}
+// {title}: calm brushed studio surface with slow curved light ribbons and soft shadows.
+
+vec4 backdrop(vec2 px) {{
+    vec2 uv = px / resolution;
+    Seen seen = UNSEEN;
+    float shadow = 0.0, focusRounding = 0.0;
+    uint left = windowsAt(px);
+    for (int i = -1; next(left, i);) {{
+        Window w = window(px, i);
+        see(seen, w);
+        shadow = max(shadow, windowShadow(px, w, vec2(0.0, 1.0), 12.0 + 20.0 * w.lift, 16.0 + 26.0 * w.lift));
+        if (w.i == focusedIndex) focusRounding = w.rounding;
+    }}
+    float w1 = sin(uv.x * 3.2 + cycle(30.0) * TAU) * 0.07 + 0.34;
+    float w2 = cos(uv.x * 2.4 - cycle(60.0) * TAU) * 0.08 + 0.66;
+    float ribbon = exp(-pow((uv.y - w1) * 7.5, 2.0)) * 0.5 + exp(-pow((uv.y - w2) * 6.5, 2.0)) * 0.4;
+    vec3 base = mix(background, mix(background, vec3(0.5), 0.14), uv.y);
+    vec3 col = mix(base, mix(base, vec3(1.0), 0.35), ribbon);
+    col = mix(col, vec3(0.0), shadow * 0.28);
+    if (focusAlpha > 0.0) {{
+        float fd = rectDistance(px, focused, focusRounding);
+        if (fd > -1.0 && fd < 40.0) {{
+            col = mix(col, accent, exp(-max(fd, 0.0) / 14.0) * 0.32 * focusAlpha);
+        }}
+    }}
+    float below;
+    if (atBar(px, below)) {{
+        col = mix(col, accent, (1.0 - smoothstep(0.3, 1.2, abs(below))) * 0.55);
+    }}
+    return vec4(col, 1.0);
+}}
+"""
+    if preset == "wallpaper":
+        return f"""// omarchy-cinema contract {ver}
+// {title}: live wallpaper with real window shadows, focus aura, and glass sheen.
+
+vec4 backdrop(vec2 px) {{
+    Seen seen = UNSEEN;
+    float shadow = 0.0, focusRounding = 0.0;
+    uint left = windowsAt(px);
+    for (int i = -1; next(left, i);) {{
+        Window w = window(px, i);
+        see(seen, w);
+        shadow = max(shadow, windowShadow(px, w, vec2(0.0, 1.0), 12.0 + 20.0 * w.lift, 16.0 + 26.0 * w.lift));
+        if (w.i == focusedIndex) focusRounding = w.rounding;
+    }}
+    vec3 col = wallpaperSize.x > 0.0 ? wallpaperAt(px) : mix(background, mix(background, accent, 0.15), 1.0 - px.y / resolution.y);
+    col = mix(col, vec3(0.0), shadow * 0.38);
+    if (focusAlpha > 0.0) {{
+        float fd = rectDistance(px, focused, focusRounding);
+        if (fd > -1.0 && fd < 36.0) {{
+            col = mix(col, accent, exp(-max(fd, 0.0) / 12.0) * 0.28 * focusAlpha);
+        }}
+    }}
+    if (seen.over >= 0) {{
+        Window o = window(px, seen.over);
+        float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
+        col = mix(col, mix(col, vec3(1.0), 0.10), glassStreak(px, o.rect) * o.alpha * inside);
+    }}
+    return vec4(col, 1.0);
+}}
+"""
+    # Default: calm ambient gradient
+    return f"""// omarchy-cinema contract {ver}
+// {title}: calm ambient gradient with real window shadows, focus aura, and glass sheen.
+
+vec4 backdrop(vec2 px) {{
+    vec2 uv = px / resolution;
+    Seen seen = UNSEEN;
+    float shadow = 0.0, focusRounding = 0.0;
+    uint left = windowsAt(px);
+    for (int i = -1; next(left, i);) {{
+        Window w = window(px, i);
+        see(seen, w);
+        shadow = max(shadow, windowShadow(px, w, vec2(0.0, 1.0), 12.0 + 20.0 * w.lift, 16.0 + 26.0 * w.lift));
+        if (w.i == focusedIndex) focusRounding = w.rounding;
+    }}
+    float wave = 0.5 + 0.5 * sin(uv.x * 3.0 + cycle(30.0) * TAU);
+    vec3 col = mix(background, mix(background, accent, 0.16), wave * 0.4 + (1.0 - uv.y) * 0.25);
+    col = mix(col, vec3(0.0), shadow * 0.35);
+    if (focusAlpha > 0.0) {{
+        float fd = rectDistance(px, focused, focusRounding);
+        if (fd > -1.0 && fd < 40.0) {{
+            col = mix(col, accent, exp(-max(fd, 0.0) / 14.0) * 0.28 * focusAlpha);
+        }}
+    }}
+    float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
+    if (seen.over >= 0) {{
+        Window o = window(px, seen.over);
+        col = mix(col, mix(col, vec3(1.0), 0.12), glassStreak(px, o.rect) * o.alpha * inside);
+    }}
+    float below;
+    if (atBar(px, below)) {{
+        col = mix(col, accent, (1.0 - smoothstep(0.3, 1.2, abs(below))) * 0.55);
+    }}
+    return vec4(col, 1.0);
+}}
+"""
+
+
+def create_theme(slug, mode="dark", clone_from="", preset="ambient"):
+    slug = slug.strip().lower()
+    if not SLUG_RE.match(slug):
+        raise ValueError("Slug must be lowercase letters, digits, and hyphens (e.g. my-theme)")
+    target = THEMES_DIR / slug
+    if target.exists():
+        raise ValueError(f"Theme '{slug}' already exists")
+
+    if clone_from:
+        src = THEMES_DIR / clone_from
+        if not src.is_dir():
+            raise ValueError(f"Source theme '{clone_from}' not found")
+        shutil.copytree(src, target, ignore=shutil.ignore_patterns("icons", "theme.json", "theme.css", "t3code.*", "gtk.css", "btop.theme", "shell*.toml", "folders.json", "obsidian.css", "vscode-theme.json", "qtengine.colors", "chromium.theme", "helix.toml", "claude.json", "FilmOsd.qml"))
+    else:
+        flag = "--light" if mode == "light" else "--dark"
+        res = subprocess.run([str(ROOT / "tools/live-theme"), "new", str(target), flag], capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(res.stderr.strip() or res.stdout.strip() or "Failed to scaffold theme")
+        if preset != "ambient":
+            (target / "backdrop.frag").write_text(starter_shader(slug, preset))
+
+    build_theme_dir(target)
+    folders_py = ROOT / "tools/folders.py"
+    if folders_py.is_file():
+        subprocess.run([sys.executable, str(folders_py), str(target)], check=False, capture_output=True)
+    return read_theme_payload(slug)
+
+
+class StudioHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send_json(self, payload, status=HTTPStatus.OK):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_file(self, path):
+        if not path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        data = path.read_bytes()
+        ctype, _ = mimetypes.guess_type(str(path))
+        if path.suffix in (".glsl", ".frag", ".toml"):
+            ctype = "text/plain; charset=utf-8"
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length > 25 * 1024 * 1024:
+            raise ValueError("Payload too large")
+        raw = self.rfile.read(length) if length else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+
+        if path == "/" or path == "/index.html":
+            return self._send_file(STUDIO_DIR / "index.html")
+        if path == "/api/themes":
+            return self._send_json({"themes": list_themes(), "active": active_theme_slug(), "contractVersion": contract_version()})
+        if path.startswith("/api/theme/"):
+            slug = urllib.parse.unquote(path[len("/api/theme/"):]).strip("/")
+            if not SLUG_RE.match(slug):
+                return self._send_json({"error": "Invalid theme slug"}, HTTPStatus.BAD_REQUEST)
+            data = read_theme_payload(slug)
+            if not data:
+                return self._send_json({"error": f"Theme '{slug}' not found"}, HTTPStatus.NOT_FOUND)
+            return self._send_json(data)
+        if path.startswith("/api/presets/"):
+            parts = path[len("/api/presets/"):].split("/")
+            preset = parts[0] if parts else "ambient"
+            slug = parts[1] if len(parts) > 1 and SLUG_RE.match(parts[1]) else "custom-theme"
+            return self._send_json({"source": starter_shader(slug, preset)})
+        if path.startswith("/api/wallpaper/"):
+            rest = path[len("/api/wallpaper/"):].split("/", 1)
+            if len(rest) == 2 and SLUG_RE.match(rest[0]) and "/" not in rest[1] and ".." not in rest[1]:
+                slug, fname = rest[0], urllib.parse.unquote(rest[1])
+                for base in (THEMES_DIR / slug / "backgrounds", STOCK_THEMES / slug / "backgrounds"):
+                    candidate = base / fname
+                    if candidate.is_file():
+                        return self._send_file(candidate)
+            return self.send_error(HTTPStatus.NOT_FOUND)
+
+        # Static assets from studio/, play/scene.js, plugin/*.glsl, themes/*
+        safe_roots = {
+            "/studio/": STUDIO_DIR,
+            "/plugin/": ROOT / "plugin",
+            "/play/": ROOT / "play",
+            "/themes/": THEMES_DIR,
+        }
+        for prefix, root_dir in safe_roots.items():
+            if path.startswith(prefix):
+                rel = urllib.parse.unquote(path[len(prefix):])
+                target = (root_dir / rel).resolve()
+                if root_dir.resolve() in target.parents or target == root_dir.resolve():
+                    return self._send_file(target)
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path
+        try:
+            body = self._read_json()
+            if path == "/api/preview":
+                slug = body.get("slug", "preview")
+                colors = body.get("colors", {})
+                return self._send_json(compute_preview(slug, colors))
+            if path == "/api/themes/create":
+                theme = create_theme(
+                    body.get("slug", ""),
+                    mode=body.get("mode", "dark"),
+                    clone_from=body.get("cloneFrom", ""),
+                    preset=body.get("preset", "ambient"),
+                )
+                return self._send_json({"ok": True, "theme": theme}, HTTPStatus.CREATED)
+            m = re.match(r"^/api/theme/([^/]+)/(save|apply|wallpaper)$", path)
+            if m:
+                slug, action = urllib.parse.unquote(m.group(1)), m.group(2)
+                if not SLUG_RE.match(slug):
+                    return self._send_json({"error": "Invalid theme slug"}, HTTPStatus.BAD_REQUEST)
+                if action == "save":
+                    res = save_and_build(slug, body.get("colors", {}), body.get("scenes"))
+                    return self._send_json(res)
+                if action == "apply":
+                    if "colors" in body:
+                        save_res = save_and_build(slug, body.get("colors", {}), body.get("scenes"))
+                    else:
+                        save_res = None
+                    apply_res = apply_live(slug)
+                    return self._send_json({"ok": apply_res["ok"], "apply": apply_res, "save": save_res})
+                if action == "wallpaper":
+                    data_url = body.get("dataUrl", "")
+                    if not data_url.startswith("data:image/png;base64,"):
+                        return self._send_json({"error": "Expected PNG data URL"}, HTTPStatus.BAD_REQUEST)
+                    png_bytes = base64.b64decode(data_url.split(",", 1)[1])
+                    bg_dir = THEMES_DIR / slug / "backgrounds"
+                    bg_dir.mkdir(parents=True, exist_ok=True)
+                    out = bg_dir / f"0-{slug}.png"
+                    out.write_bytes(png_bytes)
+                    return self._send_json({"ok": True, "path": str(out), "filename": out.name})
+            self.send_error(HTTPStatus.NOT_FOUND)
+        except Exception as e:
+            self._send_json({"ok": False, "error": str(e)}, HTTPStatus.BAD_REQUEST)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Omarchy Live Themes visual studio")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=4173)
+    ap.add_argument("--no-open", action="store_true", help="Do not open the browser automatically")
+    args = ap.parse_args()
+
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((args.host, args.port), StudioHandler)
+    url = f"http://{args.host}:{args.port}"
+    print(f"Omarchy Theme Studio listening on {url} (themes: {THEMES_DIR})", flush=True)
+    if not args.no_open and os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        if not args.no_open:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
