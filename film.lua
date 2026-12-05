@@ -169,6 +169,9 @@ hl.on("config.reloaded", function()
     o.window("org\\.gnome\\.Nautilus", { opacity = "0.999 0.999" })
   end
   if solid then
+    -- Opaque films skip frosted glass on shell strips too, so empty dock and
+    -- notification layers do not trigger a full-screen live blur at rest.
+    hl.layer_rule({ match = { namespace = "^omarchy-(bar|dock|notifications|background)$" }, blur = false })
     return
   end
   -- A shell surface's card is glass, and its scrim stays a plain dim over
