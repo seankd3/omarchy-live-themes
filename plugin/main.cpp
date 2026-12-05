@@ -99,9 +99,11 @@ namespace {
     // A reading older than VOICE_STALE is silence: the feed or Voxtype stopped.
     constexpr size_t VOICE_SIZE  = 12;
     constexpr auto   VOICE_STALE = std::chrono::milliseconds(500);
-    // On battery the world at rest is drawn at most this often, on a whole
-    // number of the panel's vblanks (pacing()): 60 on a 120 Hz panel.
-    constexpr double PACED_RATE  = 60.0; // Hz
+    // At rest (no window motion, impulse or voice for REST_AFTER), kinetic
+    // films pace to these ceilings on AC and battery; slower ambient shaders
+    // pace further from their fastest cycle/orbit period (restRateOf()).
+    constexpr double PACED_RATE_AC      = 30.0; // Hz
+    constexpr double PACED_RATE_BATTERY = 20.0; // Hz
     // The desktop is at rest once nothing in its scene has changed for this
     // long, and no impulse or voice is alive.
     constexpr auto   REST_AFTER  = std::chrono::milliseconds(250);
@@ -445,8 +447,11 @@ void main() {
         float                                   glass = 0.85F;
         uint64_t                                generation = 1;
         uint64_t                                compiled   = 0;
-        bool                                    framed     = false; // the film's shader defines frame()
-        float                                   reach      = INFINITY; // colors.toml's, in px (contract.glsl, REACH)
+        bool                                    framed      = false; // the film's shader defines frame()
+        bool                                    usesWorldAt = false; // the film's shader reads worldAt()
+        double                                  restRate    = PACED_RATE_AC; // Hz at rest, derived from shader motion
+        std::optional<double>                   restRateOverride; // optional colors.toml rest_fps override
+        float                                   reach       = INFINITY; // colors.toml's, in px (contract.glsl, REACH)
         SGpu                                    gpu;
         // Each monitor's frames shown, and its sleep and wake, which can pass
         // without a frame.
@@ -520,7 +525,7 @@ void main() {
     UP<SState> g;
 
     void        settle();
-    void        redraw(PHLMONITOR monitor);
+    void        redraw(PHLMONITOR monitor, bool full = true);
     void        ownWords();
     std::string contractOf(std::string_view line);
 
@@ -640,7 +645,27 @@ void main() {
             g->refused.reset();
         g->source = shader.empty() ? "" : std::string(CONTRACT) + "\n#line 1\n" + shader;
         static const std::regex FRAME(R"(\bvec4\s+frame\s*\()");
-        g->framed = std::regex_search(shader, FRAME);
+        static const std::regex PERIOD(R"(\b(?:cycle|orbit)\s*\(\s*([0-9]+(?:\.[0-9]+)?))");
+        static const std::regex TIME(R"(\btime\b)");
+        g->framed      = std::regex_search(shader, FRAME);
+        g->usesWorldAt = shader.find("worldAt") != std::string::npos;
+        double fastest = INFINITY;
+        for (auto it = std::sregex_iterator(shader.begin(), shader.end(), PERIOD), end = std::sregex_iterator(); it != end; ++it) {
+            double v = 0;
+            const auto s = (*it)[1].str();
+            if (std::from_chars(s.data(), s.data() + s.size(), v).ec == std::errc{} && v > 0)
+                fastest = std::min(fastest, v);
+        }
+        if (!std::isfinite(fastest))
+            g->restRate = std::regex_search(shader, TIME) ? PACED_RATE_AC : 0.0;
+        else if (fastest >= 20.0)
+            g->restRate = 3.0;
+        else if (fastest >= 12.0)
+            g->restRate = 6.0;
+        else if (fastest >= 6.0 && shader.find("wallpaperAt") != std::string::npos)
+            g->restRate = 10.0;
+        else
+            g->restRate = PACED_RATE_AC;
 
         std::string words;
         for (const char c : shader)
@@ -776,16 +801,19 @@ void main() {
         loadShader(dir, isFilm ? resolveShaderPath(dir, bgPath) : dir + "/backdrop.frag", true);
 
         static const std::regex PALETTE(R"re(^\s*([a-z_]+)\s*=\s*"#([0-9a-fA-F]{6})")re");
-        static const std::regex SETTING(R"re(^\s*(glass|reach)\s*=\s*"\s*([^"\s]*)\s*")re");
+        static const std::regex SETTING(R"re(^\s*(glass|reach|rest_fps)\s*=\s*"\s*([^"\s]*)\s*")re");
         std::istringstream      colors(readFile(dir + "/colors.toml"));
         g->shades = {};
         g->glass  = 0.85F;
-        g->reach = INFINITY;
+        g->reach  = INFINITY;
+        g->restRateOverride.reset();
         for (std::string line; std::getline(colors, line);) {
             std::smatch match;
             if (std::regex_search(line, match, SETTING)) {
                 if (match[1] == "glass")
                     g->glass = glassOf(match[2]);
+                else if (match[1] == "rest_fps")
+                    g->restRateOverride = double(amountOf(match[2], float(PACED_RATE_AC)));
                 else
                     g->reach = amountOf(match[2], INFINITY);
             }
@@ -1053,6 +1081,14 @@ void main() {
             (!small || drawn.fadeAlpha >= 1.F);
     }
 
+    bool solidOpaque(Render::CRenderContext& ctx, const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
+        const auto surface = w->wlSurface();
+        const bool whole   = surface && surface->resource() &&
+            (surface->m_visibleRegion.empty() || CRegion(CBox{{}, surface->resource()->m_current.bufferSize}).subtract(surface->m_visibleRegion).empty());
+        return !ctx.m_renderingSnapshot && !w->shouldBlur(drawn) && !w->isFloating() && !w->effects().hasActiveTransformers() && whole &&
+            drawn.alpha >= 1.F && drawn.fadeAlpha >= 1.F;
+    }
+
     // Where renderWindow draws w on `monitor` with the presentation it draws
     // with (workspace slides and the floating offset included): its top left
     // and size, logical px.
@@ -1224,16 +1260,35 @@ void main() {
         return Fullscreen::controller()->getFullscreenModes(monitor).internal == Fullscreen::FSMODE_FULLSCREEN;
     }
 
-    // Asks Hyprland to draw the whole monitor again in this frame, glass
-    // included. Hyprland decides at render.pre, before the plugin's listener,
-    // whether a frame blurs the glass again, and window motion never asks it
-    // to, so the blur is queued here as well as made dirty; Hyprland still
-    // runs it only with blur on (Hyprland 0.57.0 src/render/GLRenderer.cpp:388,
-    // Renderer.cpp:967).
-    void redraw(PHLMONITOR monitor) {
-        g_pHyprRenderer->damageMonitor(monitor);
-        monitor->m_blurFBDirty        = true;
-        monitor->m_blurFBShouldRender = true;
+    // Asks Hyprland to draw the monitor again in this frame. For frosted glass
+    // themes the whole monitor and blur cache are marked dirty so glass
+    // interiors update with the frost. For solid opaque themes (glass >= 1) no
+    // blur FB is queued, and rest-only ticks damage only the exposed backdrop
+    // outside solid tiled windows so Hyprland skips re-compositing them.
+    void redraw(PHLMONITOR monitor, bool full) {
+        const bool glass = !g || g->glass < 1.F;
+        if (full || glass) {
+            g_pHyprRenderer->damageMonitor(monitor);
+        } else {
+            CRegion exposed(CBox{monitor->m_position, monitor->m_size});
+            for (const auto& w : Desktop::windowState()->windows()) {
+                if (!w->mapped() || w->isHidden() || w->isFloating() || !w->m_workspace || !g_pHyprRenderer->shouldRenderWindow(w, monitor))
+                    continue;
+                const auto drawn = w->presentation().renderPresentation();
+                if (!drawn.alphaVisible || drawn.alpha < 1.F || drawn.fadeAlpha < 1.F || w->shouldBlur(drawn) || w->effects().hasActiveTransformers())
+                    continue;
+                const auto [pos, size] = drawnBox(w, drawn, monitor);
+                const CBox interior    = CBox{monitor->m_position + pos, size}.expand(-w->presentation().rounding() - 3.0);
+                if (interior.w > 0 && interior.h > 0)
+                    exposed.subtract(interior);
+            }
+            if (!exposed.empty())
+                g_pHyprRenderer->damageRegion(exposed);
+        }
+        if (glass) {
+            monitor->m_blurFBDirty        = true;
+            monitor->m_blurFBShouldRender = true;
+        }
         if (g)
             g->monitors[monitor->m_id].stale = true;
     }
@@ -1798,7 +1853,8 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
             const bool readers   = scene ? scene->blurQueued() : monitor->m_blurFBShouldRender;
             if (whole)
                 coarse.frostCurrent = false;
-            const bool frosting = blur && readers && (!coarse.frostCurrent || !frosts(coarse, blur));
+            const bool frosting   = g->glass < 1.F && blur && readers && (!coarse.frostCurrent || !frosts(coarse, blur));
+            const bool needCoarse = frosting || (g->framed && g->usesWorldAt);
             if (!g->glyphPixels.empty()) {
                 glActiveTexture(GL_TEXTURE5);
                 glBindTexture(GL_TEXTURE_2D, gpu.glyphs);
@@ -1835,7 +1891,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
             // the size of the level the glass reads, and the glass's frost
             // made from it (frost()); Hyprland's framebuffers and viewport put
             // back.
-            if (whole || frosting) {
+            if ((whole && needCoarse) || frosting) {
                 GLint draw = 0, read = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
                 glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
@@ -1863,7 +1919,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
                     }
                 }
                 g_pHyprOpenGL->disableScissor();
-                if (whole) {
+                if (whole && needCoarse) {
                     glBindFramebuffer(GL_FRAMEBUFFER, coarse.fbos[0]);
                     glViewport(0, 0, coarse.plan.sizes[0][0], coarse.plan.sizes[0][1]);
                     coarse.proj = proj;
@@ -2030,7 +2086,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
                 return;
             if (m_layer == DECORATION_LAYER_OVER && g->framed)
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CFramePass>(monitor, window->metadata().stableID(), a, float(window->presentation().borderSize())));
-            else if (m_layer == DECORATION_LAYER_UNDER && frosted(ctx, window, drawn)) {
+            else if (m_layer == DECORATION_LAYER_UNDER && (frosted(ctx, window, drawn) || solidOpaque(ctx, window, drawn))) {
                 const auto [position, size] = drawnBox(window, drawn, monitor);
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CGlassPass>(monitor, CBox{position, size}.expand(-window->presentation().rounding() - 2.0)));
             }
@@ -2122,27 +2178,34 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
         return g->battery;
     }
 
-    // Whether the world is paced now: on battery with the desktop at rest
-    // (no scene changed for REST_AFTER: no window moving, resizing, opening,
-    // closing or fading, no focus easing, no workspace sliding; no impulse
-    // alive; no voice). Anything else draws at the panel's full rate, from
-    // the very frame it starts.
+    // Whether the world is paced now: desktop at rest (no scene changed for
+    // REST_AFTER, no impulse alive, no voice). Anything active draws at the
+    // panel's full refresh rate on the very frame it starts.
     bool pacing(Clock::time_point now) {
         const bool voice = g->voice > 0 && now - g->voiceReceived <= VOICE_STALE;
-        return now - g->changed >= REST_AFTER && g->impulses.empty() && !voice && onBattery(now);
+        return now - g->changed >= REST_AFTER && g->impulses.empty() && !voice;
     }
 
-    // How many of the monitor's vblanks a paced frame lasts: a whole number,
-    // so each step of the world is as long as the last, down to PACED_RATE
-    // (a 119.88 Hz mode is a 120 Hz panel).
-    int pacedVblanks(const PHLMONITOR& monitor) {
-        return std::max(1, int(std::floor(monitor->m_refreshRate / PACED_RATE + 0.05)));
+    double targetRestRate(Clock::time_point now) {
+        if (g->restRateOverride)
+            return *g->restRateOverride;
+        const double cap = onBattery(now) ? PACED_RATE_BATTERY : PACED_RATE_AC;
+        return std::min(g->restRate, cap);
+    }
+
+    // How many of the monitor's vblanks a paced frame lasts: 0 means static
+    // at rest (no timer armed); otherwise a whole number of vblanks.
+    int pacedVblanks(const PHLMONITOR& monitor, Clock::time_point now) {
+        const double rate = targetRestRate(now);
+        if (rate <= 0.0)
+            return 0;
+        return std::max(1, int(std::floor(monitor->m_refreshRate / rate + 0.05)));
     }
 
     // Asks for a frame of the world moving here.
-    void ask(const PHLMONITOR& monitor, SMonitor& state) {
+    void ask(const PHLMONITOR& monitor, SMonitor& state, bool full = true) {
         state.asked = true;
-        redraw(monitor);
+        redraw(monitor, full);
     }
 
     int onPace(void* data) {
@@ -2153,7 +2216,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
         state.armed      = false;
         for (const auto& monitor : State::monitorState()->monitors())
             if (monitor->m_id == id && moves(monitor))
-                ask(monitor, state);
+                ask(monitor, state, g->glass < 1.F);
         return 0;
     }
 
@@ -2170,15 +2233,23 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
             standStill();
             return;
         }
-        auto&      state  = g->monitors[monitor->m_id];
-        const auto now    = Clock::now();
-        const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / std::max(monitor->m_refreshRate, 1.F)));
-        const int  vblanks = pacedVblanks(monitor);
-        if (vblanks < 2 || !pacing(now)) {
+        auto&      state   = g->monitors[monitor->m_id];
+        const auto now     = Clock::now();
+        const auto period  = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / std::max(monitor->m_refreshRate, 1.F)));
+        const bool rest    = pacing(now);
+        const int  vblanks = rest ? pacedVblanks(monitor, now) : 1;
+        if (rest && vblanks == 0) {
             if (state.armed)
                 wl_event_source_timer_update(state.pace, 0);
             state.armed = false;
-            ask(monitor, state);
+            standStill();
+            return;
+        }
+        if (vblanks < 2 || !rest) {
+            if (state.armed)
+                wl_event_source_timer_update(state.pace, 0);
+            state.armed = false;
+            ask(monitor, state, true);
             return;
         }
         if (state.armed)
@@ -2189,7 +2260,7 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
         if (!state.pace)
             state.pace = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, onPace, reinterpret_cast<void*>(intptr_t(monitor->m_id)));
         if (wait <= 0 || !state.pace) {
-            ask(monitor, state);
+            ask(monitor, state, g->glass < 1.F);
             return;
         }
         wl_event_source_timer_update(state.pace, int(wait));
@@ -2216,10 +2287,12 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
             advance(now);
         state.asked  = false;
         state.answer = readAnswer();
-        // A change of the world changes it everywhere: all of it, the frost
-        // too, is drawn again in this frame.
-        if (state.pending != state.drawn || state.answer != state.answered)
-            redraw(monitor);
+        // A change of the scene changes it everywhere; a clock-only tick on a
+        // solid opaque film only needs the exposed backdrop strips.
+        if (state.pending != state.drawn)
+            redraw(monitor, true);
+        else if (state.answer != state.answered)
+            redraw(monitor, g->glass < 1.F);
     }
 
     // The backdrop is drawn in the monitor's own frames. A workspace captured
