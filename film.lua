@@ -75,7 +75,8 @@ end
 -- blur shader at opacity 1 and turn dark webpage and image pixels into glass.
 -- Terminals keep their text crisp the same way; Glassy mode clears their
 -- background.
-local opaque = toggle_on("window-opaque")
+local solid = (tonumber(colors.glass) or 0.85) >= 1
+local opaque = toggle_on("window-opaque") or solid
 local no_anim = toggle_on("no-animations")
 local corners_set = toggle_on("corners-rounded") or toggle_on("corners-sharp")
 local elev = colors.elevation or "glow"
@@ -83,7 +84,11 @@ local shadow_color = elev == "glow" and glow("40") or (elev == "flat" and "rgba(
 local shadow_inactive = elev == "glow" and glow("10") or "rgba(12161c16)"
 local theme_radius = tonumber(colors.radius)
 
-if not opaque and not no_anim then
+if solid then
+  -- An opaque film (glass = "1") keeps every window solid over the live
+  -- backdrop, overriding Omarchy's default terminal/app transparency.
+  o.window(".*", { opacity = "1 1", no_blur = true, tag = "-transparent-window" })
+elseif not opaque and not no_anim then
   require("default.hypr.glass")()
   o.transparent_window(".*", "0.999 0.999")
   o.transparent_window({ tag = "terminal" }, "0.999 0.999")
@@ -157,11 +162,14 @@ hl.config({
 -- (Oblivion); a dark film keeps Omarchy's dimming.
 local frost = { size = tonumber(colors.frost) or 3, passes = 2, brightness = colors.mode == "light" and 1 or nil }
 hl.on("config.reloaded", function()
-  if not no_anim then
+  if not solid and not no_anim then
     hl.config({ decoration = { blur = frost } })
   end
   if not opaque and not no_anim then
     o.window("org\\.gnome\\.Nautilus", { opacity = "0.999 0.999" })
+  end
+  if solid then
+    return
   end
   -- A shell surface's card is glass, and its scrim stays a plain dim over
   -- the screen. The shell draws its scrims 0.5 to 0.78 opaque and its cards
