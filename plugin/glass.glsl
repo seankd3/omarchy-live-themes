@@ -60,25 +60,29 @@ vec4 cinemaFrost(vec2 uv, int level) {
 vec4 cinemaHold(vec4 pix, vec2 uv, float k) {
     // No frost and nothing of the app's: not drawn (the bar's layer is screen-sized).
     if (k <= 0.0 && pix == vec4(0.0)) discard;
+    // Where the frost cannot move a pixel a level (k to 1/255: an opaque
+    // pixel of a 0.999 window) it is the app's, so text and solid controls keep
+    // their exact level without paying for the 4-tap B-spline frost read.
+    if (k * 255.0 <= 1.0) return pix;
     // Its layer: the shade it is drawn in (cinemaGlass() keeps its colour),
     // the background's where the app drew nothing, and the background's
     // frost under a pixel of anything else.
     float off;
     int   own   = cinemaShade(pix.a > 0.0 ? pix.rgb / pix.a : CINEMA_BACKGROUND, off);
     bool  shade = off <= 2.5 / 255.0;
-    // Where the frost cannot move a pixel a level (k to 1/255: an opaque
-    // pixel of a 0.999 window) it is the app's, so text keeps its exact
-    // level; dithered in full from two levels.
     vec4  c     = pix + cinemaFrost(uv, shade ? CINEMA_FROSTS[own] : CINEMA_FROST_LEVEL) * k;
-    if (k * 255.0 <= 1.0) return c;
     c          += vec4(vec3(cinemaDither() * min(k * 255.0 - 1.0, 1.0)), 0.0);
+#ifdef CINEMA_GREY
+    float side  = CINEMA_SIDE, limit = CINEMA_LIMIT, grey = CINEMA_GREY;
+#else
     float m     = cinemaLuminance(CINEMA_MUTED), side = sign(m - cinemaLuminance(CINEMA_BACKGROUND));
     float limit = side > 0.0 ? (m + 0.05) / 4.5 - 0.05 : 4.5 * (m + 0.05) - 0.05;
+    float grey  = cinemaEncode(vec3(max(limit, 0.0))).r;
+#endif
     vec3  shown = round(c.rgb * 255.0) / 255.0;
     // A pixel with no frost in it, or every channel of it on the safe side of
     // the grey that is exactly at the limit, is within it: most of the glass,
     // and all of a layer's empty pixels, stop here.
-    float grey  = cinemaEncode(vec3(max(limit, 0.0))).r;
     if ((side > 0.0 ? max(max(shown.r, shown.g), shown.b) <= grey : min(min(shown.r, shown.g), shown.b) >= grey)) return c;
     float y     = cinemaLuminance(shown);
     if ((y - limit) * side <= 0.0) return c;
