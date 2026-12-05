@@ -549,7 +549,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
 
-        if path == "/" or path == "/index.html":
+        if path in ("/", "/index.html", "/theme-studio", "/theme-studio/"):
             return self._send_file(STUDIO_DIR / "index.html")
         if path == "/api/themes":
             return self._send_json({"themes": list_themes(), "active": active_theme_slug(), "contractVersion": contract_version()})
