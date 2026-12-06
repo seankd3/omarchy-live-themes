@@ -403,8 +403,25 @@ void main() {
 
     // Its GL objects deleted, and the glass's texture given back to Hyprland:
     // its level 0 read again.
+    void unfrost(SCoarse& coarse) {
+        if (const auto frosted = coarse.frosted.lock()) {
+            const SGuest guest;
+            glActiveTexture(GL_TEXTURE4);
+            glBindTexture(GL_TEXTURE_2D, frosted->m_texID);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, -1000.F);
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, 1000.F);
+            frosted->minFilter = GL_LINEAR;
+            frosted->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        }
+        coarse.frosted.reset();
+        coarse.frostedAs = {};
+        if (coarse.contents == SCoarse::EContents::Frost)
+            coarse.contents = SCoarse::EContents::World;
+    }
+
     void forget(SCoarse coarse) {
-        const auto frosted = coarse.frosted.lock();
+        unfrost(coarse);
         forgetLevels(coarse);
         if (coarse.feed)
             glDeleteTextures(1, &coarse.feed);
@@ -412,13 +429,6 @@ void main() {
             glDeleteTextures(1, &coarse.hiTex);
         if (coarse.hiFbo)
             glDeleteFramebuffers(1, &coarse.hiFbo);
-        if (frosted) {
-            const SGuest guest;
-            glActiveTexture(GL_TEXTURE4);
-            glBindTexture(GL_TEXTURE_2D, frosted->m_texID);
-            frosted->minFilter = GL_LINEAR;
-            frosted->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        }
     }
 
     // The windows' uniform block as contract.glsl's Windows lays it out.
@@ -473,7 +483,7 @@ void main() {
         std::vector<CHyprSignalListener>        watches;
         std::string                             glassShader;  // the surface shader in use, empty for Hyprland's own
         std::string                             glassVertex;  // the paired vertex shader in use
-        const void*                             glassShaders = nullptr; // m_shaders pointer when our pair was loaded
+        WP<SPreparedShaders>                    glassShaders; // live weak handle to Hyprland's bundle when our pair was loaded
         wl_event_source*                        settling = nullptr; // a settle() waiting for the loop
         // The world's clock (advance()): seconds of its own motion, wrapping
         // hourly, and when it last ran on (none once the world stood still
@@ -1837,7 +1847,8 @@ void main() {
                 vertex.replace(pos, entry.size(), std::format(R"(uniform sampler2D blurredBG;
 flat out highp vec4 cinemaFrostSizes;
 void main() {{
-    cinemaFrostSizes = vec4(textureSize(blurredBG, {}), textureSize(blurredBG, {}));)", level, level + 1));
+    ivec2 cinemaBase = textureSize(blurredBG, 0);
+    cinemaFrostSizes = vec4(max(cinemaBase >> {}, ivec2(1)), max(cinemaBase >> {}, ivec2(1)));)", level, level + 1));
             else
                 vertex.clear();
         }
@@ -1865,6 +1876,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return std::string(runtime && *runtime ? runtime : "/tmp") + "/omarchy-cinema/shaders";
     }
 
+    bool glassAttached() {
+        return g && !g->glassShader.empty() && g_pHyprOpenGL && g->glassShaders.lock() == g_pHyprOpenGL->m_shaders;
+    }
+
     void clearGlassFiles() {
         std::error_code ec;
         std::filesystem::remove(glassDir() + "/surface.frag", ec);
@@ -1876,11 +1891,13 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
     void applyGlass() {
         std::string vertex;
         const auto  wanted  = glassShaderSource(vertex);
-        const void* current = g_pHyprOpenGL ? g_pHyprOpenGL->m_shaders.get() : nullptr;
-        if (wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || current == g->glassShaders))
+        const bool  matched = g_pHyprOpenGL && g->glassShaders.lock() == g_pHyprOpenGL->m_shaders;
+        if (wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || matched))
             return;
         if (wanted.empty()) {
             clearGlassFiles();
+            for (auto& [id, coarse] : g->gpu.coarse)
+                unfrost(coarse);
         } else {
             std::filesystem::create_directories(glassDir());
             std::error_code ec;
@@ -1892,9 +1909,12 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         }
         clearProgram();
         if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir())) {
-            g->glassShader  = wanted;
-            g->glassVertex  = vertex;
-            g->glassShaders = wanted.empty() || !g_pHyprOpenGL ? nullptr : g_pHyprOpenGL->m_shaders.get();
+            g->glassShader = wanted;
+            g->glassVertex = vertex;
+            if (wanted.empty() || !g_pHyprOpenGL)
+                g->glassShaders.reset();
+            else
+                g->glassShaders = g_pHyprOpenGL->m_shaders;
         }
     }
 
@@ -2049,7 +2069,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             const auto blur      = resources && resources->m_blurFB && resources->m_blurFB->isAllocated() ? resources->m_blurFB : nullptr;
             const auto scene     = ctx.sceneResources();
             const bool readers   = scene ? scene->blurQueued() : monitor->m_blurFBShouldRender;
-            const bool frosting = g->glass < 1.F && blur && readers && (coarse.contents != EContents::Frost || !frosts(coarse, blur));
+            const bool frosting = glassAttached() && blur && readers && (coarse.contents != EContents::Frost || !frosts(coarse, blur));
             const bool drawWorld = coarse.contents == EContents::Stale && (frosting || (g->framed && g->usesWorldAt));
             if (ctx.m_data.damage.empty() && !frosting && !gpu.frame.id)
                 return {};
@@ -2600,12 +2620,15 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             return;
         // Only suppress Hyprland's native blur when our prepared glass shader
         // pair is the one actually loaded; if a bare `hyprctl reloadshaders`
-        // detached it, keep native blur active and schedule reinstallation.
-        const bool glassAttached = !g->glassShader.empty() && g_pHyprOpenGL && g_pHyprOpenGL->m_shaders.get() == g->glassShaders;
-        if (glassAttached)
+        // detached it, restore linear level-0 sampling on the blur texture,
+        // keep native blur active, and schedule reinstallation.
+        if (glassAttached()) {
             event.monitor->m_blurFBDirty = false;
-        else if (!g->glassShader.empty())
+        } else if (!g->glassShader.empty()) {
+            if (const auto coarse = g->gpu.coarse.find(event.monitor->m_id); coarse != g->gpu.coarse.end())
+                unfrost(coarse->second);
             settle();
+        }
         auto& state    = g->monitors[event.monitor->m_id];
         state.drawn    = state.pending;
         state.answered = state.answer;

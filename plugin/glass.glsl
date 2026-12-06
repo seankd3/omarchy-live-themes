@@ -65,11 +65,8 @@ vec4 cinemaFrost(vec2 uv, int level) {
 #ifdef CINEMA_VERTEX_FROST
     vec2 size = level == CINEMA_FROST_LEVEL ? cinemaFrostSizes.xy : cinemaFrostSizes.zw;
 #else
-    vec2 size = vec2(textureSize(blurredBG, level));
+    vec2 size = vec2(max(textureSize(blurredBG, 0) >> level, ivec2(1)));
 #endif
-    // Hyprland's native live blur (overlays/launchers) has only mip level 0;
-    // when Cinema's prepared mip level is absent, read level 0 directly.
-    if (size.x <= 0.0 || size.y <= 0.0) return textureLod(blurredBG, uv, 0.0);
     vec2  t = uv * size - 0.5, i = floor(t), f = t - i, g = 1.0 - f;
     vec2  w0 = g * g * g / 6.0, w1 = 2.0 / 3.0 - f * f * (1.0 - 0.5 * f), w3 = f * f * f / 6.0;
     vec2  a = w0 + w1, b = 1.0 - a;
