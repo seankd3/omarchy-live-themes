@@ -42,8 +42,8 @@ bright_magenta = "#dab8ff"
 glass = "0.48"
 frost = "3"
 
-# Spectral caustic fans project far across the optical table.
-reach = "560"
+# Reach of the window drag wakes.
+reach = "138"
 
 # Material tokens (tools/theme-build.py)
 radius = "12"

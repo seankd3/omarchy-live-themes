@@ -17,41 +17,54 @@ uniform vec2 along;
 uniform float sigma; // the Gaussian's width, in source texels
 layout(location = 0) out vec4 fragColor;
 
-// The source, read bilinear, `p` in its texels (whole numbers are its edges).
-vec4 at(vec2 p) {
-    return texture(source, p / vec2(textureSize(source, 0)));
-}
-
 void main() {
-    vec2 size = vec2(textureSize(source, 0)), p = gl_FragCoord.xy / resolution * size;
+    vec2 uv = gl_FragCoord.xy / resolution;
     if (kernel == 0) {
         // Halving: 13 taps over the 4x4 texels round each target pixel
         // (Jimenez 2014, Next Generation Post Processing in Call of Duty:
         // Advanced Warfare), which every source texel reaches by the same
         // total weight, so nothing it covers flickers as it moves.
-        fragColor = at(p) * 0.125 +
-            (at(p + vec2(-1.0, -1.0)) + at(p + vec2(1.0, -1.0)) + at(p + vec2(-1.0, 1.0)) + at(p + vec2(1.0, 1.0))) * 0.125 +
-            (at(p + vec2(-2.0, 0.0)) + at(p + vec2(2.0, 0.0)) + at(p + vec2(0.0, -2.0)) + at(p + vec2(0.0, 2.0))) * 0.0625 +
-            (at(p + vec2(-2.0, -2.0)) + at(p + vec2(2.0, -2.0)) + at(p + vec2(-2.0, 2.0)) + at(p + vec2(2.0, 2.0))) * 0.03125;
+        fragColor = texture(source, uv) * 0.125 +
+            (textureOffset(source, uv, ivec2(-1, -1)) + textureOffset(source, uv, ivec2(1, -1)) +
+             textureOffset(source, uv, ivec2(-1, 1)) + textureOffset(source, uv, ivec2(1, 1))) * 0.125 +
+            (textureOffset(source, uv, ivec2(-2, 0)) + textureOffset(source, uv, ivec2(2, 0)) +
+             textureOffset(source, uv, ivec2(0, -2)) + textureOffset(source, uv, ivec2(0, 2))) * 0.0625 +
+            (textureOffset(source, uv, ivec2(-2, -2)) + textureOffset(source, uv, ivec2(2, -2)) +
+             textureOffset(source, uv, ivec2(-2, 2)) + textureOffset(source, uv, ivec2(2, 2))) * 0.03125;
     } else if (kernel == 2) {
-        // Doubling: a 3x3 tent over the coarser level.
-        fragColor = (at(p) * 4.0 + (at(p + vec2(-1.0, 0.0)) + at(p + vec2(1.0, 0.0)) + at(p + vec2(0.0, -1.0)) + at(p + vec2(0.0, 1.0))) * 2.0 +
-                     at(p + vec2(-1.0, -1.0)) + at(p + vec2(1.0, -1.0)) + at(p + vec2(-1.0, 1.0)) + at(p + vec2(1.0, 1.0))) / 16.0;
+        // Doubling: the tent and bilinear filter give four weights per axis.
+        // Each pair of adjacent weights is one bilinear read.
+        vec2 size = vec2(textureSize(source, 0)), invSize = 1.0 / size;
+        vec2 t = uv * size - 0.5, i = floor(t), f = t - i;
+        vec2 a = 0.75 - 0.5 * f, b = 1.0 - a;
+        vec2 p = (i + 0.5 - 0.25 * (1.0 - f) / a) * invSize;
+        vec2 q = (i + 1.5 + 0.25 * f / b) * invSize;
+        fragColor = a.y * (a.x * texture(source, p) + b.x * texture(source, vec2(q.x, p.y))) +
+                    b.y * (a.x * texture(source, vec2(p.x, q.y)) + b.x * texture(source, q));
     } else {
-        // A Gaussian along one axis, the target the source's size: each
-        // texel within three widths, weighed exactly, a pair at a time from
-        // the middle out. Each weight is the last times a ratio that grows
-        // by q squared (exp(-k^2 / 2 sigma^2) = q^(k^2)), so the loop
-        // multiplies where it would take an exponential.
-        ivec2 c = ivec2(p), last = ivec2(size) - 1, step = ivec2(along);
+        // A Gaussian along one axis within three widths. Each weight is
+        // the last times a ratio that grows by q squared. Read adjacent
+        // weights together with bilinear filtering.
+        ivec2 size = textureSize(source, 0), c = ivec2(uv * vec2(size)), last = size - 1, step = ivec2(along);
+        vec2 invSize = 1.0 / vec2(size), center = vec2(c) + 0.5;
         int   r = int(ceil(3.0 * sigma));
-        float q = exp(-0.5 / (sigma * sigma)), w = 1.0, ratio = q;
+        float q = exp(-0.5 / (sigma * sigma)), q2 = q * q, w = 1.0, ratio = q;
         vec4  sum = texelFetch(source, c, 0);
         float total = 1.0;
-        for (int k = 1; k <= r; k++) {
+        for (int k = 1; k < r; k += 2) {
             w *= ratio;
-            ratio *= q * q;
-            sum += w * (texelFetch(source, clamp(c + step * k, ivec2(0), last), 0) + texelFetch(source, clamp(c - step * k, ivec2(0), last), 0));
+            ratio *= q2;
+            float next = w * ratio;
+            ratio *= q2;
+            float weight = w + next;
+            vec2 delta = along * (float(k) + next / weight);
+            sum += weight * (texture(source, (center + delta) * invSize) + texture(source, (center - delta) * invSize));
+            total += 2.0 * weight;
+            w = next;
+        }
+        if ((r & 1) != 0) {
+            w *= ratio;
+            sum += w * (texelFetch(source, clamp(c + step * r, ivec2(0), last), 0) + texelFetch(source, clamp(c - step * r, ivec2(0), last), 0));
             total += 2.0 * w;
         }
         fragColor = sum / total;

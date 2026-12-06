@@ -42,8 +42,8 @@ bright_magenta = "#864eb8"
 glass = "0.56"
 frost = "2"
 
-# Witness lines extend across the drafting sheet to neighboring windows.
-reach = "800"
+# Shadows, dimension lines and the centre line in a gap reach 64 px.
+reach = "64"
 
 # Material tokens (tools/theme-build.py)
 radius = "4"

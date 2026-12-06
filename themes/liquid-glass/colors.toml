@@ -47,8 +47,9 @@ bright_magenta = "#7b48c4"
 glass = "0.30"
 frost = "2"
 
-# Reaches furthest (contract.glsl, REACH): soft optical lift around windows.
-reach = "600"
+# How far a window reaches (contract.glsl, REACH): its elevation shadow, 112 px
+# below it while it has focus, and its sapphire bloom.
+reach = "112"
 
 # Material tokens (tools/theme-build.py)
 radius = "18"

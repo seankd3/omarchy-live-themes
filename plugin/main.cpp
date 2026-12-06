@@ -297,9 +297,8 @@ void main() {
         // What the plan was made for: the frost's width and the monitor's
         // pixels (replan()).
         std::optional<std::pair<double, Vector2D>> planned;
-        // Whether the frost in the glass's texture is made from the world as
-        // it was last drawn here (CBackdropPass).
-        bool       frostCurrent = false;
+        // A frost can be current only after its world was drawn.
+        enum class EContents { Stale, World, Frost } contents = EContents::Stale;
         // A texture and its framebuffer for each of the plan's sizes (the
         // world first), and the framebuffers of the two levels the glass
         // reads (READ, then DEEP).
@@ -391,21 +390,37 @@ void main() {
         }
     };
 
+    // The glass's texture given back to Hyprland: its level 0 read again.
+    void unfrost(SCoarse& coarse) {
+        if (const auto frosted = coarse.frosted.lock()) {
+            const SGuest guest;
+            glActiveTexture(GL_TEXTURE4);
+            glBindTexture(GL_TEXTURE_2D, frosted->m_texID);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000);
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, -1000.F);
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LOD, 1000.F);
+            frosted->minFilter = GL_LINEAR;
+            frosted->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        }
+        coarse.frosted.reset();
+        coarse.frostedAs = {};
+        if (coarse.contents == SCoarse::EContents::Frost)
+            coarse.contents = SCoarse::EContents::World;
+    }
+
     // Its world and levels deleted, for a new plan's.
     void forgetLevels(SCoarse& coarse) {
+        unfrost(coarse);
         glDeleteTextures(coarse.textures.size(), coarse.textures.data());
         glDeleteFramebuffers(coarse.fbos.size(), coarse.fbos.data());
         glDeleteFramebuffers(coarse.frostFbos.size(), coarse.frostFbos.data());
         coarse.textures.clear();
         coarse.fbos.clear();
         coarse.frostFbos = {};
-        coarse.frosted.reset();
     }
 
-    // Its GL objects deleted, and the glass's texture given back to Hyprland:
-    // its level 0 read again.
+    // Its GL objects deleted, and the glass's texture given back to Hyprland.
     void forget(SCoarse coarse) {
-        const auto frosted = coarse.frosted.lock();
         forgetLevels(coarse);
         if (coarse.feed)
             glDeleteTextures(1, &coarse.feed);
@@ -413,13 +428,6 @@ void main() {
             glDeleteTextures(1, &coarse.hiTex);
         if (coarse.hiFbo)
             glDeleteFramebuffers(1, &coarse.hiFbo);
-        if (frosted) {
-            const SGuest guest;
-            glActiveTexture(GL_TEXTURE4);
-            glBindTexture(GL_TEXTURE_2D, frosted->m_texID);
-            frosted->minFilter = GL_LINEAR;
-            frosted->setTexParameter(GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        }
     }
 
     // The windows' uniform block as contract.glsl's Windows lays it out.
@@ -472,7 +480,9 @@ void main() {
         // Each monitor's frames shown, and its sleep and wake, which can pass
         // without a frame.
         std::vector<CHyprSignalListener>        watches;
-        std::string                             glassShader; // the surface shader in use, empty for Hyprland's own
+        std::string                             glassShader;  // the surface shader in use, empty for Hyprland's own
+        std::string                             glassVertex;  // the paired vertex shader in use
+        WP<SPreparedShaders>                    glassShaders; // live weak handle to Hyprland's bundle when our pair was loaded
         wl_event_source*                        settling = nullptr; // a settle() waiting for the loop
         // The world's clock (advance()): seconds of its own motion, wrapping
         // hourly, and when it last ran on (none once the world stood still
@@ -1023,6 +1033,23 @@ void main() {
             link(g->gpu.frame, g->source + FRAME_MAIN, "the theme's frame()");
 
         auto& gpu = g->gpu;
+        {
+            const SGuest guest;
+            for (const auto* p : {&gpu.backdrop, &gpu.frame}) {
+                if (!p->id)
+                    continue;
+                glUseProgram(p->id);
+                glUniform1i(p->drawnWorld, 4);
+                glUniform1i(p->glyphs, 5);
+                glUniform1i(p->feed, 6);
+                glUniform1i(p->wallpaper, 7);
+                glUniform3fv(p->accent, 1, g->accent.data());
+                glUniform3fv(p->background, 1, g->shades[0].value_or(std::array<float, 3>{}).data());
+            }
+            glUseProgram(gpu.frost.id);
+            glUniform1i(gpu.frost.source, 4);
+            glUniformMatrix3fv(gpu.frost.proj, 1, GL_TRUE, std::array<float, 9>{2, 0, -1, 0, 2, -1, 0, 0, 1}.data());
+        }
         GLint vao = 0, buffer = 0;
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
@@ -1385,7 +1412,7 @@ void main() {
     }
 
     // Whether an ambient rest tick should also refresh the frosted glass cache
-    // (2 Hz when frosted windows are visible, so heavily blurred glass glides
+    // (1 Hz when frosted windows are visible, so heavily blurred glass glides
     // smoothly without re-compositing every window interior on every tick).
     bool ambientTickFull(const PHLMONITOR& monitor, Clock::time_point now) {
         if (!g || g->glass >= 1.F)
@@ -1781,7 +1808,7 @@ void main() {
     // variant only) and cinemaHold() where the frost is composited. Hyprland
     // reads shaders from a directory before its built-in ones, so it is
     // written to one of the plugin's and loaded with reloadShaders.
-    std::string glassShaderSource() {
+    std::string glassShaderSource(std::string& vertex) {
         const auto glass = g->glass;
         if (g->source.empty() || glass >= 1.F || !g->shades[0])
             return "";
@@ -1810,6 +1837,20 @@ void main() {
         std::string keys;
         for (const auto& c : g->shades)
             keys += (keys.empty() ? "" : ", ") + vec3(c.value_or(*g->shades[0]));
+        const int level = frostLevel();
+        const auto texVertex = std::ranges::find(SHADERS, std::string_view{"tex300.vert"}, [](const auto& pair) { return pair.first; });
+        const std::string entry = "void main() {";
+        if (texVertex != SHADERS.end()) {
+            vertex = texVertex->second;
+            if (const auto pos = vertex.find(entry); pos != std::string::npos)
+                vertex.replace(pos, entry.size(), std::format(R"(uniform sampler2D blurredBG;
+flat out highp vec4 cinemaFrostSizes;
+void main() {{
+    ivec2 cinemaBase = textureSize(blurredBG, 0);
+    cinemaFrostSizes = vec4(max(cinemaBase >> {}, ivec2(1)), max(cinemaBase >> {}, ivec2(1)));)", level, level + 1));
+            else
+                vertex.clear();
+        }
         source.insert(at, std::format(R"(// omarchy-cinema glass: see the backdrop plugin.
 const vec3  CINEMA_BACKGROUNDS[{}] = vec3[]({});
 const float CINEMA_GLASS = {:.4f};
@@ -1818,14 +1859,14 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
 #define CINEMA_GREY {:.6f}
 const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
 )",
-                                      SHADES.size(), keys, glass, frostLevel(), frostLevel() + 1, vec3(*g->shades[0]), vec3(g->muted), grey, side, limit) +
-                              DITHER + GLASS);
-        source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor), cinemaCard);\n#endif\n\n");
+                                      SHADES.size(), keys, glass, level, level + 1, vec3(*g->shades[0]), vec3(g->muted), grey, side, limit) +
+                              (vertex.empty() ? "" : "#define CINEMA_VERTEX_FROST\n") + DITHER + GLASS);
+        source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n    int cinemaLayer;\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor, cinemaLayer), cinemaCard);\n#endif\n\n");
         source = std::regex_replace(source, std::regex(R"(\w+\.a <= discardAlphaValue)"), "cinemaOwn <= discardAlphaValue");
         // The frost is held where Hyprland composites it, for the window's
         // pixel and, when it mirrors, the mirror's.
         static const std::regex COMPOSITE(R"((pixColor|mirrorColor) \+= (blurred\w+) \* (\w+);)");
-        source = std::regex_replace(source, COMPOSITE, "$1 = cinemaHold($1, blurUV, $3 * cinemaCard);");
+        source = std::regex_replace(source, COMPOSITE, "$1 = cinemaComposite($1, blurUV, $3 * cinemaCard, cinemaLayer);");
         return source;
     }
 
@@ -1834,19 +1875,46 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return std::string(runtime && *runtime ? runtime : "/tmp") + "/omarchy-cinema/shaders";
     }
 
+    bool glassAttached() {
+        return g && !g->glassShader.empty() && g_pHyprOpenGL && g->glassShaders.lock() == g_pHyprOpenGL->m_shaders;
+    }
+
+    void clearGlassFiles() {
+        std::error_code ec;
+        std::filesystem::remove(glassDir() + "/surface.frag", ec);
+        std::filesystem::remove(glassDir() + "/tex300.vert", ec);
+    }
+
     // Loads the glass shader the theme asks for, or Hyprland's own, when that
-    // changed. Hyprland's hyprctl reloadshaders does the same from its loop.
+    // changed or Hyprland replaced its prepared shader bundle (reloadshaders).
     void applyGlass() {
-        const auto wanted = glassShaderSource();
-        if (wanted == g->glassShader)
+        std::string vertex;
+        const auto  wanted  = glassShaderSource(vertex);
+        const bool  matched = g_pHyprOpenGL && g->glassShaders.lock() == g_pHyprOpenGL->m_shaders;
+        if (wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || matched))
             return;
-        if (!wanted.empty()) {
+        if (wanted.empty()) {
+            clearGlassFiles();
+            for (auto& [id, coarse] : g->gpu.coarse)
+                unfrost(coarse);
+        } else {
             std::filesystem::create_directories(glassDir());
+            std::error_code ec;
+            if (!vertex.empty())
+                std::ofstream(glassDir() + "/tex300.vert") << vertex;
+            else
+                std::filesystem::remove(glassDir() + "/tex300.vert", ec);
             std::ofstream(glassDir() + "/surface.frag") << wanted;
         }
         clearProgram();
-        if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir()))
+        if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir())) {
             g->glassShader = wanted;
+            g->glassVertex = vertex;
+            if (wanted.empty() || !g_pHyprOpenGL)
+                g->glassShaders.reset();
+            else
+                g->glassShaders = g_pHyprOpenGL->m_shaders;
+        }
     }
 
     // Everything else the contract gives a film (uploadShapes()), for program
@@ -1861,18 +1929,12 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         glUniform4f(p.area, area.x, area.y, area.w, area.h);
         glUniform2f(p.resolution, monitor->m_size.x, monitor->m_size.y);
         glUniform1f(p.time, answer.time);
-        glUniform3fv(p.accent, 1, g->accent.data());
-        glUniform3fv(p.background, 1, g->shades[0].value_or(std::array<float, 3>{}).data());
         glUniform4fv(p.focused, 1, scene.focus.data());
         glUniform4fv(p.reserved, 1, scene.reserved.data());
-        glUniform1i(p.drawnWorld, 4);
         glUniformMatrix3fv(p.worldProj, 1, GL_TRUE, kept.proj.getMatrix().data());
         glUniform1i(p.windowCount, scene.shapes.size());
         glUniform1i(p.focusedIndex, scene.focusedIndex);
         glUniform1f(p.focusAlpha, scene.focusAlpha);
-        glUniform1i(p.glyphs, 5);
-        glUniform1i(p.feed, 6);
-        glUniform1i(p.wallpaper, 7);
         glUniform2f(p.wallpaperSize, g->wallpaperWidth, g->wallpaperHeight);
         glUniform1i(p.feedCount, gpu.glyphsUploaded && kept.feedUploaded ? int(kept.feedCount) : 0);
         glUniform1i(p.feedPos, int(kept.feedPos));
@@ -1897,6 +1959,8 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
 
     // Draws the square over each rect of `where`, a part of the damage.
     void drawSquare(Render::CRenderContext& ctx, const SCoarse& kept, const CRegion& where, const std::function<void()>& set) {
+        if (where.empty())
+            return;
         prepare(kept, false, set);
         where.forEachRect([&ctx](const auto& rect) {
             g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
@@ -1941,9 +2005,6 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         }
         const auto& p = g->gpu.frost;
         glUseProgram(p.id);
-        glUniformMatrix3fv(p.proj, 1, GL_TRUE, std::array<float, 9>{2, 0, -1, 0, 2, -1, 0, 0, 1}.data());
-        glUniform4f(p.area, 0, 0, 1, 1);
-        glUniform1i(p.source, 4);
         // The two levels' sizes, as GL makes them from level 0.
         const auto       sized = [&](int by) { return std::array{std::max(int(blur->m_size.x) >> by, 1), std::max(int(blur->m_size.y) >> by, 1)}; };
         const std::array read{sized(plan.read), sized(plan.read + 1)};
@@ -1954,8 +2015,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             glViewport(0, 0, size[0], size[1]);
             glUniform2f(p.resolution, size[0], size[1]);
             glUniform1i(p.kernel, step.kernel);
-            glUniform1f(p.sigma, step.sigma);
-            glUniform2f(p.along, step.along[0], step.along[1]);
+            if (step.kernel == 1) {
+                glUniform1f(p.sigma, step.sigma);
+                glUniform2f(p.along, step.along[0], step.along[1]);
+            }
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
     }
@@ -1987,13 +2050,8 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             const auto monitor = m_monitor.lock();
             if (!monitor)
                 return {};
-            // The textures for this frame, filled here, where the render
-            // context is current; every frame drawn after reads them.
-            const SGuest guest;
-            auto&        gpu = g->gpu;
-            glBindBuffer(GL_UNIFORM_BUFFER, gpu.windows);
-            auto&        state = g->monitors[monitor->m_id];
-            uploadShapes(monitor, state.drawn.shapes);
+            auto& gpu = g->gpu;
+            auto& state = g->monitors[monitor->m_id];
             // The world drawn for the frost is kept, and drawn again only when
             // the world changed or for a new plan. The frost is made from it
             // only on a frame something reads it: Hyprland has queued its
@@ -2002,16 +2060,22 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             // or layer that appears, moves or comes with a workspace reads a
             // frost made this frame.
             auto&      coarse    = gpu.coarse[monitor->m_id];
-            const bool whole     = replan(coarse, monitor) || state.stale;
-            state.stale          = false;
+            using EContents = SCoarse::EContents;
+            state.stale = replan(coarse, monitor) || state.stale;
+            if (state.stale)
+                coarse.contents = EContents::Stale;
             const auto resources = monitor->resources();
             const auto blur      = resources && resources->m_blurFB && resources->m_blurFB->isAllocated() ? resources->m_blurFB : nullptr;
             const auto scene     = ctx.sceneResources();
             const bool readers   = scene ? scene->blurQueued() : monitor->m_blurFBShouldRender;
-            if (whole)
-                coarse.frostCurrent = false;
-            const bool frosting   = g->glass < 1.F && blur && readers && (!coarse.frostCurrent || !frosts(coarse, blur));
-            const bool needCoarse = frosting || (g->framed && g->usesWorldAt);
+            const bool frosting = glassAttached() && blur && readers && (coarse.contents != EContents::Frost || !frosts(coarse, blur));
+            const bool drawWorld = coarse.contents == EContents::Stale && (frosting || (g->framed && g->usesWorldAt));
+            if (ctx.m_data.damage.empty() && !frosting && !gpu.frame.id)
+                return {};
+            // The textures and windows for this frame, read by the passes after it.
+            const SGuest guest;
+            glBindBuffer(GL_UNIFORM_BUFFER, gpu.windows);
+            uploadShapes(monitor, state.drawn.shapes);
             if (!g->glyphPixels.empty()) {
                 glActiveTexture(GL_TEXTURE5);
                 glBindTexture(GL_TEXTURE_2D, gpu.glyphs);
@@ -2019,7 +2083,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     upload(GL_R8, g->glyphWidth, g->glyphHeight, GL_RED, GL_UNSIGNED_BYTE, g->glyphPixels.data(), GL_LINEAR);
                     gpu.glyphsUploaded = true;
                 }
-                if (whole && coarse.feedUploaded != g->feedChanges) {
+                if (state.stale && coarse.feedUploaded != g->feedChanges) {
                     if (!coarse.feed)
                         glGenTextures(1, &coarse.feed);
                     glActiveTexture(GL_TEXTURE6);
@@ -2030,6 +2094,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     coarse.feedPos      = g->feedPos;
                 }
             }
+            state.stale = false;
             if (!g->wallpaperPixels.empty()) {
                 if (!g->wallpaper)
                     glGenTextures(1, &g->wallpaper);
@@ -2048,10 +2113,9 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             // the size of the level the glass reads, and the glass's frost
             // made from it (frost()); Hyprland's framebuffers and viewport put
             // back.
-            if ((whole && needCoarse) || frosting) {
-                GLint draw = 0, read = 0;
+            if (drawWorld || frosting) {
+                GLint draw = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
-                glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
                 std::array<GLint, 4> viewport{};
                 glGetIntegerv(GL_VIEWPORT, viewport.data());
                 if (coarse.textures.empty()) {
@@ -2071,26 +2135,26 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                        glBindFramebuffer(GL_FRAMEBUFFER, coarse.fbos[k]);
-                        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.textures[k], 0);
+                        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.fbos[k]);
+                        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.textures[k], 0);
                     }
                 }
                 g_pHyprOpenGL->disableScissor();
-                if (whole && needCoarse) {
-                    glBindFramebuffer(GL_FRAMEBUFFER, coarse.fbos[0]);
+                if (drawWorld) {
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.fbos[0]);
                     glViewport(0, 0, coarse.plan.sizes[0][0], coarse.plan.sizes[0][1]);
                     coarse.proj = proj;
                     prepare(coarse, true, set);
                     glUniform1f(gpu.backdrop.spread, (1 << coarse.plan.read) / monitor->m_scale);
                     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                    coarse.contents = EContents::World;
                 }
                 if (frosting) {
                     glBindVertexArray(gpu.vao);
                     frost(coarse, blur);
-                    coarse.frostCurrent = true;
+                    coarse.contents = EContents::Frost;
                 }
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             }
             // At full size over the damage Hyprland leaves it: all of it but
@@ -2127,8 +2191,8 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-                    glBindFramebuffer(GL_FRAMEBUFFER, coarse.hiFbo);
-                    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.hiTex, 0);
+                    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.hiFbo);
+                    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.hiTex, 0);
                     coarse.hiSize = want;
                 }
                 g_pHyprOpenGL->disableScissor();
@@ -2221,25 +2285,33 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             const auto found  = std::ranges::find(shapes, m_window, &SShape::id);
             if (found == shapes.end())
                 return {};
-            const int  index = found - shapes.begin();
             const CBox area  = band(*found);
             const auto onTarget = [&](CBox logical) {
                 ctx.m_data.renderModif.applyToBox(logical.scale(monitor->m_scale));
                 return logical;
             };
-            // A frame draws nothing over 2 px inside its window (contract.glsl),
-            // so the pixels wholly inside that are left out, as Hyprland's
-            // border leaves out the window's inside; CRegion would truncate a
-            // box's origin and size apart, so the pixels are counted here.
-            const CBox   inside = onTarget(CBox{found->rect[0], found->rect[1], found->rect[2], found->rect[3]}.expand(-found->rounding - 3.0));
-            const double left = std::ceil(inside.x), top = std::ceil(inside.y);
-            const CRegion within(left, top, std::max(std::floor(inside.x + inside.w) - left, 0.0), std::max(std::floor(inside.y + inside.h) - top, 0.0));
-            const auto   proj   = g_pHyprRenderer->projectBoxToTarget(ctx, onTarget(area));
+            const CBox target = onTarget(area);
+            auto damage = ctx.m_data.damage.copy();
+            if (target.rot == 0.F) {
+                // A frame draws nothing over 2 px inside its window (contract.glsl),
+                // so the pixels wholly inside that are left out, as Hyprland's
+                // border leaves out the window's inside; CRegion would truncate a
+                // box's origin and size apart, so the pixels are counted here.
+                const CBox    inside = onTarget(CBox{found->rect[0], found->rect[1], found->rect[2], found->rect[3]}.expand(-found->rounding - 3.0));
+                const double  left = std::ceil(inside.x), top = std::ceil(inside.y);
+                const CRegion within(left, top, std::max(std::floor(inside.x + inside.w) - left, 0.0), std::max(std::floor(inside.y + inside.h) - top, 0.0));
+                damage.subtract(within);
+                const double x = std::floor(target.x), y = std::floor(target.y);
+                damage.intersect(x, y, std::ceil(target.x + target.w) - x, std::ceil(target.y + target.h) - y);
+            }
+            if (damage.empty())
+                return {};
+            const auto proj = g_pHyprRenderer->projectBoxToTarget(ctx, target);
             const SGuest guest;
             g_pHyprRenderer->blend(true);
-            drawSquare(ctx, g->gpu.coarse[monitor->m_id], ctx.m_data.damage.copy().subtract(within), [&] {
+            drawSquare(ctx, g->gpu.coarse[monitor->m_id], damage, [&] {
                 setUniforms(g->gpu.frame, monitor, state.drawn, state.answered, proj, area);
-                glUniform1i(g->gpu.frame.frameWindow, index);
+                glUniform1i(g->gpu.frame.frameWindow, found - shapes.begin());
                 glUniform1f(g->gpu.frame.frameAlpha, m_alpha);
                 glUniform1f(g->gpu.frame.frameBorder, m_border);
             });
@@ -2545,9 +2617,17 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         auto& ctx = event.context->get();
         if (ctx.readOnlyEffects() || !program())
             return;
-        // The backdrop makes the glass's frost itself (frost()), so Hyprland's
-        // own blur of the screen is not queued after it.
-        event.monitor->m_blurFBDirty = false;
+        // Only suppress Hyprland's native blur when our prepared glass shader
+        // pair is the one actually loaded; if a bare `hyprctl reloadshaders`
+        // detached it, restore linear level-0 sampling on the blur texture,
+        // keep native blur active, and schedule reinstallation.
+        if (glassAttached()) {
+            event.monitor->m_blurFBDirty = false;
+        } else if (!g->glassShader.empty()) {
+            if (const auto coarse = g->gpu.coarse.find(event.monitor->m_id); coarse != g->gpu.coarse.end())
+                unfrost(coarse->second);
+            settle();
+        }
         auto& state    = g->monitors[event.monitor->m_id];
         state.drawn    = state.pending;
         state.answered = state.answer;
@@ -2645,6 +2725,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
         if (state.pace)
             wl_event_source_remove(state.pace);
     clearProgram();
+    clearGlassFiles();
     if (!g->glassShader.empty())
         g_pHyprRenderer->reloadShaders("");
     g_pHyprRenderer->context().m_pass.removeAllOfType("CBackdropPass");

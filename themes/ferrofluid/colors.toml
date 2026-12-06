@@ -41,8 +41,8 @@ bright_magenta = "#d8bfff"
 glass = "0.56"
 frost = "3"
 
-# Magnetic field ridges reach across wide gaps between windows.
-reach = "420"
+# Spikes rise within 140 px of a window.
+reach = "150"
 
 # Material tokens (tools/theme-build.py)
 radius = "16"

@@ -1,224 +1,217 @@
 // omarchy-cinema contract 17
-// Optical Prism: matte anodized optical breadboard crossed by a drifting shaft
-// of collimated white light. Every window acts as a thick flint-glass prism:
-// light hitting its edge splits into a continuous physical spectrum fan across
-// the bench and through neighboring frosted windows. Landing sends an RGB
-// chromatically separated shock-ring; speaking shimmers diffraction fringes
-// along the beam. Each window's frame refracts R, G, and B at distinct offsets
-// through worldAt() like real cut crystal.
+// Flint glass on an anodized optical bench.
+const vec3 SILVER = vec3(0.83, 0.91, 1.0);
+const vec3 FLINT = vec3(0.30, 0.51, 0.72);
 
-const vec3 BEAM_WHITE = vec3(0.95, 0.97, 1.00);
-const vec3 SPEC_CYAN  = vec3(0.45, 0.90, 1.00);
-const vec3 LUMA       = vec3(0.2126, 0.7152, 0.0722);
-const float CEILING   = 0.088;
-
-vec3 underGlass(vec3 c) {
-    vec3 l = pow(max(c, 0.0), vec3(2.2));
-    float y = max(dot(l, LUMA), 1e-6), knee = CEILING * 0.48;
-    float held = y < knee ? y : knee + (CEILING - knee) * (1.0 - exp((knee - y) / (CEILING - knee)));
-    l = max(mix(vec3(y), l, 1.25), 0.0) * (held / y);
-    return pow(l, vec3(1.0 / 2.2));
+float band(float distance, float width) {
+    return max(1.0 - abs(distance) / width, 0.0);
 }
 
-// Smooth physical visible spectrum (0 = red, 0.35 = green, 0.65 = cyan, 1 = violet).
+float square(float x) {
+    return x * x;
+}
+
+// Three overlapping wavelength responses, from red to violet.
 vec3 spectrum(float t) {
-    t = clamp(t, 0.0, 1.0);
-    vec3 c = 0.5 + 0.5 * cos(TAU * (0.82 * t + vec3(0.0, 0.33, 0.67)));
-    // Soft bell envelope so edges taper cleanly into the dark table.
-    float env = smoothstep(0.0, 0.14, t) * (1.0 - smoothstep(0.86, 1.0, t));
-    return c * env;
+    vec3 rgb = 1.0 - abs(t - vec3(0.12, 0.46, 0.77)) * vec3(3.6, 3.2, 3.3);
+    rgb.r = max(rgb.r, 0.56 * band(t - 1.0, 0.22));
+    return clamp(rgb, 0.0, 1.0);
 }
 
-// Chromatically separated impulse rings (R/G/B travel at slightly different speeds).
-vec3 prismAnswers(vec2 px, float inside) {
+vec3 rays(vec2 p, float width, float strength) {
+    // The spectrum widens as the red and violet rays diverge.
+    float t = (p.y - p.x * 0.075) / width;
+    if (t < 0.0 || t > 1.0) return vec3(0.0);
+    float aperture = smoothstep(0.0, 0.055, t) * (1.0 - smoothstep(0.93, 1.0, t));
+    float ridges = 0.70 + 0.30 * abs(fract(t * 7.0 + 0.5) * 2.0 - 1.0);
+    return spectrum(t) * (strength * aperture * ridges);
+}
+
+float acrossEdge(vec2 p, vec2 a, vec2 b) {
+    vec2 e = b - a;
+    return dot(p - a, vec2(-e.y, e.x)) * inversesqrt(dot(e, e));
+}
+
+float facet(vec2 p, vec2 a, vec2 b, vec2 c) {
+    return min(acrossEdge(p, a, b), min(acrossEdge(p, b, c), acrossEdge(p, c, a)));
+}
+
+// Two faces of the triangular crystal. The joined edge is the exit bevel.
+vec3 crystal(vec2 p, float aa) {
+    const vec2 peak = vec2(-48.0, -143.0);
+    const vec2 heel = vec2(-145.0, 70.0);
+    const vec2 toe = vec2(56.0, 70.0);
+    const vec2 cut = vec2(83.0, -41.0);
+    float front = facet(p, peak, toe, heel);
+    float side = facet(p, peak, cut, toe);
+    float face = max(front, side);
+    if (face < -aa - 2.0) return vec3(0.0);
+
+    float bevel = band(face, aa + 1.6);
+    float seam = band(acrossEdge(p, peak, toe), aa + 1.25);
+    float polish = band(acrossEdge(p, heel, peak) - 9.0, 7.0) * smoothstep(-70.0, 30.0, p.y);
+    float reflection = square(band(p.y + p.x * 0.40 + 35.0, 94.0));
+    float entry = band(p.y + 12.0 + p.x * 0.09, 5.0 + aa);
+    float internal = band(p.y - p.x * 0.23 - 15.0, 9.0 + aa);
+    vec3 body = FLINT * (0.065 + 0.22 * reflection + 0.12 * step(front, side));
+    body += SILVER * (0.42 * bevel + 0.32 * seam + 0.23 * polish);
+    body += SILVER * (0.24 * entry + 0.30 * internal);
+    return body * smoothstep(-aa, aa, face);
+}
+
+vec3 bench(vec2 p, float aa) {
     vec3 light = vec3(0.0);
-    for (int k = impulseCount - 1; k >= 0; k--) {
-        vec4 e = impulses[k];
-        int kind = impulseKinds[k];
-        float age = e.z;
-        if (age > 1.8) break;
-        if (kind == CLOSE) {
-            float r = length(px - e.xy);
-            float base = 36.0 + age * 250.0;
-            if (abs(r - base) > 150.0) continue;
-            float fade = swell(age, 0.08, 1.5);
-            vec3 rgb = vec3(
-                exp(-abs(r - (base - 9.0)) / 10.0),
-                exp(-abs(r - base) / 10.0),
-                exp(-abs(r - (base + 9.0)) / 10.0)
-            );
-            light += rgb * 0.48 * fade;
-            continue;
-        }
-        vec4 rect = impulseRect(k);
-        float d = rectDistance(px, rect, 12.0);
-        if (d < -3.0) continue;
-        if (kind == LAND) {
-            float base = age * 330.0;
-            if (abs(d - base) > 200.0) continue;
-            float fade = exp(-age * 1.9) * e.w;
-            vec3 rgb = vec3(
-                exp(-abs(d - (base - 11.0)) / 14.0),
-                exp(-abs(d - base) / 14.0),
-                exp(-abs(d - (base + 11.0)) / 14.0)
-            );
-            light += rgb * 0.55 * fade;
-        } else if (kind == OPEN) {
-            if (age > 1.0) continue;
-            float f = openingFront(d, min(age, 0.7));
-            float fade = swell(age, 0.12, 1.0);
-            vec3 rgb = vec3(
-                glowLine(abs(f - 4.0), 1.6, vec2(0.3, 6.0)),
-                glowLine(f, 1.6, vec2(0.3, 6.0)),
-                glowLine(abs(f + 4.0), 1.6, vec2(0.3, 6.0))
-            );
-            light += rgb * 0.30 * fade;
-        } else if (kind == FOCUS) {
-            float w = focusWarmth(d, e);
-            if (w <= 0.001) continue;
-            float ang = clamp((px.x - rect.x) / max(rect.z, 1.0), 0.0, 1.0);
-            light += mix(BEAM_WHITE, spectrum(ang), 0.7) * w * 0.38;
+    if (p.x < -105.0) {
+        float arrival = p.y + 12.0 + p.x * 0.09;
+        if (abs(arrival) < 80.0) {
+            float start = smoothstep(-970.0, -585.0, p.x);
+            float end = 1.0 - smoothstep(-123.0, -105.0, p.x);
+            float shaft = 0.72 * band(arrival, 4.5 + aa)
+                        + 0.18 * square(band(arrival, 21.0))
+                        + 0.075 * square(band(arrival, 80.0));
+            if (voice > 0.0) shaft *= 1.0 + 0.28 * voice * cos(arrival * 0.53 - cycle(1.0) * TAU);
+            light += SILVER * (shaft * start * end);
         }
     }
-    return light * mix(1.0, 0.55, inside);
+    if (p.x > 28.0 && p.y > 0.0) {
+        vec2 r = p - vec2(28.0, 18.0);
+        float width = 13.0 + r.x * 0.30;
+        float start = smoothstep(0.0, 36.0, r.x);
+        float fade = 1.0 - smoothstep(370.0, 1220.0, r.x);
+        light += rays(r, width, 0.79 * start * fade);
+        if (r.x > 170.0 && r.y < r.x * 0.46) {
+            float pool = square(band(r.x - 590.0, 420.0));
+            light += spectrum(clamp(r.y / width - 0.23, 0.0, 1.0))
+                   * (0.21 * pool * square(band(r.y - r.x * 0.33, 95.0)));
+        }
+    }
+    if (p.x > -148.0 && p.x < 86.0 && p.y > -146.0 && p.y < 73.0) {
+        light += crystal(p, aa);
+    }
+    return light;
+}
+
+vec3 prismAnswers(vec2 px) {
+    vec3 light = vec3(0.0);
+    for (int k = impulseCount - 1; k >= 0; --k) {
+        vec4 e = impulses[k];
+        if (e.z >= 1.3) break;
+        int kind = impulseKinds[k];
+        float front, width, fade;
+        if (kind == CLOSE) {
+            float radius = 35.0 + e.z * 245.0;
+            vec2 rel = px - e.xy;
+            if (max(abs(rel.x), abs(rel.y)) > radius + 30.0) continue;
+            front = length(rel) - radius;
+            width = 16.0;
+            fade = swell(e.z, 0.07, 1.3);
+        } else {
+            if (e.z >= 1.0) continue;
+            vec4 r = impulseRect(k);
+            vec2 q = max(r.xy - px, px - r.xy - r.zw);
+            if (max(q.x, q.y) > (kind == LAND ? e.z * 310.0 + 44.0 : 104.0)) continue;
+            float d = rectDistance(px, r, 12.0);
+            if (d < -2.0) continue;
+            if (kind == FOCUS) {
+                light += SILVER * (0.29 * e.w * swell(e.z, 0.12, 0.9) * square(band(d, 85.0)));
+                continue;
+            }
+            float settle = max(1.0 - e.z / 0.70, 0.0);
+            front = d - (kind == LAND ? e.z * 310.0 : 60.0 * settle * settle);
+            width = kind == LAND ? 25.0 : 9.0;
+            fade = e.w * swell(e.z, 0.09, 1.0);
+        }
+        vec3 ring = max(1.0 - abs(front + width * vec3(0.40, 0.0, -0.40)) / width, 0.0);
+        light += ring * ring * (0.32 * fade);
+    }
+    return light;
 }
 
 vec4 backdrop(vec2 px) {
-    // Matte anodized optical breadboard with M6 mounting-hole grid (48px pitch).
-    vec3 col = vec3(0.018, 0.022, 0.036);
-    if (spread == 0.0) {
-        vec2 cell = mod(px, 48.0) - 24.0;
-        float hole = 1.0 - smoothstep(2.0, 3.3, length(cell));
-        float bevel = smoothstep(2.2, 3.6, length(cell)) * (1.0 - smoothstep(3.6, 5.2, length(cell)));
-        float topRim = clamp(-cell.y / max(length(cell), 1.0), 0.0, 1.0);
-        col = mix(col, vec3(0.007, 0.009, 0.016), hole * 0.85);
-        col += vec3(0.025, 0.030, 0.045) * bevel * (0.3 + 0.7 * topRim);
-    }
+    float scale = resolution.y / 1440.0;
+    vec2 origin = resolution * vec2(0.46, 0.48);
+    vec2 p = (px - origin) / scale;
+    float aa = 0.8 + 0.42 * spread / scale;
+    vec3 light = vec3(0.0);
 
-    // Collimated white light shaft drifting slowly across the optical table.
-    float beamAngle = 0.42 + 0.07 * sin(cycle(60.0) * TAU);
-    vec2 beamDir = vec2(cos(beamAngle), sin(beamAngle));
-    vec2 beamNorm = vec2(-beamDir.y, beamDir.x);
-    vec2 anchor = resolution * vec2(0.34, 0.28) + vec2(sin(cycle(40.0) * TAU) * 80.0, cos(cycle(60.0) * TAU) * 50.0);
     if (focusAlpha > 0.0) {
-        vec2 fMid = focused.xy + focused.zw * 0.5;
-        anchor = mix(anchor, fMid, 0.35 * focusAlpha);
-    }
-    float distBeam = dot(px - anchor, beamNorm);
-    float beamCore = exp(-pow(distBeam / 190.0, 2.0));
-    float beamHalo = exp(-abs(distBeam) / 420.0);
-    // Voice adds delicate optical diffraction fringes along the collimated beam.
-    float fringe = 1.0 + voice * 0.35 * sin(distBeam * 0.22 - cycle(1.0) * TAU * 2.0);
-    vec3 light = BEAM_WHITE * (beamCore * 0.11 + beamHalo * 0.04) * fringe;
-
-    // Single pass over windows: each window casts a shadow + spectral dispersion fan!
-    Seen seen = UNSEEN;
-    float shadow = 0.0;
-    float focusRounding = 12.0;
-    vec3 caustic = vec3(0.0);
-
-    uint left = windowsAt(px);
-    for (int i = -1; next(left, i);) {
-        Window w = window(px, i);
-        see(seen, w);
-        if (w.i == focusedIndex) focusRounding = w.rounding;
-        shadow = max(shadow, windowShadow(px, w, beamDir, 20.0 + 24.0 * w.lift, 34.0 + 26.0 * w.lift));
-
-        if (w.d > -4.0 && w.d < 520.0) {
-            vec2 center = w.rect.xy + w.rect.zw * 0.5;
-            vec2 rel = px - center;
-            float along = dot(rel, beamDir);
-            float across = dot(rel, beamNorm);
-            // How strongly the light beam illuminates this prism window.
-            float lit = (0.45 + 0.55 * exp(-pow(dot(center - anchor, beamNorm) / 520.0, 2.0))) * w.alpha * (0.65 + 0.55 * w.lift);
-
-            // Dispersed spectrum fan emerges along the exit edge of the window!
-            if (along > -60.0 && w.d > -2.0) {
-                float halfH = 0.5 * (abs(beamNorm.x) * w.rect.z + abs(beamNorm.y) * w.rect.w);
-                float fanWidth = max(halfH * 0.95 + max(w.d, 0.0) * 0.42, 60.0);
-                float specCoord = 0.5 + across / (fanWidth * 1.45);
-                // Slight dispersion angle shift with window lift and breathing.
-                specCoord += 0.05 * sin(cycle(20.0) * TAU + float(w.i));
-                if (specCoord > 0.0 && specCoord < 1.0) {
-                    float falloff = exp(-max(w.d, 0.0) / (155.0 + 70.0 * w.lift)) * smoothstep(-60.0, 90.0, along);
-                    // Crisp caustic focus ridge near the prism exit.
-                    float focusBand = 0.65 + 0.65 * exp(-pow((w.d - 42.0) / 48.0, 2.0));
-                    caustic += spectrum(specCoord) * falloff * focusBand * lit * 0.42;
-                }
-            }
-
-            // Moving a prism window trails a spectral comet wake!
-            float spd = length(w.velocity);
-            if (spd > 40.0 && w.d > 0.0 && w.d < 260.0) {
-                float s = wakeStrength(w, 1300.0);
-                vec2 vdir = w.velocity / spd;
-                float dR = max(rectDistance(px + vdir * 12.0, ago(w, 0.11), w.rounding), 0.0);
-                float dG = max(rectDistance(px,              ago(w, 0.11), w.rounding), 0.0);
-                float dB = max(rectDistance(px - vdir * 12.0, ago(w, 0.11), w.rounding), 0.0);
-                vec3 rgbWake = vec3(exp(-dR / 44.0), exp(-dG / 44.0), exp(-dB / 44.0));
-                caustic += rgbWake * exp(-w.d / 120.0) * s * 0.45;
-            }
-        }
-    }
-
-    float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    col *= (1.0 - 0.50 * shadow);
-
-    // Focused prism crystal aura.
-    if (focusAlpha > 0.0) {
-        float fd = rectDistance(px, focused, focusRounding);
-        if (fd > 0.0 && fd < 240.0) {
+        vec2 offset = px - focused.xy;
+        vec2 beyond = offset - focused.zw;
+        vec2 gap = max(-offset, beyond);
+        float edge = max(gap.x, gap.y);
+        if (edge > -8.0 && edge < 104.0) {
+            vec3 tint = mix(FLINT, SILVER, band(px.y - focused.y, 96.0));
             float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.7) : 0.0;
-            float breath = 0.5 + 0.5 * sin(cycle(10.0) * TAU);
-            float t = clamp((px.x - focused.x) / max(focused.z, 1.0) * 0.8 + 0.1 + 0.08 * sin(cycle(30.0) * TAU), 0.05, 0.95);
-            vec3 tint = mix(BEAM_WHITE, spectrum(t), 0.65);
-            light += tint * exp(-fd / (34.0 + 12.0 * breath)) * (0.14 + 0.05 * breath + 0.30 * flare + 0.15 * voice) * focusAlpha;
+            float hot = 0.20 + 0.18 * voice + 0.34 * flare;
+            float aura = square(band(edge - 2.0, 102.0)) * smoothstep(-8.0, 0.0, edge);
+            light += tint * (aura * hot * focusAlpha);
+        }
+
+        float dx = beyond.x;
+        if (dx > 0.0 && dx < 204.0) {
+            float beamY = origin.y - 12.0 * scale - 0.09 * (focused.x - origin.x);
+            float hit = clamp(beamY, focused.y + focused.w * 0.2, focused.y + focused.w * 0.8);
+            float lit = band(hit - beamY, 155.0);
+            light += rays(vec2(dx, px.y - hit), 14.0 + dx * 0.46,
+                          0.45 * focusAlpha * lit * square(band(dx, 204.0)));
         }
     }
 
-    light += caustic * mix(1.0, 0.72, inside);
-    if (impulseCount > 0) light += prismAnswers(px, inside);
-
-    // Optical reflection streak across frosted glass panes.
-    if (seen.over >= 0) {
-        Window o = window(px, seen.over);
-        light += (SPEC_CYAN * 0.025 * exp(-(px.y - o.rect.y) / 150.0) + BEAM_WHITE * 0.024 * glassStreak(px, o.rect)) * o.alpha;
+    vec2 motion = focusVelocity();
+    if (dot(motion, motion) > 1600.0) {
+        uint left = windowsAt(px);
+        for (int i = -1; next(left, i);) {
+            Window w = window(px, i);
+            float speed2 = dot(w.velocity, w.velocity);
+            if (speed2 <= 1600.0 || w.d <= 0.0 || w.d >= 138.0) continue;
+            float oldEdge = rectDistance(px, ago(w, 0.11), w.rounding);
+            vec3 wake = max(1.0 - abs(oldEdge + vec3(12.0, 0.0, -12.0)) / 64.0, 0.0);
+            light += wake * wake * (0.36 * w.alpha * min(speed2 / 1200000.0, 1.0) * band(w.d - 12.0, 126.0));
+        }
     }
 
-    // Fine spectral line resting beneath the bar.
+    if (p.y > -150.0 && p.y < 483.0) light += bench(p, aa);
+    vec3 plate = background + vec3(0.012, 0.016, 0.031)
+               * square(band((px.y - origin.y) / resolution.y, 0.63));
+    if (spread == 0.0 && abs(p.y) < 324.0) {
+        vec2 hole = mod(p, 54.0) - 27.0;
+        float r2 = dot(hole, hole);
+        if (r2 < 20.0) {
+            float rim = band(r2 - 12.0, 8.0) * clamp(0.25 - hole.y * 0.22, 0.0, 1.0);
+            plate += vec3(0.027, 0.033, 0.048) * rim - plate * (0.45 * band(r2, 9.0));
+        }
+    }
+
+    if (impulseCount > 0) light += prismAnswers(px);
     float below;
-    if (atBar(px, below)) {
-        vec3 barTint = mix(BEAM_WHITE, spectrum(px.x / max(resolution.x, 1.0)), 0.55);
-        light += barTint * glowLine(abs(below), 1.1, vec2(0.25, 5.0)) * 0.24;
+    if (atBar(px, below) && abs(below) < 16.0) {
+        float edge = 0.33 * band(below, 1.8 + aa) + 0.11 * square(band(below, 16.0));
+        light += mix(SILVER, spectrum(px.x / resolution.x), 0.45) * edge;
     }
-
-    col += (1.0 - col) * (1.0 - exp(-light * 1.3));
-    float ug = spread > 0.0 ? 1.0 : inside;
-    if (ug > 0.001) col = mix(col, underGlass(col), ug);
-    return vec4(col, 1.0);
+    return vec4(plate + light * (spread > 0.0 ? 0.26 : 1.0), 1.0);
 }
 
-// Cut flint-glass bevel: true 3-channel RGB chromatic dispersion via worldAt().
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 24.0) return vec4(0.0);
-    vec4 r = w.rect;
-    vec2 n = edgeNormal(px, r, w.rounding);
+    if (d < -2.0 || d > 16.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
-    float side = glassSide(d, 9.0);
-    // Distinct refractive index per wavelength!
-    vec3 dispersed = vec3(
-        worldAt(px - n * (4.0 + 5.0 * side)).r,
-        worldAt(px - n * (6.5 + 6.5 * side)).g,
-        worldAt(px - n * (9.5 + 8.0 * side)).b
-    );
-    float rim = 1.0 - smoothstep(0.45, 1.75, abs(d - 0.5));
-    float specPos = clamp(around(px, r) * 1.4 - 0.2 + 0.1 * sin(cycle(30.0) * TAU), 0.05, 0.95);
-    vec3 edgeLight = focus
-        ? mix(BEAM_WHITE, spectrum(specPos), 0.72) * (0.95 + 0.25 * w.lift)
-        : mix(vec3(0.22, 0.26, 0.38), vec3(0.42, 0.48, 0.62), clamp(-n.y, 0.0, 1.0));
-    float halo = focus ? exp(-max(d, 0.0) / 10.0) * step(0.0, d) * (0.18 + 0.10 * w.lift + 0.24 * windowFlare(w.i, 0.7)) : 0.0;
-    vec3 col = dispersed * 1.45 * side * 0.88 + edgeLight * rim + edgeLight * halo;
-    float a = clamp(max(max(side * 0.88, rim), halo), 0.0, 1.0);
-    return vec4(col, a);
+    vec2 n = edgeNormal(px, w.rect, w.rounding);
+    float side = glassSide(d, 7.5);
+    float rim = band(d - 0.6, 1.7);
+    float gleam = 0.52 + 0.29 * max(-n.y, 0.0) + 0.12 * max(n.x, 0.0);
+    vec3 edge = mix(FLINT, SILVER, focus ? gleam : gleam * 0.38);
+    float wake = clamp(-dot(w.velocity, n) * 0.0005, 0.0, 0.36);
+    float glow = focus ? 0.14 + 0.10 * w.lift + 0.22 * windowFlare(w.i, 0.7) : 0.0;
+    float halo = (glow + wake) * square(band(d - 1.0, 15.0));
+    vec4 glass = vec4(edge * halo, halo);
+    if (side > 0.0) {
+        float shift = 4.0 + 4.0 * side;
+        vec3 split = vec3(worldAt(px - n * shift).r,
+                          worldAt(px - n * (shift + 3.5)).g,
+                          worldAt(px - n * (shift + 8.0)).b);
+        float alpha = side * 0.72;
+        vec3 tint = focus ? FLINT * 0.21 : FLINT * 0.10;
+        glass = vec4((split * 1.28 + tint) * alpha, alpha) + glass * (1.0 - alpha);
+    }
+    return vec4(edge * rim, rim) + glass * (1.0 - rim);
 }
