@@ -390,19 +390,7 @@ void main() {
         }
     };
 
-    // Its world and levels deleted, for a new plan's.
-    void forgetLevels(SCoarse& coarse) {
-        glDeleteTextures(coarse.textures.size(), coarse.textures.data());
-        glDeleteFramebuffers(coarse.fbos.size(), coarse.fbos.data());
-        glDeleteFramebuffers(coarse.frostFbos.size(), coarse.frostFbos.data());
-        coarse.textures.clear();
-        coarse.fbos.clear();
-        coarse.frostFbos = {};
-        coarse.frosted.reset();
-    }
-
-    // Its GL objects deleted, and the glass's texture given back to Hyprland:
-    // its level 0 read again.
+    // The glass's texture given back to Hyprland: its level 0 read again.
     void unfrost(SCoarse& coarse) {
         if (const auto frosted = coarse.frosted.lock()) {
             const SGuest guest;
@@ -420,8 +408,19 @@ void main() {
             coarse.contents = SCoarse::EContents::World;
     }
 
-    void forget(SCoarse coarse) {
+    // Its world and levels deleted, for a new plan's.
+    void forgetLevels(SCoarse& coarse) {
         unfrost(coarse);
+        glDeleteTextures(coarse.textures.size(), coarse.textures.data());
+        glDeleteFramebuffers(coarse.fbos.size(), coarse.fbos.data());
+        glDeleteFramebuffers(coarse.frostFbos.size(), coarse.frostFbos.data());
+        coarse.textures.clear();
+        coarse.fbos.clear();
+        coarse.frostFbos = {};
+    }
+
+    // Its GL objects deleted, and the glass's texture given back to Hyprland.
+    void forget(SCoarse coarse) {
         forgetLevels(coarse);
         if (coarse.feed)
             glDeleteTextures(1, &coarse.feed);
