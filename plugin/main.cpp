@@ -101,15 +101,15 @@ namespace {
     constexpr auto   VOICE_STALE = std::chrono::milliseconds(500);
     // At rest (no window motion, impulse or voice for REST_AFTER), kinetic
     // films pace to these ceilings on AC and battery; slower ambient shaders
-    // pace further from their fastest cycle/orbit period (restRateOf()).
-    constexpr double PACED_RATE_AC      = 30.0; // Hz
-    constexpr double PACED_RATE_BATTERY = 20.0; // Hz
-    // The desktop is at rest once nothing in its scene has changed for this
-    // long, and no impulse or voice is alive; after IDLE_SETTLE with zero
-    // activity it holds still (0% idle GPU) until the next change, unless
-    // OMARCHY_CINEMA_CONTINUOUS=1 or a theme's rest_fps keeps it ticking.
-    constexpr auto   REST_AFTER  = std::chrono::milliseconds(250);
-    constexpr auto   IDLE_SETTLE = std::chrono::seconds(3);
+    // pace further from their fastest cycle/orbit period. On AC power, animated
+    // backgrounds stay continuously alive at low GPU via exposed-only rest
+    // ticks and decoupled frost refresh (FROST_REST_INTERVAL). On battery,
+    // idle settles to 0 Hz after BATTERY_IDLE_SETTLE to protect battery life.
+    constexpr double PACED_RATE_AC       = 12.0; // Hz
+    constexpr double PACED_RATE_BATTERY  = 6.0;  // Hz
+    constexpr auto   REST_AFTER          = std::chrono::milliseconds(250);
+    constexpr auto   BATTERY_IDLE_SETTLE = std::chrono::seconds(15);
+    constexpr auto   FROST_REST_INTERVAL = std::chrono::milliseconds(500);
     // How often the power supply is read, at most.
     constexpr auto   POWER_EVERY = std::chrono::seconds(5);
     // The lettering is 16 by 6 cells; anything larger than this is not an
@@ -235,8 +235,10 @@ void main() {
         float                                 alphaFrom = 0;
         Clock::time_point focusMoved;
         bool                                  seen = false;
-        // Whether the world changed since its coarse world was drawn here.
+        // Whether the world changed since its coarse world was drawn here, and
+        // when the glass frost was last refreshed at rest.
         bool                                  stale = true;
+        Clock::time_point                     lastFrost;
         // Whether the frame being drawn is one the plugin asked for, which
         // alone moves time while the world is paced; and the timer that asks
         // for the next paced frame (onPresented()), while it is armed.
@@ -1273,37 +1275,65 @@ void main() {
         return Fullscreen::controller()->getFullscreenModes(monitor).internal == Fullscreen::FSMODE_FULLSCREEN;
     }
 
-    // Asks Hyprland to draw the monitor again in this frame. For frosted glass
-    // themes the whole monitor and blur cache are marked dirty so glass
-    // interiors update with the frost. For solid opaque themes (glass >= 1) no
-    // blur FB is queued, and rest-only ticks damage only the exposed backdrop
-    // outside solid tiled windows so Hyprland skips re-compositing them.
+    bool hasFrostedWindow(const PHLMONITOR& monitor) {
+        for (const auto& w : Desktop::windowState()->windows()) {
+            if (!w->mapped() || w->isHidden() || !w->m_workspace || !g_pHyprRenderer->shouldRenderWindow(w, monitor))
+                continue;
+            const auto drawn = w->presentation().renderPresentation();
+            if (drawn.alphaVisible && w->shouldBlur(drawn))
+                return true;
+        }
+        return false;
+    }
+
+    // Whether an ambient rest tick should also refresh the frosted glass cache
+    // (2 Hz when frosted windows are visible, so heavily blurred glass glides
+    // smoothly without re-compositing every window interior on every tick).
+    bool ambientTickFull(const PHLMONITOR& monitor, Clock::time_point now) {
+        if (!g || g->glass >= 1.F)
+            return false;
+        const auto& state = g->monitors[monitor->m_id];
+        if (state.lastFrost != Clock::time_point{} && now - state.lastFrost < FROST_REST_INTERVAL)
+            return false;
+        return hasFrostedWindow(monitor);
+    }
+
+    // Asks Hyprland to draw the monitor again in this frame. A full redraw
+    // (scene change, interaction, or periodic ambient frost refresh) damages
+    // the monitor and queues a frost refresh on frosted films. An ambient
+    // exposed-only tick (`full == false`) damages only the exposed backdrop
+    // strips and window frame rims outside tiled window interiors, keeping
+    // stars, motes, and aurora rims continuously animated while skipping
+    // redundant full-window re-compositing.
     void redraw(PHLMONITOR monitor, bool full) {
         const bool glass = !g || g->glass < 1.F;
-        if (full || glass) {
+        if (full) {
             g_pHyprRenderer->damageMonitor(monitor);
-        } else {
-            CRegion exposed(CBox{monitor->m_position, monitor->m_size});
-            for (const auto& w : Desktop::windowState()->windows()) {
-                if (!w->mapped() || w->isHidden() || w->isFloating() || !w->m_workspace || !g_pHyprRenderer->shouldRenderWindow(w, monitor))
-                    continue;
-                const auto drawn = w->presentation().renderPresentation();
-                if (!drawn.alphaVisible || drawn.alpha < 1.F || drawn.fadeAlpha < 1.F || w->shouldBlur(drawn) || w->effects().hasActiveTransformers())
-                    continue;
-                const auto [pos, size] = drawnBox(w, drawn, monitor);
-                const CBox interior    = CBox{monitor->m_position + pos, size}.expand(-w->presentation().rounding() - 3.0);
-                if (interior.w > 0 && interior.h > 0)
-                    exposed.subtract(interior);
+            if (glass) {
+                monitor->m_blurFBDirty        = true;
+                monitor->m_blurFBShouldRender = true;
             }
-            if (!exposed.empty())
-                g_pHyprRenderer->damageRegion(exposed);
+            if (g) {
+                auto& state     = g->monitors[monitor->m_id];
+                state.stale     = true;
+                state.lastFrost = Clock::now();
+            }
+            return;
         }
-        if (glass) {
-            monitor->m_blurFBDirty        = true;
-            monitor->m_blurFBShouldRender = true;
+        CRegion exposed(CBox{monitor->m_position, monitor->m_size});
+        for (const auto& w : Desktop::windowState()->windows()) {
+            if (!w->mapped() || w->isHidden() || w->isFloating() || !w->m_workspace || !g_pHyprRenderer->shouldRenderWindow(w, monitor))
+                continue;
+            const auto drawn = w->presentation().renderPresentation();
+            if (!drawn.alphaVisible || drawn.alpha < 1.F || drawn.fadeAlpha < 1.F || w->effects().hasActiveTransformers())
+                continue;
+            const auto [pos, size] = drawnBox(w, drawn, monitor);
+            const CBox interior    = CBox{monitor->m_position + pos, size}.expand(-w->presentation().rounding() - 3.0);
+            if (interior.w > 0 && interior.h > 0)
+                exposed.subtract(interior);
         }
-        if (g)
-            g->monitors[monitor->m_id].stale = true;
+        if (!exposed.empty())
+            g_pHyprRenderer->damageRegion(exposed);
     }
 
     // How wide Hyprland's blur of `size` and `passes` spreads a point: a
@@ -1963,14 +1993,12 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             }
             // At full size over the damage Hyprland leaves it: all of it but
             // what frosted/solid windows cover (CGlassPass). On HiDPI panels
-            // (scale >= 1.5, unrotated) where a large share of the backdrop is
-            // exposed (empty or sparse desktop), render once at logical 1:1
-            // resolution and linearly blit to avoid shading 4x redundant subpixels.
-            double damagedArea = 0.0;
-            ctx.m_data.damage.forEachRect([&](const auto& rect) { damagedArea += double(rect.x2 - rect.x1) * double(rect.y2 - rect.y1); });
-            const double screenArea = double(monitor->m_transformedSize.x) * double(monitor->m_transformedSize.y);
-            const bool   useLogical = monitor->m_scale >= 1.5F && monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && screenArea > 0.0 && damagedArea > screenArea * 0.30;
+            // (scale >= 1.5, unrotated), shade only the damaged rects into a
+            // logical 1:1 FBO and linearly blit to the physical target, cutting
+            // 4K fragment work 4x on both partial-damage and full-screen frames.
+            const bool useLogical = monitor->m_scale >= 1.5F && monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && !ctx.m_data.damage.empty();
             if (useLogical) {
+                const int                pw = std::max(1, int(monitor->m_transformedSize.x)), ph = std::max(1, int(monitor->m_transformedSize.y));
                 const std::array<int, 2> want{std::max(1, int(std::round(monitor->m_size.x))), std::max(1, int(std::round(monitor->m_size.y)))};
                 GLint                    draw = 0, read = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
@@ -1993,17 +2021,32 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.hiTex, 0);
                     coarse.hiSize = want;
                 }
-                g_pHyprOpenGL->disableScissor();
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.hiFbo);
                 glViewport(0, 0, want[0], want[1]);
                 prepare(coarse, false, [&] {
                     setUniforms(gpu.backdrop, monitor, state.drawn, state.answered, proj, CBox{0, 0, monitor->m_size.x, monitor->m_size.y});
                 });
-                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                const double sx       = double(want[0]) / double(pw);
+                const double sy       = double(want[1]) / double(ph);
+                const bool   yFlipped = proj.getMatrix()[4] < 0.F;
+                glEnable(GL_SCISSOR_TEST);
+                ctx.m_data.damage.forEachRect([&](const auto& rect) {
+                    const int lx1 = std::max(0, int(std::floor(rect.x1 * sx)) - 1);
+                    const int lx2 = std::min(want[0], int(std::ceil(rect.x2 * sx)) + 1);
+                    const int ly1 = std::max(0, int(std::floor(rect.y1 * sy)) - 1);
+                    const int ly2 = std::min(want[1], int(std::ceil(rect.y2 * sy)) + 1);
+                    const int lw  = lx2 - lx1;
+                    const int lh  = ly2 - ly1;
+                    if (lw <= 0 || lh <= 0)
+                        return;
+                    const int gy = yFlipped ? (want[1] - ly2) : ly1;
+                    glScissor(lx1, gy, lw, lh);
+                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+                });
+                glDisable(GL_SCISSOR_TEST);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, coarse.hiFbo);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-                const int pw = int(monitor->m_transformedSize.x), ph = int(monitor->m_transformedSize.y);
                 ctx.m_data.damage.forEachRect([&](const auto& rect) {
                     g_pHyprOpenGL->scissor(ctx, &rect, ctx.m_data.transformDamage);
                     glBlitFramebuffer(0, 0, want[0], want[1], 0, 0, pw, ph, GL_COLOR_BUFFER_BIT, GL_LINEAR);
@@ -2268,12 +2311,25 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return always;
     }
 
+    bool idleFreezeOnAC() {
+        static const bool freeze = [] {
+            const char* v = getenv("OMARCHY_CINEMA_IDLE_FREEZE");
+            return v && *v && std::string_view(v) != "0";
+        }();
+        return freeze;
+    }
+
     double targetRestRate(Clock::time_point now) {
         if (g->restRateOverride)
             return *g->restRateOverride;
-        if (!continuousMotion() && now - g->changed >= IDLE_SETTLE)
-            return 0.0;
-        const double cap = onBattery(now) ? PACED_RATE_BATTERY : PACED_RATE_AC;
+        const bool battery = onBattery(now);
+        if (!continuousMotion()) {
+            if (battery && now - g->changed >= BATTERY_IDLE_SETTLE)
+                return 0.0;
+            if (!battery && idleFreezeOnAC() && now - g->changed >= BATTERY_IDLE_SETTLE)
+                return 0.0;
+        }
+        const double cap = battery ? PACED_RATE_BATTERY : PACED_RATE_AC;
         return std::min(g->restRate, cap);
     }
 
@@ -2295,12 +2351,13 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
     int onPace(void* data) {
         if (!g)
             return 0;
-        const auto id = MONITORID(reinterpret_cast<intptr_t>(data));
+        const auto id    = MONITORID(reinterpret_cast<intptr_t>(data));
         auto&      state = g->monitors[id];
         state.armed      = false;
+        const auto now   = Clock::now();
         for (const auto& monitor : State::monitorState()->monitors())
             if (monitor->m_id == id && moves(monitor))
-                ask(monitor, state, g->glass < 1.F);
+                ask(monitor, state, ambientTickFull(monitor, now));
         return 0;
     }
 
@@ -2344,7 +2401,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         if (!state.pace)
             state.pace = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, onPace, reinterpret_cast<void*>(intptr_t(monitor->m_id)));
         if (wait <= 0 || !state.pace) {
-            ask(monitor, state, g->glass < 1.F);
+            ask(monitor, state, ambientTickFull(monitor, now));
             return;
         }
         wl_event_source_timer_update(state.pace, int(wait));
@@ -2371,12 +2428,13 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             advance(now);
         state.asked  = false;
         state.answer = readAnswer();
-        // A change of the scene changes it everywhere; a clock-only tick on a
-        // solid opaque film only needs the exposed backdrop strips.
+        // A change of the scene changes it everywhere; a clock-only tick at
+        // rest damages only the exposed backdrop strips unless the periodic
+        // ambient frost refresh is due.
         if (state.pending != state.drawn)
             redraw(monitor, true);
         else if (state.answer != state.answered)
-            redraw(monitor, g->glass < 1.F);
+            redraw(monitor, !pacing(now) || ambientTickFull(monitor, now));
     }
 
     // The backdrop is drawn in the monitor's own frames. A workspace captured
