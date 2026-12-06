@@ -16,6 +16,8 @@
 const vec3 PERI = vec3(0.49, 0.51, 0.85);
 const vec3 PEACH = vec3(1.0, 0.81, 0.68);
 const vec3 ORCHID = vec3(0.78, 0.62, 0.76);
+const vec3 ORCHID_LIN = vec3(0.578459, 0.349190, 0.546223);
+const float ORCHID_LUM = 0.411955;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // The most light the picture may show behind the glass, in linear luminance.
 // glass.glsl holds muted text (#98a4dc) at 4.5:1 where a pane passes 0.046:
@@ -50,21 +52,22 @@ vec3 underGlass(vec3 c) {
     float y = max(dot(l, LUMA), 1e-6), knee = CEILING * 0.5;
     float held = y < knee ? y : knee + (CEILING - knee) * (1.0 - exp((knee - y) / (CEILING - knee)));
     float chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-    vec3 twilight = pow(ORCHID, vec3(2.2));
-    l = mix(l, twilight * y / dot(twilight, LUMA), 0.4 * (1.0 - smoothstep(0.08, 0.35, chroma)) * smoothstep(knee, CEILING * 4.0, y));
-    l = max(mix(vec3(y), l, 1.3), 0.0) * held / y;
+    l = mix(l, ORCHID_LIN * (y / ORCHID_LUM), 0.4 * (1.0 - smoothstep(0.08, 0.35, chroma)) * smoothstep(knee, CEILING * 4.0, y));
+    l = max(mix(vec3(y), l, 1.3), 0.0) * (held / y);
     return pow(l, vec3(1.0 / 2.2));
 }
 
 // The picture at p with its own small bright points shimmering: how much
 // brighter than the ring 3 px round it each point is, raised or lowered on
-// its own slow phase. Drawn coarse, the points are the mean of their
-// neighbourhood already, so the shimmer gives way.
-vec3 starlit(vec2 p, float twinkle) {
+// its own slow phase. Drawn coarse or wholly behind frosted glass, the points
+// are blurred across their neighbourhood already, so skip the four extra taps.
+vec3 starlit(vec2 p, float twinkle, bool skipShimmer) {
     vec3 c = wallpaperAt(p);
+    if (skipShimmer) return c;
     float ring = 0.25 * (luma(wallpaperAt(p + vec2(3.0, 0.0))) + luma(wallpaperAt(p - vec2(3.0, 0.0)))
                        + luma(wallpaperAt(p + vec2(0.0, 3.0))) + luma(wallpaperAt(p - vec2(0.0, 3.0))));
     float star = smoothstep(0.02, 0.2, luma(c) - ring);
+    if (star <= 0.001) return c;
     float phase = noise(floor(p / 3.0) * 0.37 + orbit(10.0, 2.0));
     return c * (1.0 + star * twinkle * (phase * 1.4 - 0.45) / (1.0 + spread));
 }
@@ -160,7 +163,7 @@ vec4 backdrop(vec2 px) {
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
-        near += exp(-max(w.d, 0.0) / 70.0) * step(0.0, w.d) * w.alpha;
+        if (w.d > 0.0 && w.d < 320.0) near += exp(-w.d / 70.0) * w.alpha;
         shadow = max(shadow, windowShadow(px, w, vec2(0.0, 1.0), 18.0 + 26.0 * w.lift, 30.0 + 30.0 * w.lift));
         if (w.i == focusedIndex) focusRounding = w.rounding;
         if (length(w.velocity) > 40.0 && w.d > 0.0) {
@@ -171,10 +174,10 @@ vec4 backdrop(vec2 px) {
         }
     }
     float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    vec2 answered_stir;
-    vec3 answered = answers(px, answered_stir);
+    vec2 answered_stir = vec2(0.0);
+    vec3 answered = impulseCount > 0 ? answers(px, answered_stir) : vec3(0.0);
 
-    vec3 col = starlit(lens(px, stir + answered_stir), 0.5 + 0.5 * voice) * (1.0 - 0.45 * shadow);
+    vec3 col = starlit(lens(px, stir + answered_stir), 0.5 + 0.5 * voice, spread > 0.0 || inside > 0.99) * (1.0 - 0.45 * shadow);
 
     // The halo round the focused window, periwinkle at its foot and peach
     // at its crown, breathing every eight seconds, swelling as it takes the
@@ -182,19 +185,21 @@ vec4 backdrop(vec2 px) {
     vec3 light = mix(PERI, PEACH, 0.3) * min(near, 1.0) * 0.035 * (1.0 - inside);
     if (focusAlpha > 0.0) {
         float fd = rectDistance(px, focused, focusRounding);
-        if (fd > -1.0) {
+        if (fd > 0.0 && fd < 260.0) {
             float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.6) : 0.0;
             float high = clamp((focused.y + focused.w - px.y) / max(focused.w, 1.0), 0.0, 1.0);
             float breath = 0.5 + 0.5 * sin(cycle(8.0) * TAU);
             float shimmer = 1.0 + 0.25 * voice * sin(fd / 14.0 - cycle(2.0) * TAU);
             vec3 ink = mix(mix(PERI, PEACH, 0.15 + 0.7 * high), aurora(px, focused), 0.45);
-            light += ink * exp(-fd / (36.0 + 14.0 * breath)) * step(0.0, fd)
+            light += ink * exp(-fd / (36.0 + 14.0 * breath))
                    * (0.16 + 0.05 * breath + 0.35 * flare + 0.1 * voice) * shimmer * focusAlpha;
         }
     }
-    light += PEACH * min(dust, 1.0) * 0.7 * (1.0 - inside);
-    light += motes(px) * (0.55 + 0.45 * voice) * (1.0 - inside);
-    light += answered * mix(1.0, 0.6, inside);
+    if (inside < 0.99) {
+        light += PEACH * min(dust, 1.0) * 0.7 * (1.0 - inside);
+        if (spread == 0.0) light += motes(px) * (0.55 + 0.45 * voice) * (1.0 - inside);
+    }
+    if (impulseCount > 0) light += answered * mix(1.0, 0.6, inside);
 
     // The glass is luminous: soft light gathers in its upper part, and a
     // streak crosses it.
@@ -212,7 +217,9 @@ vec4 backdrop(vec2 px) {
     // of it eases there and the frost never blurs unheld light in at an
     // edge; the screen round each window shows the picture as it is.
     col += (1.0 - col) * (1.0 - exp(-light * 1.3));
-    return vec4(mix(col, underGlass(col), spread > 0.0 ? 1.0 : inside), 1.0);
+    float ug = spread > 0.0 ? 1.0 : inside;
+    if (ug > 0.001) col = mix(col, underGlass(col), ug);
+    return vec4(col, 1.0);
 }
 
 // Each window's edge (specs/depth.md, part 2): luminous frosted glass, softly
