@@ -1,262 +1,301 @@
 // omarchy-cinema contract 17
-// Drafting Table: warm architectural vellum with a millimeter grid, compass
-// construction arcs, and live CAD witness & dimension lines projecting between
-// every open window. Dragging a window leaves a dashed projection ghost;
-// snapping flashes vermilion registration ink marks; live agent output prints
-// as monospace specification notes in the lower-right title block. Each
-// window's frame adds precision L-shaped corner crop marks and callout ticks.
+// Drafting Table: a sheet of warm archival vellum, its non-photo-blue grid
+// ruled in hairlines inside a double border with ruler ticks and
+// registration crosshairs. Every pane is drawn on it as a draftsman would:
+// extension lines start a hair off its corners, dimension lines with 45-degree
+// architectural ticks run above and left of it with its live size lettered
+// in the break, and a chain centre line runs down every gap between two
+// panes. A dragged pane leaves a dashed ghost and a vermilion leader;
+// opening, closing, landing and focus answer in indigo and vermilion ink.
+// The title block in the lower right letters the agents' latest text beside
+// a vernier that reads your voice, and fades away whenever a pane comes near
+// it. Under glass the sheet stays quiet: paper and grid only.
 
-const vec3 VELLUM    = vec3(0.957, 0.945, 0.918);
-const vec3 VELLUM_DK = vec3(0.915, 0.896, 0.858);
-const vec3 INK       = vec3(0.11, 0.14, 0.19);
-const vec3 COBALT    = vec3(0.12, 0.37, 0.66);
-const vec3 VERMILION = vec3(0.76, 0.21, 0.16);
-const vec3 GRAPHITE  = vec3(0.46, 0.49, 0.54);
+const vec3 VELLUM    = vec3(0.962, 0.950, 0.922);
+const vec3 VELLUM_DK = vec3(0.912, 0.893, 0.852);
+const vec3 NONPHOTO  = vec3(0.40, 0.60, 0.77);
+const vec3 GRAPHITE  = vec3(0.26, 0.29, 0.34);
+const vec3 INDIGO    = vec3(0.12, 0.24, 0.54);
+const vec3 VERMILION = vec3(0.80, 0.23, 0.14);
 
-// Crisp 1-pixel ink hairline attenuated cleanly on coarse frost passes.
-float hairline(float d, float w) {
-    float width = w + spread * 0.6;
-    return (1.0 - smoothstep(0.0, width, abs(d))) / (1.0 + spread * 0.85);
+// The title block's size, and how far in from the sheet's corner it sits.
+const vec2 TB = vec2(320.0, 52.0);
+const float TB_IN = 22.0;
+// Lettering: the cell one character takes, logical px.
+const vec2 CELL = vec2(7.0, 12.0);
+// Dimension lines stand this far off a pane's edge.
+const float RAIL = 16.0;
+
+// How many logical px one drawn pixel spans: set first by backdrop() and
+// frame(), so every line is box-filtered over exactly its pixel, and a line
+// drawn for the frost covers each coarse pixel only as much as it covers it.
+float F, IF;   // and its inverse
+
+// A line `w` logical px wide, `d` px away.
+float line(float d, float w) {
+    return clamp((0.5 * (w + F) - abs(d)) * IF, 0.0, min(w * IF, 1.0));
 }
 
-// Dashed engineering construction line along coordinate `along`.
-float dashed(float d, float along, float pitch, float duty) {
-    return hairline(d, 0.9) * step(fract(along / pitch), duty);
+// A 45-degree architectural tick through the point q is measured from (y
+// down), `reach` px each way.
+float tick(vec2 q, float reach) {
+    return line(abs(q.x + q.y) * 0.7071, 1.15) * step(abs(q.x - q.y) * 0.7071, reach);
 }
 
-// Architectural 45-degree tick mark at point `at`.
-float archTick(vec2 px, vec2 at, float halfLen) {
-    vec2 q = px - at;
-    float diag = abs(q.x + q.y) * 0.7071;
-    float span = abs(q.x - q.y) * 0.7071;
-    return hairline(diag, 1.1) * (1.0 - smoothstep(halfLen - 0.5, halfLen + 0.5, span));
+// Glyph `code` over uv in a CELL, averaged over four points of the pixel.
+float letter(int code, vec2 uv) {
+    vec2 o = 0.25 * F / CELL;
+    return 0.25 * (glyph(code, uv - o) + glyph(code, uv + o)
+                 + glyph(code, uv + vec2(o.x, -o.y)) + glyph(code, uv + vec2(-o.x, o.y)));
 }
 
-// Impulses stamp vermilion drafting ink (compass arcs, registration ticks).
-void draftingAnswers(vec2 px, inout float cobaltInk, inout float vermInk) {
+// The digit of a pane's size `n` lettered centred on a dimension line, at
+// `along` px from its middle in reading order and `across` px off it (down
+// the letters): its code (32 for none) and the point in its cell.
+const int TEN[4] = int[](1, 10, 100, 1000);
+int digit(int n, float along, float across, out vec2 uv) {
+    int digits = n >= 1000 ? 4 : n >= 100 ? 3 : 2;
+    vec2 local = vec2(along + float(digits) * CELL.x * 0.5, across + CELL.y * 0.5);
+    uv = fract(local / CELL);
+    int c = int(floor(local.x / CELL.x));
+    return c < 0 || c >= digits || local.y < 0.0 || local.y >= CELL.y ? 32 : 48 + n / TEN[digits - 1 - c] % 10;
+}
+
+// The world as drawn: the frost kept bright, so the glass keeps its text at
+// 4.5:1.
+vec4 dry(vec3 col) {
+    return vec4(spread > 0.0 ? max(col, vec3(0.84, 0.82, 0.78)) : col, 1.0);
+}
+
+// Opening, closing, landing and focus, inked.
+void answers(vec2 px, inout float indigo, inout float verm) {
     for (int k = impulseCount - 1; k >= 0; k--) {
         vec4 e = impulses[k];
         int kind = impulseKinds[k];
         float age = e.z;
         if (age > 1.8) break;
         if (kind == CLOSE) {
+            vec2 q = abs(px - e.xy);
             float front = closingFront(px, e);
-            if (front > 60.0) continue;
             float fade = swell(age, 0.08, 1.3);
-            vermInk += hairline(front, 1.2) * 0.75 * fade;
-            // Expanding compass crosshair at former center.
-            vec2 q = px - e.xy;
-            if (length(q) < 42.0) {
-                vermInk += (hairline(q.x, 1.0) + hairline(q.y, 1.0)) * 0.45 * fade;
-            }
+            verm += (line(front, 1.2) * 0.75 + line(min(q.x, q.y), 1.0) * step(max(q.x, q.y), 40.0) * 0.45) * fade;
             continue;
         }
         vec4 rect = impulseRect(k);
         float d = rectDistance(px, rect, 4.0);
         if (kind == LAND) {
-            float front = abs(d - age * 300.0);
-            if (front > 50.0) continue;
-            float fade = exp(-age * 2.2) * e.w;
-            vermInk += hairline(front, 1.3) * 0.85 * fade;
-            // Corner registration flashes.
+            float fade = max(1.0 - age * 0.9, 0.0) * e.w;
+            fade *= fade;
+            verm += line(d - age * 300.0, 1.3) * 0.85 * fade;
             vec2 c = clamp(px, rect.xy, rect.xy + rect.zw);
-            if (length(px - c) < 28.0 && d > 0.0) {
-                vermInk += archTick(px, c, 9.0) * 0.9 * fade;
-            }
+            if (d > 0.0) verm += tick(px - c, 9.0) * step(length(px - c), 28.0) * 0.9 * fade;
         } else if (kind == OPEN) {
             if (age > 1.0) continue;
-            float f = openingFront(d, min(age, 0.7));
-            float fade = swell(age, 0.12, 0.95);
-            cobaltInk += hairline(f, 1.2) * 0.75 * fade;
+            indigo += line(openingFront(d, min(age, 0.7)), 1.2) * 0.75 * swell(age, 0.12, 0.95);
         } else if (kind == FOCUS) {
-            float w = focusWarmth(max(d, 0.0), e);
-            if (w <= 0.001) continue;
-            cobaltInk += exp(-max(d, 0.0) / 22.0) * 0.35 * w;
+            float near = max(1.0 - max(d, 0.0) / 40.0, 0.0);
+            indigo += near * near * swell(age, 0.2, 0.9) * e.w * 0.35;
         }
     }
+}
+
+// The sheet's paper, warmed in the middle by the desk lamp.
+vec3 paperAt(vec2 px) {
+    vec2 uv = px / resolution - 0.5;
+    return mix(VELLUM, VELLUM_DK, min(dot(uv, uv) * 1.15, 1.0));
 }
 
 vec4 backdrop(vec2 px) {
-    // Warm architectural vellum paper with subtle radial desk lamp illumination.
-    vec2 uv = px / max(resolution, vec2(1.0));
-    float vignette = 1.0 - 0.045 * dot(uv - 0.5, uv - 0.5) * 4.0;
-    float tooth = (spread == 0.0) ? (noise(px * 0.35) - 0.5) * 0.012 : 0.0;
-    vec3 paper = mix(VELLUM_DK, VELLUM, clamp(vignette, 0.0, 1.0)) + tooth;
+    F = max(fwidth(px.x), 1e-3);
+    IF = 1.0 / F;
 
-    float gridInk = 0.0;
-    float cobaltInk = 0.0;
-    float vermInk = 0.0;
+    // The title block in the sheet's lower right, drawn only full size.
+    vec4 tb = vec4(resolution - 14.0 - TB_IN - TB, TB);
+    vec2 tq = abs(px - tb.xy - TB * 0.5) - TB * 0.5;
+    bool atTb = spread == 0.0 && max(tq.x, tq.y) < 3.0;
 
-    // Precision millimeter / 20px minor & 100px major drafting grid.
-    vec2 gMinor = abs(fract(px / 20.0 + 0.5) - 0.5) * 20.0;
-    vec2 gMajor = abs(fract(px / 100.0 + 0.5) - 0.5) * 100.0;
-    if (spread == 0.0) {
-        gridInk += max(hairline(gMinor.x, 0.75), hairline(gMinor.y, 0.75)) * 0.065;
+    // One pass over the panes that reach this point (windowsAt()), counted
+    // in order rather than taken from the mask with next(), so every pixel
+    // drawn together reads each pane at once: on a small GPU those reads
+    // are the loop's cost. Each pane's distance is to its rect, unrounded
+    // (its frame covers the corners), pushed away as it fades, as window()
+    // does. Under a pane's glass the sheet is bare paper, so a point well
+    // inside an opaque pane returns at once. The title block meets every
+    // pane, so the whole block fades as one.
+    float d1 = FAR, d2 = FAR, clear = FAR;
+    int near = -1;
+    uint reach = atTb ? ~0u : windowsAt(px);
+    for (int i = 0; i < windowCount; i++) {
+        if (i < 32 && (reach >> uint(i) & 1u) == 0u) continue;
+        vec4 r = windowTexels[3 * i];
+        vec2 q = abs(px - r.xy - r.zw * 0.5) - r.zw * 0.5;
+        float alpha = windowTexels[3 * i + 1].x;
+        float d = max(q.x, q.y);
+        if (d < -8.0 && alpha > 0.98) return dry(paperAt(px));
+        d += (1.0 - alpha) * 200.0;
+        d2 = max(min(d2, d), min(d1, d2));
+        near = d < d1 ? i : near;
+        d1 = min(d1, d);
+        if (atTb) {
+            vec2 g = abs(r.xy + r.zw * 0.5 - tb.xy - TB * 0.5) - (r.zw + TB) * 0.5;
+            clear = min(clear, max(g.x, g.y) + (1.0 - alpha) * 200.0);
+        }
     }
-    gridInk += max(hairline(gMajor.x, 0.9), hairline(gMajor.y, 0.9)) * 0.14;
+    float open = clamp(d1 * 0.5 + 0.5, 0.0, 1.0);
 
-    // Outer technical drawing sheet border & margin ticks.
-    float topY = reserved.x + 12.0;
-    vec4 sheet = vec4(14.0, topY, resolution.x - 28.0, resolution.y - topY - 14.0);
-    float dSheet = rectDistance(px, sheet, 0.0);
-    gridInk += hairline(dSheet, 1.0) * 0.22;
+    // Ink, as how much of each: graphite, indigo and vermilion.
+    vec3 ink = vec3(0.0);
 
-    // Single window loop: shadows, live CAD witness lines, dimension ticks & motion ghosts.
-    Seen seen = UNSEEN;
+    // The preprinted grid, 20 px squares in 100 px majors, centred on the
+    // screen, inside the double border 14 px in below the bar; ruler ticks
+    // in the margin, longer every 100 px, and centring marks.
+    vec2 g = px - resolution * 0.5;
+    vec2 minor = abs(fract(g * 0.05 + 0.5) - 0.5) * 20.0;
+    vec2 major = abs(fract(g * 0.01 + 0.5) - 0.5) * 100.0;
+    float top = reserved.x + 12.0;
+    vec2 sq = abs(px - vec2(resolution.x * 0.5, (top + resolution.y - 14.0) * 0.5)) - vec2(resolution.x * 0.5 - 14.0, (resolution.y - 14.0 - top) * 0.5);
+    float dSheet = max(sq.x, sq.y);
+    vec2 weight = mix(vec2(0.13), vec2(0.30), step(major, vec2(1.0)));
+    float grid = max(line(minor.x, 0.7) * weight.x, line(minor.y, 0.7) * weight.y) * step(dSheet, -1.0);
+    float border = max(line(dSheet, 1.3), line(dSheet + 4.0, 0.6) * 0.7);
+    if (dSheet > 0.0 && dSheet < 9.0) {
+        bool across = sq.y > sq.x;   // the top or bottom margin
+        float at = across ? minor.x : minor.y;
+        border = max(border, line(at, 0.6) * step(dSheet, (across ? major.x : major.y) < 1.0 ? 7.0 : 3.0) * 0.8);
+        border = max(border, line(across ? g.x : g.y, 1.0));
+    }
+    // Registration crosshairs on the border's corners.
+    vec2 corner = abs(sq);
+    if (max(corner.x, corner.y) < 12.0) border = max(border, max(line(length(corner) - 6.0, 0.8), line(min(corner.x, corner.y), 0.8)));
+    ink.x = border * 0.55;
+
+    // The focused pane's light construction lines along its edges, across
+    // the sheet, and a compass arc sweeping slowly round it.
+    if (focusAlpha > 0.0) {
+        vec2 o = focused.xy - px, e = px - focused.xy - focused.zw;
+        vec2 out_ = max(o, e);
+        float fade = max(1.0 - max(out_.x, out_.y) / 260.0, 0.0);
+        float lines = max(line(min(abs(o.y), abs(e.y)), 0.6) * step(0.0, out_.x),
+                          line(min(abs(o.x), abs(e.x)), 0.6) * step(0.0, out_.y));
+        ink.x += lines * fade * fade * 0.24 * focusAlpha;
+        vec2 fq = px - focused.xy - focused.zw * 0.5;
+        float dc = length(fq) - length(focused.zw) * 0.5 - 24.0;
+        if (abs(dc) < 2.0) {
+            float a = fract(atan(fq.y, fq.x) / TAU + cycle(60.0));
+            float arc = step(0.04, a) * step(a, 0.2) + step(0.54, a) * step(a, 0.7);
+            ink.y += line(dc, 0.75) * step(fract(a * 240.0), 0.6) * arc * 0.35 * focusAlpha;
+        }
+    }
+
+    // The chain centre line down every gap between two panes.
+    if (d2 < 64.0 && d1 > 0.0) {
+        float u = mod(px.x + px.y, 26.0);
+        ink.x += line((d2 - d1) * 0.5, 0.75) * (step(u, 15.0) + step(19.0, u) * step(u, 22.0)) * 0.42;
+    }
+
+    // Lettering, drawn once below: a character, the point in its cell, and
+    // how much of it goes to graphite and to indigo.
+    int code = 32;
+    vec2 cuv = vec2(0.0), textTo = vec2(0.0);
+
+    // The nearest pane: its soft shadow on the sheet, its extension lines a
+    // hair off it, and dimension lines above and left, ticked at the
+    // extension lines, its size lettered in a break in the middle.
     float shadow = 0.0;
-    float focusRounding = 4.0;
-
-    uint left = windowsAt(px);
-    for (int i = -1; next(left, i);) {
-        Window w = window(px, i);
-        see(seen, w);
-        if (w.i == focusedIndex) focusRounding = w.rounding;
-        shadow = max(shadow, windowShadow(px, w, vec2(0.45, 0.85), 10.0 + 14.0 * w.lift, 20.0 + 18.0 * w.lift));
-
-        bool isFocus = (w.i == focusedIndex);
-        float alpha = w.alpha;
+    if (d1 < 48.0) {
+        Window w = window(px, near);
+        shadow = windowShadow(px, w, vec2(0.45, 0.85), 8.0 + 12.0 * w.lift, 16.0 + 16.0 * w.lift);
         vec4 r = w.rect;
-
-        // Horizontal & vertical CAD witness lines extending outward from window edges.
-        if (w.d > 0.0 && w.d < 420.0) {
-            float extFade = exp(-w.d / 240.0) * alpha;
-            float nearYTop = hairline(px.y - r.y, 0.85);
-            float nearYBot = hairline(px.y - (r.y + r.w), 0.85);
-            float nearXLft = hairline(px.x - r.x, 0.85);
-            float nearXRgt = hairline(px.x - (r.x + r.z), 0.85);
-            float hExt = max(nearYTop, nearYBot) * step(0.0, max(r.x - px.x, px.x - (r.x + r.z)));
-            float vExt = max(nearXLft, nearXRgt) * step(0.0, max(r.y - px.y, px.y - (r.y + r.w)));
-            float extLine = max(hExt, vExt) * extFade;
-            if (isFocus) cobaltInk += extLine * 0.42;
-            else gridInk += extLine * 0.26;
-
-            // Dimension rail 16px outside top and left edges with 45-deg architectural ticks!
-            float topRailY = r.y - 16.0;
-            if (px.x >= r.x - 8.0 && px.x <= r.x + r.z + 8.0 && abs(px.y - topRailY) < 12.0) {
-                float rail = hairline(px.y - topRailY, 0.9) * step(r.x - 4.0, px.x) * step(px.x, r.x + r.z + 4.0);
-                float ticks = archTick(px, vec2(r.x, topRailY), 6.0) + archTick(px, vec2(r.x + r.z, topRailY), 6.0);
-                // Midpoint witness tick on the dimension bar.
-                ticks += hairline(px.x - (r.x + r.z * 0.5), 0.9) * (1.0 - smoothstep(3.0, 4.0, abs(px.y - topRailY)));
-                float dim = max(rail * 0.72, ticks * 0.88) * alpha;
-                if (isFocus) cobaltInk += dim;
-                else gridInk += dim * 0.75;
-            }
-            float lftRailX = r.x - 16.0;
-            if (px.y >= r.y - 8.0 && px.y <= r.y + r.w + 8.0 && abs(px.x - lftRailX) < 12.0) {
-                float rail = hairline(px.x - lftRailX, 0.9) * step(r.y - 4.0, px.y) * step(px.y, r.y + r.w + 4.0);
-                float ticks = archTick(px, vec2(lftRailX, r.y), 6.0) + archTick(px, vec2(lftRailX, r.y + r.w), 6.0);
-                float dim = max(rail * 0.72, ticks * 0.88) * alpha;
-                if (isFocus) cobaltInk += dim;
-                else gridInk += dim * 0.75;
-            }
+        vec2 o = r.xy - px, e = px - r.xy - r.zw;   // > 0 past each edge
+        float lines = max(max(line(o.x, 0.75), line(e.x, 0.75)) * step(2.0, o.y) * step(o.y, RAIL + 6.0),
+                          max(line(o.y, 0.75), line(e.y, 0.75)) * step(2.0, o.x) * step(o.x, RAIL + 6.0));
+        float ax = px.x - r.x - r.z * 0.5, ay = px.y - r.y - r.w * 0.5;
+        float hy = RAIL - o.y, vx = RAIL - o.x;   // y down off the top rail, x right off the left
+        if (abs(hy) < 8.0 && abs(ax) < r.z * 0.5 + 8.0) {
+            lines = max(lines, line(hy, 0.75) * step(abs(ax), r.z * 0.5) * step(18.0, abs(ax)));
+            lines = max(lines, tick(vec2(px.x - r.x, hy), 5.0) + tick(vec2(e.x, hy), 5.0));
+            if (abs(ax) < 18.0) code = digit(int(r.z + 0.5), ax, hy, cuv);
         }
-
-        // Moving window leaves a dashed CAD projection ghost + vermilion leader vector!
-        float spd = length(w.velocity);
-        if (spd > 35.0 && w.d > 0.0 && w.d < 300.0) {
-            float s = wakeStrength(w, 1200.0);
-            vec4 prev = ago(w, 0.14);
-            float dPrev = rectDistance(px, prev, w.rounding);
-            if (abs(dPrev) < 3.0) {
-                float perim = around(px, prev) * 2.0 * (prev.z + prev.w);
-                cobaltInk += dashed(dPrev, perim, 14.0, 0.55) * 0.65 * s;
-            }
-            // Leader line connecting previous corner to current corner.
-            float seg = segment(px, prev.xy, r.xy);
-            vermInk += hairline(seg, 1.1) * 0.65 * s;
+        if (abs(vx) < 8.0 && abs(ay) < r.w * 0.5 + 8.0) {
+            lines = max(lines, line(vx, 0.75) * step(abs(ay), r.w * 0.5) * step(18.0, abs(ay)));
+            lines = max(lines, tick(vec2(vx, px.y - r.y), 5.0) + tick(vec2(vx, e.y), 5.0));
+            if (abs(ay) < 18.0) code = digit(int(r.w + 0.5), -ay, vx, cuv);
         }
+        textTo = w.alpha * (w.i == focusedIndex ? vec2(0.0, 0.9) : vec2(0.75, 0.0));
+        ink.xy += lines * textTo;
     }
 
-    // Subtle rotating drafting compass arc sweeping slowly around the focused pane.
-    if (focusAlpha > 0.0 && spread == 0.0) {
-        vec2 fMid = focused.xy + focused.zw * 0.5;
-        float radius = length(focused.zw) * 0.52 + 18.0 + 4.0 * sin(cycle(20.0) * TAU);
-        float dCirc = abs(length(px - fMid) - radius);
-        if (dCirc < 4.0) {
-            float ang = atan(px.y - fMid.y, px.x - fMid.x);
-            float arcPhase = fract((ang / TAU) + cycle(60.0));
-            float arcMask = step(0.05, arcPhase) * step(arcPhase, 0.22) + step(0.55, arcPhase) * step(arcPhase, 0.72);
-            cobaltInk += dashed(dCirc, ang * radius, 16.0, 0.6) * arcMask * 0.28 * focusAlpha;
+    // The title block: a double rule, the vernier reading your voice, and
+    // two lines of the agents' latest text.
+    if (atTb) {
+        float show = smoothstep(10.0, 44.0, clear);
+        float edge = max(tq.x, tq.y);
+        vec2 l = px - tb.xy;
+        float rule = max(max(line(edge, 1.3), line(edge + 3.0, 0.6) * 0.7), line(l.x - 64.0, 0.75) * step(edge, 0.0));
+        float level = 0.0;
+        if (l.x > 9.0 && l.x < 55.0 && l.y > 14.0 && l.y < 38.0) {
+            float k = (l.x - 10.0) / 4.4;   // a tick every 4.4 px, long every fifth
+            float tall = mod(floor(k + 0.5), 5.0) < 0.5 ? 9.0 : 5.0;
+            rule = max(rule, line(l.y - 33.0, 0.75) * step(0.0, k) * step(k, 10.0));
+            rule = max(rule, line((fract(k + 0.5) - 0.5) * 4.4, 0.6) * step(33.0 - tall, l.y) * step(l.y, 33.0) * step(-0.5, k) * step(k, 10.5));
+            float fill = max(voice, 0.06 + 0.03 * sin(cycle(6.0) * TAU));
+            level = step(k, fill * 10.0) * step(0.0, k) * step(abs(l.y - 21.0), 3.5);
         }
+        vec2 t = l - vec2(74.0, 12.0);
+        float row = floor(t.y / 16.0);
+        if (feedCount > 0 && t.x >= 0.0 && row >= 0.0 && row < 2.0) {
+            cuv = vec2(fract(t.x / CELL.x), (t.y - row * 16.0) / CELL.y);
+            int col = int(t.x / CELL.x);
+            code = col < 33 && cuv.y < 1.0 ? feedChar((1 - int(row)) * 33 + 32 - col) : 32;
+            textTo = vec2(0.0, 0.95 * show);
+        }
+        ink.xz += vec2(rule, level) * 0.75 * show;
     }
+    if (code > 32) ink.xy += letter(code, cuv) * textTo;
 
-    // Bottom-right architectural title block with live agent spec text + voice vernier gauge!
-    float tbW = 460.0, tbH = 44.0;
-    vec4 tb = vec4(resolution.x - tbW - 22.0, resolution.y - tbH - 22.0, tbW, tbH);
-    if (spread == 0.0 && px.x >= tb.x - 4.0 && px.x <= tb.x + tb.z + 4.0 && px.y >= tb.y - 4.0 && px.y <= tb.y + tb.w + 4.0) {
-        float dTb = rectDistance(px, tb, 0.0);
-        gridInk += hairline(dTb, 1.0) * 0.38;
-        // Divider separating voice gauge (left 92px) from live spec text (right).
-        float divX = tb.x + 92.0;
-        if (px.y >= tb.y && px.y <= tb.y + tb.w) {
-            gridInk += hairline(px.x - divX, 0.9) * 0.30;
-        }
-        // Live voice vernier bar inside left cell.
-        if (px.x > tb.x + 10.0 && px.x < divX - 10.0 && px.y > tb.y + 16.0 && px.y < tb.y + 28.0) {
-            float u = (px.x - (tb.x + 10.0)) / (divX - tb.x - 20.0);
-            float tick = hairline(mod(px.x - tb.x, 8.0), 0.75) * 0.25;
-            gridInk += tick;
-            float vLevel = max(voice, 0.08 + 0.04 * sin(cycle(6.0) * TAU));
-            if (u <= vLevel) vermInk += 0.55;
-        }
-        // Live agent feed characters printed cleanly as 2 rows of monospace spec notes!
-        if (feedCount > 0 && px.x > divX + 8.0 && px.x < tb.x + tb.z - 8.0 && px.y > tb.y + 6.0 && px.y < tb.y + tb.w - 6.0) {
-            vec2 local = px - vec2(divX + 8.0, tb.y + 7.0);
-            vec2 cell = vec2(8.0, 15.0);
-            ivec2 gIdx = ivec2(floor(local / cell));
-            if (gIdx.y >= 0 && gIdx.y < 2 && gIdx.x >= 0 && gIdx.x < 43) {
-                int idx = (1 - gIdx.y) * 43 + (42 - gIdx.x);
-                int code = feedChar(idx);
-                if (code > 32) {
-                    float cov = glyph(code, fract(local / cell));
-                    cobaltInk += cov * 0.82;
-                }
-            }
-        }
+    // A dragged pane (the focused one): a dashed ghost where it was and a
+    // vermilion leader from its old corner.
+    vec2 v = focusVelocity();
+    if (dot(v, v) > 1225.0) {
+        Window w = window(px, focusedIndex);
+        float s = wakeStrength(w, 1200.0);
+        vec4 prev = ago(w, 0.14);
+        float dPrev = rectDistance(px, prev, w.rounding);
+        if (abs(dPrev) < 2.0) ink.y += line(dPrev, 0.9) * step(fract(around(px, prev) * (prev.z + prev.w) / 7.0), 0.55) * 0.65 * s;
+        ink.z += line(segment(px, prev.xy, w.rect.xy), 1.1) * 0.65 * s;
     }
+    if (impulseCount > 0) answers(px, ink.y, ink.z);
 
-    if (impulseCount > 0) draftingAnswers(px, cobaltInk, vermInk);
+    // The paper with its tooth, in the panes' shadows, the grid, then the
+    // inks over it, all held back where the glass begins.
+    vec3 paper = paperAt(px);
+    if (spread == 0.0) paper += (hash(floor(px * 1.5)) - 0.5) * 0.012;
+    vec3 col = paper * (1.0 - shadow * open * vec3(0.04, 0.044, 0.052));
+    col = mix(col, NONPHOTO, min(grid, 0.5) * open);
+    ink = min(ink, vec3(0.75, 0.9, 0.9)) * open;
+    col = mix(col, GRAPHITE, ink.x);
+    col = mix(col, INDIGO, ink.y);
+    col = mix(col, VERMILION, ink.z);
 
-    float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    // Keep the sheet calm and bright behind frosted glass so muted dark ink keeps >4.5:1.
-    float inkCalm = mix(1.0, 0.38, max(inside, spread > 0.0 ? 0.75 : 0.0));
-
-    vec3 col = paper;
-    col = mix(col, VELLUM_DK * 0.94, shadow * 0.35 * (1.0 - inside));
-    col = mix(col, GRAPHITE, clamp(gridInk * inkCalm, 0.0, 0.55));
-    col = mix(col, COBALT, clamp(cobaltInk * inkCalm, 0.0, 0.85));
-    col = mix(col, VERMILION, clamp(vermInk * inkCalm, 0.0, 0.90));
-
-    // Crisp cobalt rule under the top bar.
+    // An indigo rule along the bar's lower edge.
     float below;
-    if (atBar(px, below)) {
-        col = mix(col, COBALT, hairline(below, 1.0) * 0.45);
-    }
-
-    // Ensure frost floor stays bright on light mode.
-    if (spread > 0.0) col = max(col, vec3(0.84, 0.82, 0.78));
-    return vec4(col, 1.0);
+    if (atBar(px, below)) col = mix(col, INDIGO, line(below, 1.0) * 0.5);
+    return dry(col);
 }
 
-// Technical L-shaped drafting corner crop marks & hairline ink border.
+// A hairline rim in ink and L-shaped crop marks off each corner.
 vec4 frame(vec2 px, Window w) {
+    F = max(fwidth(px.x), 1e-3);
+    IF = 1.0 / F;
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 22.0) return vec4(0.0);
-    vec4 r = w.rect;
+    if (d < -2.0 || d > 12.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
-    float rim = 1.0 - smoothstep(0.4, 1.5, abs(d - 0.5));
-
-    // Corner crop marks 6px outside each of the 4 corners.
-    vec2 rel = px - r.xy;
-    vec2 distCorner = min(rel, r.zw - rel);
-    float nearCornerX = 1.0 - smoothstep(14.0, 16.0, abs(distCorner.x));
-    float nearCornerY = 1.0 - smoothstep(14.0, 16.0, abs(distCorner.y));
-    float cropH = (1.0 - smoothstep(0.4, 1.3, abs(d - 6.0))) * nearCornerX * step(0.0, d);
-    float cropV = (1.0 - smoothstep(0.4, 1.3, abs(d - 6.0))) * nearCornerY * step(0.0, d);
-    float crop = max(cropH, cropV) * (focus ? 0.85 : 0.35);
-
+    vec2 rel = px - w.rect.xy;
+    vec2 corner = min(rel, w.rect.zw - rel);
+    float rim = line(d - 0.5, 1.0) * (focus ? 0.9 : 0.5);
+    float crop = line(d - 6.0, 0.9) * step(0.0, d) * step(max(corner.x, corner.y), 16.0) * (focus ? 0.9 : 0.4);
     float flare = focus ? windowFlare(w.i, 0.8) : 0.0;
-    vec3 ink = focus ? mix(COBALT, VERMILION, clamp(flare * 0.9, 0.0, 1.0)) : GRAPHITE * 0.85;
-    float a = clamp(max(rim * (focus ? 0.9 : 0.45), crop), 0.0, 1.0);
+    vec3 ink = focus ? mix(INDIGO, VERMILION, min(flare * 0.9, 1.0)) : GRAPHITE;
+    float a = max(rim, crop);
     return vec4(ink * a, a);
 }

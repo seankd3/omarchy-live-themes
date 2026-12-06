@@ -41,8 +41,8 @@ bright_magenta = "#d8b8f8"
 glass = "0.52"
 frost = "3"
 
-# Ripples and Kelvin wakes travel well past window edges.
-reach = "460"
+# Ripples reach 150 px past a raft, its wake 190 px behind it.
+reach = "200"
 
 # Material tokens (tools/theme-build.py)
 radius = "18"
