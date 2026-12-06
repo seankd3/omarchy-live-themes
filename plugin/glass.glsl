@@ -22,12 +22,21 @@ float cinemaLuminance(vec3 c) {
 // The theme's background shade nearest a colour, and how far off it is
 // (`off`, its largest channel's difference); of equal ones the first, so a
 // shade the theme does not name is the background's layer.
+float cinemaDistance(vec3 a, vec3 b) {
+    vec3 e = abs(a - b);
+    return max(max(e.r, e.g), e.b);
+}
+// Palette entries are 8-bit colors. This radius leaves room for the
+// floating-point error when Hyprland scales a premultiplied pixel.
+const float CINEMA_SAME_SHADE = 0.49 / 255.0;
+const float CINEMA_SHADE_EDGE = 2.5 / 255.0;
+const int CINEMA_RECHECK = -2;
 int cinemaShade(vec3 rgb, out float off) {
     int nearest = 0;
-    off         = 2.0;
-    for (int i = 0; i < 4; i++) {
-        vec3  e = abs(rgb - CINEMA_BACKGROUNDS[i]);
-        float d = max(max(e.r, e.g), e.b);
+    off = cinemaDistance(rgb, CINEMA_BACKGROUNDS[0]);
+    if (off < CINEMA_SAME_SHADE) return nearest;
+    for (int i = 1; i < 4; i++) {
+        float d = cinemaDistance(rgb, CINEMA_BACKGROUNDS[i]);
         if (d < off) {
             nearest = i;
             off     = d;
@@ -44,32 +53,44 @@ int cinemaShade(vec3 rgb, out float off) {
 // 4.5:1, it goes as far as the shade: the glass never reads worse than the
 // theme drawn solid, over either frost.
 #if USE_BLUR
+#ifdef CINEMA_VERTEX_FROST
+flat in highp vec4 cinemaFrostSizes;
+#endif
 // The frost under a pixel, read at `level` of blurredBG (CINEMA_FROSTS) by a
 // cubic B-spline as four bilinear reads: read bilinear, a glow pulses by up
 // to 4% as the light under it crosses the frost's texels; read this way, by
 // 0.1% (tools/frost-check).
 vec4 cinemaFrost(vec2 uv, int level) {
     float lod  = float(level);
-    vec2  size = vec2(textureSize(blurredBG, level)), t = uv * size - 0.5, i = floor(t), f = t - i, g = 1.0 - f;
+#ifdef CINEMA_VERTEX_FROST
+    vec2 size = level == CINEMA_FROST_LEVEL ? cinemaFrostSizes.xy : cinemaFrostSizes.zw;
+#else
+    vec2 size = vec2(textureSize(blurredBG, level));
+#endif
+    vec2  t = uv * size - 0.5, i = floor(t), f = t - i, g = 1.0 - f;
     vec2  w0 = g * g * g / 6.0, w1 = 2.0 / 3.0 - f * f * (1.0 - 0.5 * f), w3 = f * f * f / 6.0;
     vec2  a = w0 + w1, b = 1.0 - a;
     vec2  p = (i - 0.5 + w1 / a) / size, q = (i + 1.5 + w3 / b) / size;
     return a.y * (a.x * textureLod(blurredBG, p, lod) + b.x * textureLod(blurredBG, vec2(q.x, p.y), lod)) +
         b.y * (a.x * textureLod(blurredBG, vec2(p.x, q.y), lod) + b.x * textureLod(blurredBG, q, lod));
 }
-vec4 cinemaHold(vec4 pix, vec2 uv, float k) {
+vec4 cinemaHold(vec4 pix, vec2 uv, float k, int own) {
     // No frost and nothing of the app's: not drawn (the bar's layer is screen-sized).
     if (k <= 0.0 && pix == vec4(0.0)) discard;
     // Where the frost cannot move a pixel a level (k to 1/255: an opaque
     // pixel of a 0.999 window) it is the app's, so text and solid controls keep
     // their exact level without paying for the 4-tap B-spline frost read.
     if (k * 255.0 <= 1.0) return pix;
-    // Its layer: the shade it is drawn in (cinemaGlass() keeps its colour),
-    // the background's where the app drew nothing, and the background's
-    // frost under a pixel of anything else.
-    float off;
-    int   own   = cinemaShade(pix.a > 0.0 ? pix.rgb / pix.a : CINEMA_BACKGROUND, off);
-    bool  shade = off <= 2.5 / 255.0;
+    // Color management, tint and pixels near a shade edge can change which
+    // shade wins. The hold uses the color that reaches the composite.
+    if (pix.a <= 0.0)
+        own = 0;
+    else if (own == CINEMA_RECHECK) {
+        float off;
+        own = cinemaShade(pix.rgb / pix.a, off);
+        if (off > CINEMA_SHADE_EDGE) own = -1;
+    }
+    bool  shade = own >= 0;
     vec4  c     = pix + cinemaFrost(uv, shade ? CINEMA_FROSTS[own] : CINEMA_FROST_LEVEL) * k;
     c          += vec4(vec3(cinemaDither() * min(k * 255.0 - 1.0, 1.0)), 0.0);
 #ifdef CINEMA_GREY
@@ -79,27 +100,39 @@ vec4 cinemaHold(vec4 pix, vec2 uv, float k) {
     float limit = side > 0.0 ? (m + 0.05) / 4.5 - 0.05 : 4.5 * (m + 0.05) - 0.05;
     float grey  = cinemaEncode(vec3(max(limit, 0.0))).r;
 #endif
-    vec3  shown = round(c.rgb * 255.0) / 255.0;
     // A pixel with no frost in it, or every channel of it on the safe side of
     // the grey that is exactly at the limit, is within it: most of the glass,
     // and all of a layer's empty pixels, stop here.
-    if ((side > 0.0 ? max(max(shown.r, shown.g), shown.b) <= grey : min(min(shown.r, shown.g), shown.b) >= grey)) return c;
-    float y     = cinemaLuminance(shown);
+    float edge = side > 0.0 ? max(max(c.r, c.g), c.b) : min(min(c.r, c.g), c.b);
+    if ((round(edge * 255.0) / 255.0 - grey) * side <= 0.0) return c;
+    vec3  shown = round(c.rgb * 255.0) / 255.0;
+    vec3  linear = cinemaLinear(shown);
+    float y     = dot(linear, vec3(0.2126, 0.7152, 0.0722));
     if ((y - limit) * side <= 0.0) return c;
     vec3  safe = shade ? CINEMA_BACKGROUNDS[own] * (pix.a + k) : pix.rgb + CINEMA_BACKGROUND * k;
-    float s    = cinemaLuminance(safe);
-    vec3  held = mix(cinemaLinear(safe), cinemaLinear(shown), (s - limit) * side < 0.0 ? (limit - s) / (y - s) : 0.0);
+    vec3  linearSafe = cinemaLinear(safe);
+    float s    = dot(linearSafe, vec3(0.2126, 0.7152, 0.0722));
+    vec3  held = mix(linearSafe, linear, (s - limit) * side < 0.0 ? (limit - s) / (y - s) : 0.0);
     held       = cinemaEncode(held) * 255.0;
     return vec4((side > 0.0 ? floor(held) : ceil(held)) / 255.0, c.a);
 }
+vec4 cinemaHold(vec4 pix, vec2 uv, float k) {
+    return cinemaHold(pix, uv, k, CINEMA_RECHECK);
+}
+#if USE_CM || USE_TINT
+#define cinemaComposite(pix, uv, k, own) cinemaHold(pix, uv, k)
+#else
+#define cinemaComposite(pix, uv, k, own) cinemaHold(pix, uv, k, own)
 #endif
-vec4 cinemaGlass(vec4 c) {
+#endif
+vec4 cinemaGlass(vec4 c, out int layer) {
     // Nothing to judge where the app drew nothing.
+    layer = 0;
     if (c.a <= 0.0) return c;
     // Judged by colour alone, before the app's own alpha: a terminal that
     // draws its background half see-through gets the same glass as a window
     // that draws it solid.
-    vec3  rgb = c.rgb / c.a;
+    vec3  rgb = c.a == 1.0 ? c.rgb : c.rgb / c.a;
     // Only a background colour itself is background, within a step or two of
     // rounding. Panels, cards, fields, rows and dividers are shaded a few
     // steps off it, and they are interface, not background: they keep their
@@ -110,8 +143,15 @@ vec4 cinemaGlass(vec4 c) {
     // would flicker between glass and not, and a shadow in the background's
     // shade would turn to a slab of glass.
     float off;
-    int   shade      = cinemaShade(rgb, off);
-    float background = (1.0 - smoothstep(0.5 / 255.0, 2.5 / 255.0, off)) * smoothstep(0.1, 0.2, c.a);
-    float a          = mix(c.a, CINEMA_GLASSES[shade], background);
+    int own = cinemaShade(rgb, off);
+    layer = off < CINEMA_SAME_SHADE ? own : off > 2.51 / 255.0 ? -1 : CINEMA_RECHECK;
+    if (off > CINEMA_SHADE_EDGE)
+        return vec4(rgb * c.a, c.a);
+    float background = (1.0 - smoothstep(0.5 / 255.0, CINEMA_SHADE_EDGE, off)) * smoothstep(0.1, 0.2, c.a);
+    float a          = mix(c.a, CINEMA_GLASSES[own], background);
     return vec4(rgb * a, a);
+}
+vec4 cinemaGlass(vec4 c) {
+    int own;
+    return cinemaGlass(c, own);
 }
