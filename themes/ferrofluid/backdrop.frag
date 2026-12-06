@@ -73,20 +73,12 @@ float ferroAnswers(vec2 px, inout vec3 glow) {
 }
 
 vec4 backdrop(vec2 px) {
-    // At full size, behind an opaque window's glass the world is the
-    // frost's alone (the plugin draws it there only where the window does
-    // not cover it): the plain tray will do. Most of the screen is behind
-    // the focused window.
-    if (spread == 0.0 && focusedIndex >= 0) {
-        Window f = window(px, focusedIndex);
-        if (f.d < -3.0 && f.alpha >= 1.0) return vec4(OBSIDIAN * 2.0, 1.0);
-    }
     // One pass over the windows reaching px, in index order so that what
     // the plugin says of each is read once for every pixel drawn together:
     // each pulls the fluid with its own field, strongest for the focused
     // one; where two pull across a channel the fluid bridges it; a moving
     // one drags a trail of spikes behind it.
-    float field = 0.0, bridge = 0.0, dFocus = FAR, edge = FAR, deep = 0.0;
+    float field = 0.0, bridge = 0.0, dFocus = FAR, edge = FAR;
     uint left = windowsAt(px);
     for (int i = 0; i < windowCount; i++) {
         if (i < 32 && (left & (1u << i)) == 0u) continue;
@@ -100,10 +92,8 @@ vec4 backdrop(vec2 px) {
         bridge += field * pull;
         field += pull;
         edge = min(edge, abs(w.d));
-        if (w.d < -3.0) deep = max(deep, w.alpha);
         if (i == focusedIndex) dFocus = w.d;
     }
-    if (spread == 0.0 && deep >= 1.0) return vec4(OBSIDIAN * 2.0, 1.0);
     field = (field + 1.6 * bridge) * (0.84 + 0.16 * wave(edge / 125.0 + cycle(4.0)));
 
     // With no window, a crown of spikes over a magnet under the middle.

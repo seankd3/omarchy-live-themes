@@ -190,14 +190,12 @@ vec2 wake(vec2 px, Window w) {
 // with it.
 struct Met {
     Seen seen;
-    bool hidden;
     float lifted, foot;
 };
 
 void meet(inout Met m, vec2 px, Window w) {
     see(m.seen, w);
     bool under = w.d < -2.0;
-    m.hidden = m.hidden || (under && w.alpha >= 0.999);
     float below = clamp((px.y - w.rect.y - 0.5 * w.rect.w) * (1.0 / 192.0) + 0.5, 0.0, 1.0);
     float off = 12.0 + 16.0 * w.lift;
     m.lifted = min(m.lifted, under ? FAR : (w.d + off - 2.0 * off * below) * (1.0 - 0.375 * w.lift));
@@ -230,7 +228,7 @@ vec4 backdrop(vec2 px) {
     // index from the GPU's registers (one that is not there, or does not
     // reach px, meets it from too far to leave anything); the rest through
     // windowsAt().
-    Met m = Met(UNSEEN, false, FAR, FAR);
+    Met m = Met(UNSEEN, FAR, FAR);
     if (windowCount > 0) {
         for (int i = 0; i < 4; i++) {
             Window w = window(px, i);
@@ -245,10 +243,7 @@ vec4 backdrop(vec2 px) {
     Seen seen = m.seen;
     float nearest = seen.nearest;
 
-    // At full size an opaque window hides the world under it whole (its
-    // glass reads only the frost, drawn coarse), so it is not drawn there.
     float below;
-    if (spread == 0.0 && m.hidden && !atBar(px, below)) return vec4(SAPPHIRE, 1.0);
 
     float leanX = clamp(focusVelocity().x * 0.0005, -1.0, 1.0);
     vec3 a = vec3(0.0), col;
@@ -320,7 +315,7 @@ vec4 backdrop(vec2 px) {
 // aura that flare as it opens, lands or takes focus.
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -3.0 || d > 40.0) return vec4(0.0);
+    if (d < -2.0 || d > 40.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
     vec2 n = edgeNormal(px, w.rect, w.rounding);
     float flare = windowFlare(w.i, 0.6);
@@ -337,7 +332,7 @@ vec4 frame(vec2 px, Window w) {
     }
 
     float rim = line(d - 0.5, 1.0);
-    float lip = line(d + 1.3, 0.8);
+    float lip = line(d + 1.2, 0.75) * smoothstep(-2.0, -1.5, d);
     float bevel = side / (1.0 + max(d, 0.0) * 0.5);
     float spec = min(rim * (0.50 + 0.50 * lit + 0.30 * counter) + lip * (0.20 + 0.80 * lit + 0.26 * counter)
                      + bevel * (0.55 * lit + 0.18 * counter), 1.0);

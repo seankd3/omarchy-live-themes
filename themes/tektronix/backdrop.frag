@@ -68,7 +68,7 @@ vec3 waveform(float x, float y, float kick, float aa, float amp) {
 vec3 timingBus(vec2 px, float up) {
     int cell = int(px.x) / int(CELL);
     float cellLeft = float(cell) * CELL;
-    int last = int(resolution.x / CELL) - 1;
+    int last = int((resolution.x - reserved.y) / CELL) - 1;
     if (cell > last || cellLeft < reserved.w || cellLeft + CELL > resolution.x - reserved.y) return vec3(0.0);
 
     // Test the whole cell against each window, including the bottom of its bezel.

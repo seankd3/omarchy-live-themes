@@ -471,7 +471,9 @@ void main() {
         // Each monitor's frames shown, and its sleep and wake, which can pass
         // without a frame.
         std::vector<CHyprSignalListener>        watches;
-        std::string                             glassShader; // the surface shader in use, empty for Hyprland's own
+        std::string                             glassShader;  // the surface shader in use, empty for Hyprland's own
+        std::string                             glassVertex;  // the paired vertex shader in use
+        const void*                             glassShaders = nullptr; // m_shaders pointer when our pair was loaded
         wl_event_source*                        settling = nullptr; // a settle() waiting for the loop
         // The world's clock (advance()): seconds of its own motion, wrapping
         // hourly, and when it last ran on (none once the world stood still
@@ -1863,22 +1865,37 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return std::string(runtime && *runtime ? runtime : "/tmp") + "/omarchy-cinema/shaders";
     }
 
+    void clearGlassFiles() {
+        std::error_code ec;
+        std::filesystem::remove(glassDir() + "/surface.frag", ec);
+        std::filesystem::remove(glassDir() + "/tex300.vert", ec);
+    }
+
     // Loads the glass shader the theme asks for, or Hyprland's own, when that
-    // changed. Hyprland's hyprctl reloadshaders does the same from its loop.
+    // changed or Hyprland replaced its prepared shader bundle (reloadshaders).
     void applyGlass() {
         std::string vertex;
-        const auto wanted = glassShaderSource(vertex);
-        if (wanted == g->glassShader)
+        const auto  wanted  = glassShaderSource(vertex);
+        const void* current = g_pHyprOpenGL ? g_pHyprOpenGL->m_shaders.get() : nullptr;
+        if (wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || current == g->glassShaders))
             return;
-        if (!wanted.empty()) {
+        if (wanted.empty()) {
+            clearGlassFiles();
+        } else {
             std::filesystem::create_directories(glassDir());
+            std::error_code ec;
             if (!vertex.empty())
                 std::ofstream(glassDir() + "/tex300.vert") << vertex;
+            else
+                std::filesystem::remove(glassDir() + "/tex300.vert", ec);
             std::ofstream(glassDir() + "/surface.frag") << wanted;
         }
         clearProgram();
-        if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir()))
-            g->glassShader = wanted;
+        if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir())) {
+            g->glassShader  = wanted;
+            g->glassVertex  = vertex;
+            g->glassShaders = wanted.empty() || !g_pHyprOpenGL ? nullptr : g_pHyprOpenGL->m_shaders.get();
+        }
     }
 
     // Everything else the contract gives a film (uploadShapes()), for program
@@ -2254,16 +2271,17 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                 ctx.m_data.renderModif.applyToBox(logical.scale(monitor->m_scale));
                 return logical;
             };
-            // A frame draws nothing over 2 px inside its window (contract.glsl),
-            // so the pixels wholly inside that are left out, as Hyprland's
-            // border leaves out the window's inside; CRegion would truncate a
-            // box's origin and size apart, so the pixels are counted here.
-            const CBox   inside = onTarget(CBox{found->rect[0], found->rect[1], found->rect[2], found->rect[3]}.expand(-found->rounding - 3.0));
-            const double left = std::ceil(inside.x), top = std::ceil(inside.y);
-            const CRegion within(left, top, std::max(std::floor(inside.x + inside.w) - left, 0.0), std::max(std::floor(inside.y + inside.h) - top, 0.0));
             const CBox target = onTarget(area);
-            auto damage = ctx.m_data.damage.copy().subtract(within);
+            auto damage = ctx.m_data.damage.copy();
             if (target.rot == 0.F) {
+                // A frame draws nothing over 2 px inside its window (contract.glsl),
+                // so the pixels wholly inside that are left out, as Hyprland's
+                // border leaves out the window's inside; CRegion would truncate a
+                // box's origin and size apart, so the pixels are counted here.
+                const CBox    inside = onTarget(CBox{found->rect[0], found->rect[1], found->rect[2], found->rect[3]}.expand(-found->rounding - 3.0));
+                const double  left = std::ceil(inside.x), top = std::ceil(inside.y);
+                const CRegion within(left, top, std::max(std::floor(inside.x + inside.w) - left, 0.0), std::max(std::floor(inside.y + inside.h) - top, 0.0));
+                damage.subtract(within);
                 const double x = std::floor(target.x), y = std::floor(target.y);
                 damage.intersect(x, y, std::ceil(target.x + target.w) - x, std::ceil(target.y + target.h) - y);
             }
@@ -2580,9 +2598,14 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         auto& ctx = event.context->get();
         if (ctx.readOnlyEffects() || !program())
             return;
-        // The backdrop makes the glass's frost itself (frost()), so Hyprland's
-        // own blur of the screen is not queued after it.
-        event.monitor->m_blurFBDirty = false;
+        // Only suppress Hyprland's native blur when our prepared glass shader
+        // pair is the one actually loaded; if a bare `hyprctl reloadshaders`
+        // detached it, keep native blur active and schedule reinstallation.
+        const bool glassAttached = !g->glassShader.empty() && g_pHyprOpenGL && g_pHyprOpenGL->m_shaders.get() == g->glassShaders;
+        if (glassAttached)
+            event.monitor->m_blurFBDirty = false;
+        else if (!g->glassShader.empty())
+            settle();
         auto& state    = g->monitors[event.monitor->m_id];
         state.drawn    = state.pending;
         state.answered = state.answer;
@@ -2680,6 +2703,7 @@ APICALL EXPORT void PLUGIN_EXIT() {
         if (state.pace)
             wl_event_source_remove(state.pace);
     clearProgram();
+    clearGlassFiles();
     if (!g->glassShader.empty())
         g_pHyprRenderer->reloadShaders("");
     g_pHyprRenderer->context().m_pass.removeAllOfType("CBackdropPass");

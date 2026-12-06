@@ -131,7 +131,6 @@ vec4 backdrop(vec2 px) {
         vec2 q = abs(px - r.xy - r.zw * 0.5) - r.zw * 0.5;
         float alpha = windowTexels[3 * i + 1].x;
         float d = max(q.x, q.y);
-        if (d < -8.0 && alpha > 0.98) return dry(paperAt(px));
         d += (1.0 - alpha) * 200.0;
         d2 = max(min(d2, d), min(d1, d2));
         near = d < d1 ? i : near;
@@ -243,7 +242,7 @@ vec4 backdrop(vec2 px) {
         }
         vec2 t = l - vec2(74.0, 12.0);
         float row = floor(t.y / 16.0);
-        if (feedCount > 0 && t.x >= 0.0 && row >= 0.0 && row < 2.0) {
+        if (show > 0.0 && feedCount > 0 && t.x >= 0.0 && row >= 0.0 && row < 2.0) {
             cuv = vec2(fract(t.x / CELL.x), (t.y - row * 16.0) / CELL.y);
             int col = int(t.x / CELL.x);
             code = col < 33 && cuv.y < 1.0 ? feedChar((1 - int(row)) * 33 + 32 - col) : 32;

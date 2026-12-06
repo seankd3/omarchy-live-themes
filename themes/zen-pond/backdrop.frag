@@ -92,25 +92,16 @@ float pondAnswers(vec2 px, inout vec3 light) {
 }
 
 vec4 backdrop(vec2 px) {
-    // At full size, behind an opaque window's glass the world is the
-    // frost's alone (the plugin draws it there only where the window does
-    // not cover it): still water will do. Most of the screen is behind the
-    // focused window.
-    if (spread == 0.0 && focusedIndex >= 0) {
-        Window f = window(px, focusedIndex);
-        if (f.d < -3.0 && f.alpha >= 1.0) return vec4(INK, 1.0);
-    }
     // One pass over the windows reaching px, in index order so that what
     // the plugin says of each is read once for every pixel drawn together:
     // the nearest raft edge (its ripples), the focused raft, and the wake a
     // moving raft carves.
-    float edge = FAR, dFocus = FAR, deep = 0.0, wake = 0.0;
+    float edge = FAR, dFocus = FAR, wake = 0.0;
     uint left = windowsAt(px);
     for (int i = 0; i < windowCount; i++) {
         if (i < 32 && (left & (1u << i)) == 0u) continue;
         Window w = window(px, i);
         edge = min(edge, w.d + 200.0 * (1.0 - w.alpha));
-        if (w.d < -3.0) deep = max(deep, w.alpha);
         if (i == focusedIndex) dFocus = w.d;
         float speed2 = dot(w.velocity, w.velocity);
         if (speed2 > 35.0 * 35.0 && w.d > 0.0) {
@@ -125,7 +116,6 @@ vec4 backdrop(vec2 px) {
             wake += cone * cone * smoothstep(-30.0, 10.0, behind) * wakeStrength(w, 1200.0) * wave(behind / 30.0 + abs(dot(rel, across)) / 40.0 - cycle(1.0) * 2.0);
         }
     }
-    if (spread == 0.0 && deep >= 1.0) return vec4(INK, 1.0);
     edge = max(edge, 0.0);
 
     // Ripples spreading from every raft's edge, fading as they go, and from
