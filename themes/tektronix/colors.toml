@@ -41,8 +41,8 @@ bright_magenta = "#dfb8ff"
 glass = "0.50"
 frost = "2"
 
-# Phosphor trigger halo and beam deflection reach across instrument panels.
-reach = "480"
+# Reach of the timing bus cell clearance checks.
+reach = "40"
 
 # Material tokens (tools/theme-build.py)
 radius = "6"

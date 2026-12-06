@@ -1,223 +1,213 @@
 // omarchy-cinema contract 17
-// Tektronix: authentic P31 green phosphor CRT oscilloscope with an illuminated
-// 10x8 graticule, live voice-modulated dual-channel waveform, amber trigger
-// sweeps on window impulses, electron-beam deflection on window motion, and a
-// live decoded serial logic-analyzer bus along the bottom division whose
-// digital square-wave bits come directly from the running agents' text feed.
+// A Tektronix graticule and P31 phosphor with a live digital timing bus.
+const vec3 P31 = vec3(0.17, 0.96, 0.56);
+const vec3 HOT = vec3(0.75, 1.0, 0.88);
+const vec3 AMBER = vec3(1.0, 0.67, 0.28);
+const vec3 GRAT = vec3(0.10, 0.29, 0.22);
+const float CELL = 16.0;
 
-const vec3 P31      = vec3(0.22, 1.00, 0.53);
-const vec3 P31_HOT  = vec3(0.76, 1.00, 0.85);
-const vec3 AMBER    = vec3(1.00, 0.72, 0.30);
-const vec3 GRAT     = vec3(0.11, 0.42, 0.24);
-const vec3 LUMA     = vec3(0.2126, 0.7152, 0.0722);
-const float CEILING = 0.085;
-
-vec3 underGlass(vec3 c) {
-    vec3 l = pow(max(c, 0.0), vec3(2.2));
-    float y = max(dot(l, LUMA), 1e-6), knee = CEILING * 0.48;
-    float held = y < knee ? y : knee + (CEILING - knee) * (1.0 - exp((knee - y) / (CEILING - knee)));
-    l = max(mix(vec3(y), l, 1.2), 0.0) * (held / y);
-    return pow(l, vec3(1.0 / 2.2));
+float band(float d, float width) {
+    return max(1.0 - abs(d) / width, 0.0);
 }
 
-// Impulses fire amber CRT trigger sweeps and phosphor ring flashes.
-vec3 tekAnswers(vec2 px, float inside) {
-    vec3 light = vec3(0.0);
-    for (int k = impulseCount - 1; k >= 0; k--) {
-        vec4 e = impulses[k];
-        int kind = impulseKinds[k];
-        float age = e.z;
-        if (age > 1.6) break;
-        if (kind == CLOSE) {
-            float front = closingFront(px, e);
-            if (front > 90.0) continue;
-            float fade = swell(age, 0.06, 1.2);
-            light += AMBER * glowLine(front, 1.8, vec2(0.35, 6.0)) * 0.35 * fade;
-            continue;
-        }
-        vec4 rect = impulseRect(k);
-        float d = rectDistance(px, rect, 6.0);
-        if (kind == LAND) {
-            // Horizontal amber oscilloscope trigger sweep across the full screen!
-            float sweepX = age * resolution.x * 1.4;
-            float dx = px.x - sweepX;
-            if (dx < 8.0 && dx > -280.0) {
-                float tail = exp(dx / 95.0) * smoothstep(8.0, 0.0, dx) * exp(-age * 2.2) * e.w;
-                light += AMBER * tail * 0.28;
-            }
-            if (d >= -2.0 && abs(d - age * 300.0) < 120.0) {
-                float fade = exp(-age * 2.2) * e.w;
-                light += P31 * glowLine(abs(d - age * 300.0), 1.8, vec2(0.3, 5.0)) * 0.38 * fade;
-            }
-        } else if (kind == OPEN) {
-            if (age > 0.95 || d < -2.0) continue;
-            float f = openingFront(d, min(age, 0.65));
-            light += P31 * glowLine(f, 1.8, vec2(0.35, 6.0)) * 0.32 * swell(age, 0.1, 0.9);
-        } else if (kind == FOCUS) {
-            float w = focusWarmth(max(d, 0.0), e);
-            if (w <= 0.001) continue;
-            light += AMBER * w * 0.35;
-        }
-    }
-    return light * mix(1.0, 0.55, inside);
+float square(float x) {
+    return x * x;
 }
 
-vec4 backdrop(vec2 px) {
-    vec2 uv = px / max(resolution, vec2(1.0));
-    // Subtle dark phosphor tube vignette.
-    float vig = 1.0 - 0.35 * dot(uv - 0.5, uv - 0.5) * 3.0;
-    vec3 col = vec3(0.010, 0.026, 0.017) * max(vig, 0.45);
+float trace(float d, float width, float halo) {
+    return smoothstep(0.0, width, width - d) + 0.24 * square(band(d, halo));
+}
+
+float graticule(vec2 p, vec2 uv, float aa) {
+    const vec2 divisions = vec2(10.0, 8.0);
+    const float width = 0.975;
+    vec2 pitch = resolution * (width / divisions);
+    vec2 phase = uv * (divisions / width);
+    vec2 gap = abs(fract(phase + 0.5) - 0.5) * pitch;
+    float grid = 0.32 * band(min(gap.x, gap.y), aa + 0.72);
+    float axis = min(abs(p.x), abs(p.y));
+    if (axis < 6.0 + aa) {
+        float across = abs(p.x) < abs(p.y) ? phase.y : phase.x;
+        float tickPitch = abs(p.x) < abs(p.y) ? pitch.y : pitch.x;
+        float tick = abs(fract(across * 5.0 + 0.5) - 0.5) * (tickPitch * 0.2);
+        grid += 0.40 * band(axis, aa + 0.70);
+        grid += 0.74 * band(tick, aa + 0.62) * band(axis, 5.0 + aa);
+    }
+    return grid;
+}
+
+vec3 waveform(float x, float y, float kick, float aa, float amp) {
     vec3 light = vec3(0.0);
-
-    // Authentic Tektronix 10x8 illuminated oscilloscope graticule.
-    vec2 divSize = resolution / vec2(10.0, 8.0);
-    vec2 gDist = abs(fract(px / divSize + 0.5) - 0.5) * divSize;
-    float majorGrid = max(1.0 - smoothstep(0.0, 1.1 + spread * 0.5, gDist.x),
-                          1.0 - smoothstep(0.0, 1.1 + spread * 0.5, gDist.y));
-    light += GRAT * majorGrid * 0.24 / (1.0 + spread * 0.7);
-
-    // Center-axis 0.2-division sub-ticks (classic Tektronix crosshair).
-    if (spread == 0.0) {
-        vec2 mid = resolution * 0.5;
-        vec2 subSize = divSize * 0.2;
-        float subX = 1.0 - smoothstep(0.0, 1.0, abs(fract(px.x / subSize.x + 0.5) - 0.5) * subSize.x);
-        float subY = 1.0 - smoothstep(0.0, 1.0, abs(fract(px.y / subSize.y + 0.5) - 0.5) * subSize.y);
-        float onH = step(abs(px.y - mid.y), 5.5) * subX;
-        float onV = step(abs(px.x - mid.x), 5.5) * subY;
-        light += P31 * max(onH, onV) * 0.22;
+    // The same harmonics give the vertical position and sweep velocity.
+    float fromCenter = y - kick;
+    if (abs(fromCenter) < amp * 1.025 + 20.0) {
+        float phase = x * (2.35 * TAU) - cycle(12.0) * TAU;
+        float s = sin(phase), c = cos(phase);
+        float h = 0.43 + 0.20 * voice;
+        float d = abs(fromCenter - amp * s * (0.85 + h * c));
+        if (d < 20.0) {
+            float rate = 0.85 * c + h * (2.0 * c * c - 1.0);
+            float linger = 0.37 + 0.58 / (1.0 + 3.1 * rate * rate);
+            float core = band(d, 1.67 + aa);
+            light += (HOT * (core * 0.49) + P31 * (square(core) * 0.84 + square(band(d, 20.0)) * 0.25)) * linger;
+        }
     }
 
-    // Single pass over windows: shadow + electron-beam deflection wake.
-    Seen seen = UNSEEN;
-    float shadow = 0.0;
-    float focusRounding = 6.0;
-    vec2 beamKick = vec2(0.0);
+    // A dim amber reference channel stays below the primary trace.
+    float ref = y - resolution.y * 0.231;
+    float refAmp = 19.0 + 32.0 * voice;
+    if (abs(ref) < refAmp + 15.0) {
+        float refWave = cos(x * (2.0 * TAU) + cycle(20.0) * TAU);
+        float d = abs(ref - refWave * refAmp);
+        light += AMBER * (0.26 * band(d, 1.1 + aa) + 0.064 * square(band(d, 15.0)));
+    }
+    return light;
+}
 
+// Complete 8-bit cells share a fixed timing rail. A glyph needs extra clearance.
+vec3 timingBus(vec2 px, float up) {
+    int cell = int(px.x) / int(CELL);
+    float cellLeft = float(cell) * CELL;
+    int last = int(resolution.x / CELL) - 1;
+    if (cell > last || cellLeft < reserved.w || cellLeft + CELL > resolution.x - reserved.y) return vec3(0.0);
+
+    // Test the whole cell against each window, including the bottom of its bezel.
+    bool letters = up >= 12.0;
+    float roof = resolution.y - reserved.z - (letters ? 36.0 : 10.0);
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
-        see(seen, w);
-        if (w.i == focusedIndex) focusRounding = w.rounding;
-        shadow = max(shadow, windowShadow(px, w, vec2(0.0, 1.0), 14.0 + 18.0 * w.lift, 26.0 + 22.0 * w.lift));
-        float spd = length(w.velocity);
-        if (spd > 35.0 && w.d > 0.0 && w.d < 260.0) {
-            float s = wakeStrength(w, 1200.0);
-            float wDist = max(rectDistance(px, ago(w, 0.12), w.rounding), 0.0);
-            float wake = exp(-wDist / 48.0) * exp(-w.d / 110.0) * s;
-            light += mix(P31, AMBER, 0.4) * wake * 0.32;
-            beamKick += w.velocity * 0.012 * wake;
-        }
+        if (w.alpha > 0.0 && w.rect.y + w.rect.w > roof && w.rect.y < resolution.y - reserved.z
+                && w.rect.x < cellLeft + CELL + 2.0 && w.rect.x + w.rect.z > cellLeft - 2.0) return vec3(0.0);
     }
 
-    // Channel 1 (P31 phosphor green): live voice-modulated oscilloscope waveform!
-    float midY = resolution.y * 0.5;
-    float xPhase = uv.x * TAU * 3.0 - cycle(6.0) * TAU * 2.0;
-    float amp = (28.0 + 150.0 * voice + clamp(length(focusVelocity()) * 0.04, 0.0, 60.0));
-    float wave1 = sin(xPhase) * 0.65
-                + sin(xPhase * 2.0 + cycle(3.0) * TAU) * (0.22 + 0.35 * voice)
-                + sin(xPhase * 5.0 - cycle(1.0) * TAU * 2.0) * (0.06 + 0.28 * voice);
-    float y1 = midY + wave1 * amp + beamKick.y * 4.0;
-    float d1 = abs(px.y - y1);
-    float trace1 = glowLine(d1, 1.6 + spread * 0.8, vec2(0.45, 7.0)) / (1.0 + spread * 0.7);
-    // Hot phosphor core + P31 bloom.
-    light += mix(P31, P31_HOT, exp(-d1 / 1.8)) * trace1 * (0.42 + 0.45 * voice);
-
-    // Channel 2 (vintage amber): harmonic reference / trigger envelope.
-    float wave2 = cos(uv.x * TAU * 2.0 + cycle(10.0) * TAU) * (18.0 + 55.0 * voice);
-    float y2 = midY - divSize.y * 1.5 + wave2;
-    float d2 = abs(px.y - y2);
-    float trace2 = glowLine(d2, 1.3 + spread * 0.8, vec2(0.32, 6.0)) / (1.0 + spread * 0.7);
-    light += AMBER * trace2 * (0.22 + 0.25 * voice);
-
-    // Bottom graticule division: live decoded agent serial logic-analyzer bus!
-    // Draws real binary square-wave bits from feedChar() above the decoded ASCII glyphs.
-    float busTop = resolution.y - 54.0;
-    if (spread == 0.0 && feedCount > 0 && px.y >= busTop - 4.0 && px.y <= resolution.y - 8.0) {
-        float charW = 12.0;
-        int totalCols = max(1, int(ceil(resolution.x / charW)));
-        int scroll = int(floor(cycle(30.0) * 60.0));
-        int colIdx = int(floor(px.x / charW));
-        // feedChar(0) is newest, so map left-to-right columns descending toward 0.
-        int charIdx = max(0, totalCols - 1 - colIdx) + scroll;
-        int code = feedChar(charIdx);
-        // Top 18px of strip: 4-bit digital square-wave logic trace driven by the char's bits!
-        if (px.y >= busTop && px.y <= busTop + 18.0) {
-            float localX = fract(px.x / charW);
-            int bitPos = int(floor(localX * 4.0));
-            int bitVal = (code >> bitPos) & 1;
-            int prevBit = bitPos > 0 ? ((code >> (bitPos - 1)) & 1) : ((feedChar(charIdx + 1) >> 3) & 1);
-            float levelY = busTop + (bitVal == 1 ? 3.0 : 14.0);
-            float hWave = 1.0 - smoothstep(0.0, 1.2, abs(px.y - levelY));
-            float edgeX = fract(localX * 4.0);
-            float vEdge = (bitVal != prevBit && edgeX < 0.18 && px.y >= busTop + 3.0 && px.y <= busTop + 14.0) ? 1.0 : 0.0;
-            light += P31 * max(hWave, vEdge) * 0.42;
-        }
-        // Bottom 18px of strip: decoded monospace ASCII characters from the live agent stream.
-        if (px.y >= busTop + 22.0 && px.y <= busTop + 40.0 && code > 32) {
-            vec2 gUv = vec2(fract(px.x / charW), (px.y - (busTop + 22.0)) / 18.0);
-            float cov = glyph(code, gUv);
-            light += mix(P31, AMBER, step(float(colIdx % 8), 0.5)) * cov * 0.55;
-        }
+    float x = px.x - cellLeft;
+    int index = last - cell;
+    int code = feedChar(index);
+    if (letters) {
+        if (code <= 32) return vec3(0.0);
+        vec2 uv = vec2(x / CELL, (31.0 - up) / 19.0);
+        return mix(P31, AMBER, float((cell & 7) == 0)) * glyph(code, uv) * 0.72;
     }
 
-    float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    col *= (1.0 - 0.5 * shadow);
-
-    // Focused window CRT phosphor halo.
-    if (focusAlpha > 0.0) {
-        float fd = rectDistance(px, focused, focusRounding);
-        if (fd > 0.0 && fd < 220.0) {
-            float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.7) : 0.0;
-            float breath = 0.5 + 0.5 * sin(cycle(8.0) * TAU);
-            vec3 tint = mix(P31, AMBER, clamp(flare * 0.7, 0.0, 1.0));
-            light += tint * exp(-fd / (32.0 + 10.0 * breath)) * (0.14 + 0.05 * breath + 0.30 * flare + 0.16 * voice) * focusAlpha;
-        }
+    int bit = 7 - int(x * 0.5);
+    int value = (code >> bit) & 1;
+    float level = 1.7 + float(value) * 2.35;
+    float signal = band(up - level, 0.85);
+    float transition = fract(x * 0.5);
+    if (up > 1.6 && up < 4.2 && transition < 0.35) {
+        int previous = bit == 7 ? feedChar(index + 1) & 1 : (code >> (bit + 1)) & 1;
+        if (value != previous) signal = max(signal, band(transition, 0.40));
     }
-
-    if (impulseCount > 0) light += tekAnswers(px, inside);
-
-    if (seen.over >= 0) {
-        Window o = window(px, seen.over);
-        light += (P31 * 0.025 * exp(-(px.y - o.rect.y) / 150.0) + P31_HOT * 0.015 * glassStreak(px, o.rect)) * o.alpha;
-    }
-
-    float below;
-    if (atBar(px, below)) {
-        light += P31 * glowLine(abs(below), 1.1, vec2(0.25, 5.0)) * 0.26;
-    }
-
-    // Subtle CRT phosphor scanlines on full-res exposed screen.
-    if (spread == 0.0) {
-        light *= 0.95 + 0.05 * sin(px.y * 3.14159);
-    }
-
-    col += (1.0 - col) * (1.0 - exp(-light * 1.25));
-    float ug = spread > 0.0 ? 1.0 : inside;
-    if (ug > 0.001) col = mix(col, underGlass(col), ug);
-    return vec4(col, 1.0);
+    return P31 * (0.58 * signal);
 }
 
-// Recessed Tektronix instrument bezel with calibration ticks & corner trigger LED.
+vec3 trigger(vec2 px) {
+    vec3 light = vec3(0.0);
+    for (int k = impulseCount - 1; k >= 0; --k) {
+        vec4 e = impulses[k];
+        if (e.z >= 1.2) break;
+        int kind = impulseKinds[k];
+        if (kind == CLOSE) {
+            float radius = 40.0 + e.z * 240.0;
+            vec2 p = px - e.xy;
+            if (max(abs(p.x), abs(p.y)) < radius + 22.0) {
+                float d = abs(length(p) - radius);
+                light += AMBER * trace(d, 1.7, 19.0) * (0.42 * swell(e.z, 0.06, 1.2));
+            }
+            continue;
+        }
+        if (e.z >= 0.95) continue;
+        float fade = e.w * swell(e.z, 0.08, 0.95);
+        float radius = 0.0;
+        if (kind == LAND) {
+            float dx = px.x - e.z * resolution.x * 1.4;
+            light += AMBER * (0.27 * fade * square(band(dx + 2.0, 160.0)) * (1.0 - smoothstep(-2.0, 4.0, dx)));
+            radius = e.z * 300.0;
+        } else if (kind == OPEN) {
+            radius = 60.0 * square(max(1.0 - e.z / 0.70, 0.0));
+        }
+        vec4 r = impulseRect(k);
+        vec2 q = max(r.xy - px, px - r.xy - r.zw);
+        if (max(q.x, q.y) >= radius + 82.0) continue;
+        float d = rectDistance(px, r, 6.0);
+        if (d < -2.0) continue;
+        if (kind == FOCUS) {
+            light += AMBER * (0.25 * fade * square(band(d, 82.0)));
+        } else {
+            light += P31 * (0.45 * fade * trace(abs(d - radius), 1.8, 22.0));
+        }
+    }
+    return light;
+}
+
+vec4 backdrop(vec2 px) {
+    vec3 light = vec3(0.0);
+    float up = resolution.y - reserved.z - px.y;
+    if (spread == 0.0 && feedCount > 0 && up > 0.0 && up < 31.0 && (up < 6.0 || up >= 12.0)) {
+        light += timingBus(px, up);
+    }
+    if (impulseCount > 0) light += trigger(px);
+    vec2 motion = focusVelocity();
+    float kick = 0.0;
+    if (focusAlpha > 0.0) {
+        vec2 gap = max(focused.xy - px, px - focused.xy - focused.zw);
+        float edge = max(gap.x, gap.y);
+        if (edge > -6.0 && edge < 128.0) {
+            float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.7) : 0.0;
+            vec3 ink = mix(P31, AMBER, min(0.7 * flare, 1.0));
+            float glow = band(edge - 2.0, 78.0) * smoothstep(-6.0, 0.0, edge);
+            light += ink * (glow * (0.115 + 0.15 * voice + 0.29 * flare) * focusAlpha);
+            float speed2 = dot(motion, motion);
+            if (speed2 > 1225.0 && edge > 0.0) {
+                vec4 past = focused - vec4(motion * 0.12, 0.0, 0.0);
+                float d = rectDistance(px, past, 6.0);
+                float wake = focusAlpha * min(speed2 / 1440000.0, 1.0) * square(band(d, 69.0)) * band(edge, 128.0);
+                light += mix(P31, AMBER, 0.35) * (wake * 0.23);
+                kick = clamp(motion.y * wake * 0.031, -22.0, 22.0);
+            }
+        }
+    }
+
+    vec2 p = px - resolution * 0.5;
+    vec2 uv = p / resolution;
+    float aa = max(0.28, 0.34 * spread);
+    float edge = min(resolution.x * 0.5 - abs(p.x), resolution.y * 0.5 - abs(p.y));
+    float vignette = 1.0 - 1.15 * dot(uv, uv);
+    float markings = graticule(p, uv, aa);
+    if (edge < 10.0) {
+        vec2 corner = max(abs(p) - resolution * 0.5 + 11.0, 0.0);
+        float glass = 11.0 - length(corner);
+        markings += 0.14 * square(band(glass - 2.4, 6.5)) * (0.55 - uv.y);
+    }
+
+
+    float amp = resolution.y * 0.065 + 112.0 * voice + min(abs(motion.x) * 0.021, 30.0);
+    light += waveform(uv.x + 0.5, p.y, kick, aa, amp);
+    float below;
+    if (atBar(px, below) && abs(below) < 13.0) {
+        light += P31 * (0.24 * band(below, 1.6 + aa) + 0.10 * square(band(below, 13.0)));
+    }
+    return vec4(background * vignette + (light + GRAT * markings) * (spread > 0.0 ? 0.27 : 1.0), 1.0);
+}
+
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 22.0) return vec4(0.0);
-    vec4 r = w.rect;
-    vec2 n = edgeNormal(px, r, w.rounding);
+    if (d < -2.0 || d > 8.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
-    float side = glassSide(d, 6.0);
-    vec3 behind = worldAt(px - n * (4.5 + 5.0 * side)).rgb;
-    float rim = 1.0 - smoothstep(0.45, 1.7, abs(d - 0.5));
     float flare = focus ? windowFlare(w.i, 0.7) : 0.0;
-    vec3 edgeTint = focus ? mix(P31, AMBER, clamp(flare * 0.8, 0.0, 1.0)) : vec3(0.14, 0.36, 0.24);
-    float halo = focus ? exp(-max(d, 0.0) / 9.0) * step(0.0, d) * (0.18 + 0.12 * w.lift + 0.22 * flare) : 0.0;
-
-    // Tiny glowing channel status LED near top-left outside edge of each window.
-    vec2 ledPos = vec2(r.x + 14.0, r.y - 6.0);
-    float dLed = length(px - ledPos);
-    float led = (1.0 - smoothstep(1.8, 3.0, dLed)) + 0.35 * exp(-dLed / 5.5);
-    vec3 ledCol = focus ? (flare > 0.1 ? AMBER : P31_HOT) : GRAT;
-
-    vec3 col = behind * 1.25 * side * 0.72 + edgeTint * rim + edgeTint * halo + ledCol * led * (focus ? 0.95 : 0.35);
-    float a = clamp(max(max(side * 0.72, rim), max(halo, led * (focus ? 0.95 : 0.35))), 0.0, 1.0);
-    return vec4(col, a);
+    vec3 ink = focus ? mix(P31, AMBER, min(flare, 1.0)) : GRAT;
+    vec2 n = edgeNormal(px, w.rect, w.rounding);
+    float rim = band(d - 0.45, 1.8);
+    float wake = clamp(-dot(w.velocity, n) * 0.00045, 0.0, 0.30);
+    float glow = focus ? 0.23 + 0.20 * flare : 0.08;
+    float halo = (glow + wake) * square(band(d - 1.0, n.y > 0.4 ? 4.0 : 7.0));
+    float side = glassSide(d, 5.0) * 0.58;
+    float sheen = 0.16 + 0.30 * max(-n.y, 0.0) + (focus ? 0.19 : 0.0);
+    vec4 edge = vec4(ink * sheen * halo, halo);
+    if (side > 0.0) {
+        vec3 bent = worldAt(px - n * (4.0 + 7.0 * side)).rgb;
+        edge = vec4((bent + ink * sheen * 0.36) * side, side) + edge * (1.0 - side);
+    }
+    return vec4(ink * sheen * rim, rim) + edge * (1.0 - rim);
 }
