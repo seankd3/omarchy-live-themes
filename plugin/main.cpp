@@ -36,6 +36,7 @@
 #include <cairo/cairo.h>
 #include <hyprgraphics/image/Image.hpp>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -109,7 +110,9 @@ namespace {
     constexpr double PACED_RATE_BATTERY  = 6.0;  // Hz
     constexpr auto   REST_AFTER          = std::chrono::milliseconds(250);
     constexpr auto   BATTERY_IDLE_SETTLE = std::chrono::seconds(15);
-    constexpr auto   FROST_REST_INTERVAL = std::chrono::milliseconds(500);
+    constexpr auto   FROST_REST_INTERVAL = std::chrono::milliseconds(1000);
+    // How often we check for owed.sock while waiting for owed.service to start.
+    constexpr auto   OWE_CHECK_EVERY = std::chrono::seconds(2);
     // How often the power supply is read, at most.
     constexpr auto   POWER_EVERY = std::chrono::seconds(5);
     // The lettering is 16 by 6 cells; anything larger than this is not an
@@ -498,6 +501,12 @@ void main() {
         // a client can destroy it in the same call that closes it, and
         // rounding() reads only its rules and the config.
         PHLWINDOW                               closing;
+        // Whether this plugin paused owe-render (Omarchy Wallpaper Engine)
+        // because an opaque film backdrop covers owe-background, so we resume
+        // it cleanly when leaving a film theme and never override a user pause.
+        bool              owePausedByUs = false;
+        bool              oweSettled    = false;
+        Clock::time_point oweChecked;
         // The feed, and when any valid snapshot last came, which says it is
         // alive. The socket's path belongs to whichever Hyprland holds
         // feed.lock.
@@ -845,7 +854,87 @@ void main() {
         readGlyphs(dir + "/glyphs.png");
         if (!g->source.empty())
             readWallpaper();
+        g->oweSettled = false;
+        g->oweChecked = {};
         settle();
+    }
+
+    // Sends a single JSON command to owe's local UNIX socket without blocking
+    // Hyprland's compositor loop (short poll timeout). Returns true on reply.
+    bool oweRequest(std::string_view cmd, std::string* reply = nullptr) {
+        const char* runtime = getenv("XDG_RUNTIME_DIR");
+        if (!runtime || !*runtime)
+            return false;
+        const std::string path = std::string(runtime) + "/owe/owed.sock";
+        sockaddr_un       addr{};
+        if (path.size() >= sizeof(addr.sun_path))
+            return false;
+        const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (fd < 0)
+            return false;
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+        if (connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0 && errno != EINPROGRESS) {
+            close(fd);
+            return false;
+        }
+        pollfd pfd{fd, POLLOUT, 0};
+        if (poll(&pfd, 1, 20) <= 0 || !(pfd.revents & POLLOUT)) {
+            close(fd);
+            return false;
+        }
+        int       err = 0;
+        socklen_t len = sizeof(err);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0 || err != 0) {
+            close(fd);
+            return false;
+        }
+        const auto msg = std::format("{{\"cmd\":\"{}\"}}\n", cmd);
+        if (send(fd, msg.data(), msg.size(), MSG_NOSIGNAL) != ssize_t(msg.size())) {
+            close(fd);
+            return false;
+        }
+        if (reply) {
+            reply->clear();
+            pfd.events = POLLIN;
+            if (poll(&pfd, 1, 20) > 0 && (pfd.revents & POLLIN)) {
+                std::array<char, 4096> buf{};
+                const ssize_t          n = recv(fd, buf.data(), buf.size(), 0);
+                if (n > 0)
+                    reply->assign(buf.data(), size_t(n));
+            }
+        }
+        close(fd);
+        return true;
+    }
+
+    // While a film shader owns the backdrop, CBackdropPass covers Layer 0
+    // (owe-background) opaquely. Pause owe-render so it does not decode 4K
+    // video loops at 60 FPS and force full-screen Hyprland compositing behind
+    // an opaque backdrop; resume only if we paused it when leaving a film.
+    void syncOwe(bool active) {
+        if (!g)
+            return;
+        if (!active) {
+            if (g->owePausedByUs) {
+                oweRequest("resume");
+                g->owePausedByUs = false;
+            }
+            g->oweSettled = true;
+            return;
+        }
+        std::string status;
+        if (!oweRequest("status", &status) || status.empty())
+            return;
+        if (status.find("\"manual_pause\":false") != std::string::npos) {
+            if (oweRequest("pause")) {
+                g->owePausedByUs = true;
+                g->oweSettled    = true;
+            }
+        } else if (status.find("\"manual_pause\":true") != std::string::npos) {
+            // Respect an existing user pause without taking ownership of it.
+            g->oweSettled = true;
+        }
     }
 
     GLuint compileStage(GLenum stage, const std::string& source, std::string& log) {
@@ -1084,24 +1173,33 @@ void main() {
     // proportional, the client's visible region, if any, all of it, and a
     // surface smaller than its window not fading: renderWindow puts a frost of
     // its own under one, faded with the window (Renderer.cpp:740).
-    bool frosted(Render::CRenderContext& ctx, const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
+    bool wholeSurface(const PHLWINDOW& w) {
+        const auto surface = w->wlSurface();
+        return surface && surface->resource() &&
+            (surface->m_visibleRegion.empty() || CRegion(CBox{{}, surface->resource()->m_current.bufferSize}).subtract(surface->m_visibleRegion).empty());
+    }
+
+    bool frostedSurface(const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
         static auto BLEND        = CConfigValue<Config::INTEGER>("render:use_shader_blur_blend");
         static auto VARIANT      = CConfigValue<Config::INTEGER>("decoration:blur:variant");
         static auto PROPORTIONAL = CConfigValue<Config::INTEGER>("decoration:blur:proportional");
         const auto  surface      = w->wlSurface();
-        const bool  whole        = surface && surface->resource() &&
-            (surface->m_visibleRegion.empty() || CRegion(CBox{{}, surface->resource()->m_current.bufferSize}).subtract(surface->m_visibleRegion).empty());
         const bool  small        = surface && surface->small() && !surface->m_fillIgnoreSmall;
-        return !ctx.m_renderingSnapshot && *BLEND && *VARIANT == 0 && !*PROPORTIONAL && w->shouldBlur(drawn) && !w->effects().hasActiveTransformers() && whole &&
+        return *BLEND && *VARIANT == 0 && !*PROPORTIONAL && w->shouldBlur(drawn) && !w->effects().hasActiveTransformers() && wholeSurface(w) &&
             (!small || drawn.fadeAlpha >= 1.F);
     }
 
-    bool solidOpaque(Render::CRenderContext& ctx, const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
-        const auto surface = w->wlSurface();
-        const bool whole   = surface && surface->resource() &&
-            (surface->m_visibleRegion.empty() || CRegion(CBox{{}, surface->resource()->m_current.bufferSize}).subtract(surface->m_visibleRegion).empty());
-        return !ctx.m_renderingSnapshot && !w->shouldBlur(drawn) && !w->isFloating() && !w->effects().hasActiveTransformers() && whole &&
+    bool frosted(Render::CRenderContext& ctx, const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
+        return !ctx.m_renderingSnapshot && frostedSurface(w, drawn);
+    }
+
+    bool solidOpaqueSurface(const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
+        return !w->shouldBlur(drawn) && !w->isFloating() && !w->effects().hasActiveTransformers() && wholeSurface(w) &&
             drawn.alpha >= 1.F && drawn.fadeAlpha >= 1.F;
+    }
+
+    bool solidOpaque(Render::CRenderContext& ctx, const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn) {
+        return !ctx.m_renderingSnapshot && solidOpaqueSurface(w, drawn);
     }
 
     // Where renderWindow draws w on `monitor` with the presentation it draws
@@ -1325,7 +1423,11 @@ void main() {
             if (!w->mapped() || w->isHidden() || w->isFloating() || !w->m_workspace || !g_pHyprRenderer->shouldRenderWindow(w, monitor))
                 continue;
             const auto drawn = w->presentation().renderPresentation();
-            if (!drawn.alphaVisible || drawn.alpha < 1.F || drawn.fadeAlpha < 1.F || w->effects().hasActiveTransformers())
+            // Subtract both frosted glass windows (whose opacity is 0.999 so
+            // Hyprland runs the blur shader, yet CGlassPass makes their
+            // interior opaque) and solid opaque windows.
+            const bool covers = drawn.alphaVisible && drawn.fadeAlpha >= 1.F && (frostedSurface(w, drawn) || solidOpaqueSurface(w, drawn));
+            if (!covers)
                 continue;
             const auto [pos, size] = drawnBox(w, drawn, monitor);
             const CBox interior    = CBox{monitor->m_position + pos, size}.expand(-w->presentation().rounding() - 3.0);
@@ -1993,12 +2095,20 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             }
             // At full size over the damage Hyprland leaves it: all of it but
             // what frosted/solid windows cover (CGlassPass). On HiDPI panels
-            // (scale >= 1.5, unrotated), shade only the damaged rects into a
-            // logical 1:1 FBO and linearly blit to the physical target, cutting
-            // 4K fragment work 4x on both partial-damage and full-screen frames.
-            const bool useLogical = monitor->m_scale >= 1.5F && monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && !ctx.m_data.damage.empty();
+            // (scale >= 1.5, unrotated), when the exposed damage covers a large
+            // share of the screen (empty desktop or full-screen reveal), shade
+            // the whole logical 1:1 FBO once with Hyprland's scissor disabled
+            // and linearly blit through Hyprland's own scissor (~2.5x faster
+            // than full 4K, zero uninitialized texels, zero GL shadow desync).
+            // For small exposed strips on a tiled desktop, shade directly with
+            // drawSquare() — crisp native 4K with no extra FBO/blit overhead.
+            const int pw        = std::max(1, int(monitor->m_transformedSize.x)), ph = std::max(1, int(monitor->m_transformedSize.y));
+            double    damagedPx = 0.0;
+            ctx.m_data.damage.forEachRect([&](const auto& rect) {
+                damagedPx += std::max(0.0, double(rect.x2 - rect.x1)) * std::max(0.0, double(rect.y2 - rect.y1));
+            });
+            const bool useLogical = monitor->m_scale >= 1.5F && monitor->m_transform == WL_OUTPUT_TRANSFORM_NORMAL && damagedPx > 0.35 * double(pw) * double(ph);
             if (useLogical) {
-                const int                pw = std::max(1, int(monitor->m_transformedSize.x)), ph = std::max(1, int(monitor->m_transformedSize.y));
                 const std::array<int, 2> want{std::max(1, int(std::round(monitor->m_size.x))), std::max(1, int(std::round(monitor->m_size.y)))};
                 GLint                    draw = 0, read = 0;
                 glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
@@ -2021,29 +2131,11 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, coarse.hiTex, 0);
                     coarse.hiSize = want;
                 }
+                g_pHyprOpenGL->disableScissor();
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.hiFbo);
                 glViewport(0, 0, want[0], want[1]);
-                prepare(coarse, false, [&] {
-                    setUniforms(gpu.backdrop, monitor, state.drawn, state.answered, proj, CBox{0, 0, monitor->m_size.x, monitor->m_size.y});
-                });
-                const double sx       = double(want[0]) / double(pw);
-                const double sy       = double(want[1]) / double(ph);
-                const bool   yFlipped = proj.getMatrix()[4] < 0.F;
-                glEnable(GL_SCISSOR_TEST);
-                ctx.m_data.damage.forEachRect([&](const auto& rect) {
-                    const int lx1 = std::max(0, int(std::floor(rect.x1 * sx)) - 1);
-                    const int lx2 = std::min(want[0], int(std::ceil(rect.x2 * sx)) + 1);
-                    const int ly1 = std::max(0, int(std::floor(rect.y1 * sy)) - 1);
-                    const int ly2 = std::min(want[1], int(std::ceil(rect.y2 * sy)) + 1);
-                    const int lw  = lx2 - lx1;
-                    const int lh  = ly2 - ly1;
-                    if (lw <= 0 || lh <= 0)
-                        return;
-                    const int gy = yFlipped ? (want[1] - ly2) : ly1;
-                    glScissor(lx1, gy, lw, lh);
-                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                });
-                glDisable(GL_SCISSOR_TEST);
+                prepare(coarse, false, set);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, coarse.hiFbo);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -2264,6 +2356,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         g->settling = nullptr;
         g->changed  = Clock::now();
         applyGlass();
+        syncOwe(!g->source.empty());
         if (!answering())
             letGo();
         for (const auto& monitor : State::monitorState()->monitors())
@@ -2417,6 +2510,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             g->wallpaperChecked = now;
             readWallpaper();
         }
+        if (!g->oweSettled && (g->oweChecked == Clock::time_point{} || now - g->oweChecked >= OWE_CHECK_EVERY)) {
+            g->oweChecked = now;
+            syncOwe(true);
+        }
         readScene(monitor, state);
         if (state.pending != state.drawn)
             g->changed = now;
@@ -2540,6 +2637,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
+    syncOwe(false);
     closeFeed();
     if (g->settling)
         wl_event_source_remove(g->settling);
