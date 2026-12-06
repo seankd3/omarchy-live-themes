@@ -1,0 +1,58 @@
+mode = "dark"
+
+# Tektronix: P31 CRT phosphor green on deep oscilloscope screen black-green,
+# vintage amber trigger sweeps, and crisp monospace instrument contrast.
+accent = "#39ff88"
+selection = "#0a361e"
+muted = "#79b58e"
+
+background = "#040a07"
+dark_background = "#020604"
+darker_background = "#06120c"
+lighter_background = "#0b1c13"
+
+foreground = "#d8fce4"
+dark_foreground = "#91cfa6"
+light_foreground = "#e6ffef"
+bright_foreground = "#ffffff"
+
+active_border_color = "#5eff9f"
+active_tab_background = "#39ff88"
+hyprland_active_border = "rgba(39ff88ee) rgba(ffb84ddd) 90deg"
+hyprland_inactive_border = "rgba(133824aa)"
+
+red = "#ff6157"
+yellow = "#ffe066"
+orange = "#ffb84d"
+green = "#39ff88"
+cyan = "#47e6d6"
+blue = "#5eb8ff"
+magenta = "#c98cff"
+brown = "#b88246"
+
+bright_red = "#ff8f87"
+bright_yellow = "#ffec99"
+bright_green = "#80ffb2"
+bright_cyan = "#85f2e7"
+bright_blue = "#91d0ff"
+bright_magenta = "#dfb8ff"
+
+# Phosphor glass so graticule, waveforms, and decoded bus traces read clearly.
+glass = "0.50"
+frost = "2"
+
+# Phosphor trigger halo and beam deflection reach across instrument panels.
+reach = "480"
+
+# Material tokens (tools/theme-build.py)
+radius = "6"
+control_shape = "match"
+line = "accent"
+line_width = "1"
+elevation = "glow"
+label_font = "mono"
+label_case = "upper"
+label_tracking = "0.12"
+label_weight = "400"
+alert = "orange"
+motion = "snap"

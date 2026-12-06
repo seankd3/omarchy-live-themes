@@ -1,0 +1,7 @@
+{
+  "inherits": "Yaru-blue,Yaru,hicolor",
+  "outline": "M6 10h18l4 4h30v40H6z",
+  "fill": ["#ebe6dc", 0.96, 0.5],
+  "stroke": "#1f5fa8",
+  "glow": "#d2e2f4"
+}

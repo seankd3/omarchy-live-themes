@@ -1,0 +1,4 @@
+# Ferrofluid's dictation popup: a liquid-metal magnetic orb spiking radially
+# with voice amplitude.
+name = "ferrofluid"
+qml_entry = "osd-ferrofluid/VoxtypeOsd.qml"

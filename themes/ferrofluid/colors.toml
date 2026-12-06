@@ -1,0 +1,58 @@
+mode = "dark"
+
+# Ferrofluid: matte obsidian liquid metal in a machined tray, cold studio
+# chrome speculars, and warm tungsten induction glow on active alerts.
+accent = "#9cc4ff"
+selection = "#162338"
+muted = "#8b9ab2"
+
+background = "#07090d"
+dark_background = "#040609"
+darker_background = "#0b1018"
+lighter_background = "#121722"
+
+foreground = "#e6eef9"
+dark_foreground = "#a8b6cc"
+light_foreground = "#edf3fc"
+bright_foreground = "#ffffff"
+
+active_border_color = "#b8d6ff"
+active_tab_background = "#9cc4ff"
+hyprland_active_border = "rgba(b8d6ffee) rgba(e8f1ffee) 90deg"
+hyprland_inactive_border = "rgba(253042aa)"
+
+red = "#ff6b6b"
+yellow = "#ffd166"
+orange = "#ff9e44"
+green = "#5ce6a0"
+cyan = "#7ce0f5"
+blue = "#7aaeff"
+magenta = "#c299ff"
+brown = "#b07d52"
+
+bright_red = "#ff9494"
+bright_yellow = "#ffe299"
+bright_green = "#8cf2be"
+bright_cyan = "#a8ecfa"
+bright_blue = "#a6c9ff"
+bright_magenta = "#d8bfff"
+
+# Glossy obsidian glass with clear specular response from the magnetic tray.
+glass = "0.56"
+frost = "3"
+
+# Magnetic field ridges reach across wide gaps between windows.
+reach = "420"
+
+# Material tokens (tools/theme-build.py)
+radius = "16"
+control_shape = "match"
+line = "accent"
+line_width = "1"
+elevation = "glow"
+label_font = "sans"
+label_case = "upper"
+label_tracking = "0.14"
+label_weight = "400"
+alert = "orange"
+motion = "glide"

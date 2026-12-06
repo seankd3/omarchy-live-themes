@@ -1,0 +1,4 @@
+# Drafting Table's dictation popup: a precision architectural vernier scale
+# in cobalt and vermilion ink on warm vellum.
+name = "drafting-table"
+qml_entry = "osd-drafting-table/VoxtypeOsd.qml"

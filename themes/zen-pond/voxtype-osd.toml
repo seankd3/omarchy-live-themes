@@ -1,0 +1,4 @@
+# Zen Pond's dictation popup: concentric water ripples radiating from a
+# koi-gold droplet pulsing with voice.
+name = "zen-pond"
+qml_entry = "osd-zen-pond/VoxtypeOsd.qml"
