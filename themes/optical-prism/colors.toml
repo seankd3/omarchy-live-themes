@@ -1,0 +1,59 @@
+mode = "dark"
+
+# Optical Prism: anodized dark optical breadboard crossed by a drifting shaft
+# of white light; every window is a cut flint-glass prism splitting the beam
+# into physical spectral caustics and chromatic edge dispersion.
+accent = "#72e5ff"
+selection = "#16263d"
+muted = "#8f9cb5"
+
+background = "#06070c"
+dark_background = "#030408"
+darker_background = "#0b0e18"
+lighter_background = "#121624"
+
+foreground = "#eef3fa"
+dark_foreground = "#a8b4c9"
+light_foreground = "#f4f7fc"
+bright_foreground = "#ffffff"
+
+active_border_color = "#a8eeff"
+active_tab_background = "#72e5ff"
+hyprland_active_border = "rgba(ff9a76ee) rgba(72e5ffee) rgba(b990ffee) 120deg"
+hyprland_inactive_border = "rgba(252c40aa)"
+
+red = "#ff6b78"
+yellow = "#ffd66b"
+orange = "#ff9a5c"
+green = "#5ce6a0"
+cyan = "#72e5ff"
+blue = "#6fa8ff"
+magenta = "#c290ff"
+brown = "#b8825a"
+
+bright_red = "#ff949e"
+bright_yellow = "#ffe69e"
+bright_green = "#8ff2be"
+bright_cyan = "#a6f0ff"
+bright_blue = "#9ec4ff"
+bright_magenta = "#dab8ff"
+
+# Crystal-clear optical glass so refracted spectrum caustics glow through panes.
+glass = "0.48"
+frost = "3"
+
+# Spectral caustic fans project far across the optical table.
+reach = "560"
+
+# Material tokens (tools/theme-build.py)
+radius = "12"
+control_shape = "match"
+line = "accent"
+line_width = "1"
+elevation = "glow"
+label_font = "sans"
+label_case = "upper"
+label_tracking = "0.14"
+label_weight = "400"
+alert = "orange"
+motion = "glide"

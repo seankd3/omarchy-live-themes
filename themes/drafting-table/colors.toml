@@ -1,0 +1,59 @@
+mode = "light"
+
+# Drafting Table: warm architectural vellum, blueprint cobalt witness lines,
+# vermilion registration stamps, and charcoal drafting ink kept >= 4.5:1 on
+# every shade of the sheet.
+accent = "#1f5fa8"
+selection = "#d2e2f4"
+muted = "#485463"
+
+background = "#f4f1ea"
+dark_background = "#ebe6dc"
+darker_background = "#dfd9cc"
+lighter_background = "#faf8f3"
+
+foreground = "#1a222d"
+dark_foreground = "#3d4856"
+light_foreground = "#283340"
+bright_foreground = "#0c1118"
+
+active_border_color = "#1f5fa8"
+active_tab_background = "#1f5fa8"
+hyprland_active_border = "rgba(1f5fa8ee) rgba(5a94d6ee) 90deg"
+hyprland_inactive_border = "rgba(b0a898aa)"
+
+red = "#b83227"
+yellow = "#8a5c00"
+orange = "#ad4800"
+green = "#177048"
+cyan = "#0b6e84"
+blue = "#1f5fa8"
+magenta = "#7a44a8"
+brown = "#755132"
+
+bright_red = "#c43b30"
+bright_yellow = "#966500"
+bright_green = "#1c7a50"
+bright_cyan = "#0f7890"
+bright_blue = "#286bb8"
+bright_magenta = "#864eb8"
+
+# Crisp tracing-vellum glass so dimension lines and grids read cleanly behind.
+glass = "0.56"
+frost = "2"
+
+# Witness lines extend across the drafting sheet to neighboring windows.
+reach = "800"
+
+# Material tokens (tools/theme-build.py)
+radius = "4"
+control_shape = "match"
+line = "accent"
+line_width = "1"
+elevation = "shadow"
+label_font = "mono"
+label_case = "upper"
+label_tracking = "0.14"
+label_weight = "400"
+alert = "red"
+motion = "snap"

@@ -1,0 +1,4 @@
+# Optical Prism's dictation popup: a glass prism splitting a live voice beam
+# into a physical 7-band spectrum.
+name = "optical-prism"
+qml_entry = "osd-optical-prism/VoxtypeOsd.qml"

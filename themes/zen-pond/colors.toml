@@ -1,0 +1,58 @@
+mode = "dark"
+
+# Zen Pond: wet river basalt beneath clear sunlit mountain water, jade-aqua
+# caustics, and warm koi-gold light along the focused glass raft.
+accent = "#45d6c5"
+selection = "#10323a"
+muted = "#84aba8"
+
+background = "#070d11"
+dark_background = "#04080b"
+darker_background = "#09141a"
+lighter_background = "#0f1e26"
+
+foreground = "#e6f3f2"
+dark_foreground = "#9ec4c1"
+light_foreground = "#eef8f7"
+bright_foreground = "#ffffff"
+
+active_border_color = "#6ee6d8"
+active_tab_background = "#45d6c5"
+hyprland_active_border = "rgba(45d6c5ee) rgba(f0a352dd) 90deg"
+hyprland_inactive_border = "rgba(1b3a44aa)"
+
+red = "#ff6e6e"
+yellow = "#f5cd6e"
+orange = "#f0a352"
+green = "#4de09d"
+cyan = "#45d6c5"
+blue = "#5eb2f5"
+magenta = "#c294f2"
+brown = "#b8845a"
+
+bright_red = "#ff9999"
+bright_yellow = "#fae09c"
+bright_green = "#82f0be"
+bright_cyan = "#80ebde"
+bright_blue = "#91ccf8"
+bright_magenta = "#d8b8f8"
+
+# Clear water-glass so river stones and sunlit caustics glow through panes.
+glass = "0.52"
+frost = "3"
+
+# Ripples and Kelvin wakes travel well past window edges.
+reach = "460"
+
+# Material tokens (tools/theme-build.py)
+radius = "18"
+control_shape = "pill"
+line = "accent"
+line_width = "1"
+elevation = "glow"
+label_font = "sans"
+label_case = "upper"
+label_tracking = "0.14"
+label_weight = "400"
+alert = "orange"
+motion = "glide"

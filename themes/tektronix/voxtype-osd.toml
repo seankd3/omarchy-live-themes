@@ -1,0 +1,4 @@
+# Tektronix's dictation popup: a miniature P31 dual-trace CRT oscilloscope
+# displaying live voice waveform and amber trigger sweep.
+name = "tektronix"
+qml_entry = "osd-tektronix/VoxtypeOsd.qml"
