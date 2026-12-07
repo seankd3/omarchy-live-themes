@@ -1,24 +1,26 @@
 mode = "light"
 
-# Liquid Glass: clear crystal over drifting pools of light, with chromatic
-# curved rims, sapphire-tinted lines, pill controls and spring motion. Body
-# ink exceeds 11:1 and muted 6:1 across all four glass shades, and white on
-# the sapphire accent exceeds 4.5:1. Muted is dark enough that the light the
-# glass reads can stay saturated: the backdrop lifts it only to the
-# luminance that holds muted text at 4.5:1, so the hold never greys it.
+# Liquid Glass: clear crystal over sapphire ribbons of light, with chromatic
+# curved rims, sapphire lines, pill controls and spring motion. Body ink holds
+# at least 12.7:1 and muted 6.6:1 on all four glass shades, and white on the
+# sapphire accent 4.7:1. Each shade is its own slab: lighter_background the
+# raised one, whiter than the background; the two dark ones sapphire-tinted,
+# 20 and 38 levels below it, so a sidebar reads as a thicker pane of blue
+# glass. The backdrop lifts the light the glass reads well past where muted
+# text holds 4.5:1, so the glass never needs to grey it.
 accent = "#0071e3"
-selection = "#cde4fb"
-muted = "#3a4456"
+selection = "#cfe3fb"
+muted = "#38435a"
 
-background = "#edf3f9"
-dark_background = "#cfdcf3"
-darker_background = "#bed0ec"
-lighter_background = "#e2edfa"
+background = "#eaf0f8"
+dark_background = "#d6e2f2"
+darker_background = "#c4d4ec"
+lighter_background = "#f4f8fe"
 
-foreground = "#11161f"
-dark_foreground = "#363f4e"
-light_foreground = "#222936"
-bright_foreground = "#06090e"
+foreground = "#0a0f18"
+dark_foreground = "#313b4b"
+light_foreground = "#1a2130"
+bright_foreground = "#04070c"
 
 active_border_color = "#0071e3"
 active_tab_background = "#0071e3"
@@ -42,8 +44,7 @@ bright_blue = "#0a6cd6"
 bright_magenta = "#7b48c4"
 
 # Clear crystal: 70% of a window's background is the world's light through a
-# light frost, lifted in its own hue and bent at the rim. The two dark shades
-# are tinted sapphire, so a sidebar reads as its own pane of blue glass.
+# light frost, lifted in its own hue and bent at the rim.
 glass = "0.30"
 frost = "2"
 

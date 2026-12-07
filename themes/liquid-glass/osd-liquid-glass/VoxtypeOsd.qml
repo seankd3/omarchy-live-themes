@@ -65,8 +65,8 @@ FilmOsd {
         let caustic = ctx.createLinearGradient(x0, 0, x0 + w, 0);
         caustic.addColorStop(0, "rgba(60, 220, 255, 0.0)");
         caustic.addColorStop(0.3, "rgba(60, 220, 255, 0.30)");
-        caustic.addColorStop(0.7, "rgba(140, 120, 255, 0.28)");
-        caustic.addColorStop(1, "rgba(140, 120, 255, 0.0)");
+        caustic.addColorStop(0.7, "rgba(70, 140, 255, 0.28)");
+        caustic.addColorStop(1, "rgba(70, 140, 255, 0.0)");
         ctx.beginPath();
         ctx.ellipse(x0 + w * 0.1, y0 + h * 0.70, w * 0.8, h * 0.34);
         ctx.fillStyle = caustic;
@@ -126,7 +126,7 @@ FilmOsd {
             let spin = ctx.createLinearGradient(ox - R, cy, ox + R, cy);
             spin.addColorStop(0, "#6ff0ff");
             spin.addColorStop(0.5, "#ffffff");
-            spin.addColorStop(1, "#b39bff");
+            spin.addColorStop(1, "#5aa9ff");
             ctx.beginPath();
             ctx.arc(ox, cy, R - 6, turn, turn + tau * 0.42);
             ctx.lineCap = "round";
@@ -186,7 +186,7 @@ FilmOsd {
         let edge = ctx.createLinearGradient(wl, 0, wr, 0);
         edge.addColorStop(0, accent);
         edge.addColorStop(0.5, "#2fb6ff");
-        edge.addColorStop(1, "#7a6cff");
+        edge.addColorStop(1, "#1e4fd8");
         ctx.beginPath();
         trace(-1);
         ctx.strokeStyle = edge;
