@@ -10,22 +10,22 @@
 // curved rim, and the slab's thin side splits it into colours under a pearl
 // catchlight.
 //
-// Built for the GPU it must run on (Intel TGL GT1, 16 EUs), where a pixel
-// pays for every instruction it runs and for the program's size: each window
-// that reaches a pixel is met once, in one loop with one body; the world is
-// drawn once (where the glass bends it to), from four sines, as the one sheet
-// in front of the pixel, by additive light, with no exp(), pow() or division
-// on the way; and at full size, under an opaque window that hides it, not at
-// all.
+// Built for the GPU it must run on (Intel TGL GT1, 16 EUs), where every
+// instruction, branch and indexed read a pixel runs costs it: each window
+// that reaches a pixel is met once, in one loop with one body, the first four
+// from registers; the world is drawn once (where the glass bends it to), from
+// four sines, as the one sheet in front of the pixel, by additive light, with
+// no exp() or pow(); and at full size, under an opaque window that hides it,
+// not at all.
 
 const vec3 LUMA     = vec3(0.2126, 0.7152, 0.0722);
 const vec2 LIGHT    = vec2(-0.7071, -0.7071);
-const vec3 SKY      = vec3(0.300, 0.700, 1.000);
+const vec3 SKY      = vec3(0.180, 0.540, 0.980);
 const vec3 AZURE    = vec3(0.100, 0.480, 0.950);
 const vec3 COBALT   = vec3(0.030, 0.260, 0.700);
 const vec3 SAPPHIRE = vec3(0.016, 0.110, 0.420);
 const vec3 INDIGO   = vec3(0.012, 0.024, 0.120);
-const vec3 AQUA     = vec3(0.220, 0.640, 1.000);
+const vec3 AQUA     = vec3(0.120, 0.560, 1.000);
 const vec3 PEARL    = vec3(0.925, 0.970, 1.000);
 const vec3 SHADOW   = vec3(0.004, 0.012, 0.050);
 const vec3 RIM_COOL = vec3(0.760, 0.860, 0.980);
@@ -86,26 +86,27 @@ vec3 liquidWorld(vec2 px, float fw, float lean, float ripple) {
     float ridge = clamp(1.0 - abs(d - 1.4) / w, 0.0, 1.0) * (1.4 / w);
     float fold = clamp(1.0 - abs(depth - FOLD - 0.016 * rise) * (1.0 / 0.010), 0.0, 1.0);
     col += AQUA * (crest * (0.12 + 0.30 * lit) * on.x);
+    col += PEARL * (clamp(past.x * (-2.2 / h), 0.0, 1.0) * (1.0 - on.x) * 0.42);
     col += PEARL * ((crest * crest * 0.40 + ridge * 0.95 + fold * fold * 0.16) * lit + ridge * 0.15) * (1.0 + ripple) * on.x;
-    return col * (1.14 - 0.30 * across / h - 0.06 * s);
+    return col * (1.14 - 0.30 * across / h - 0.06 * s - 0.07 * rise);
 }
 
 // The light the glass reads: in linear light each colour's luminance y is
 // carried to LIFT + (1 - LIFT) y, so the darkest sapphire reads through the
-// glass at LIFT, where muted text holds 4.5:1, and every step of the ribbons'
-// light above it still shows; it keeps its hue and CHROMA of its colour (as
-// much as the gamut allows, clipping toward ice), so the glass reads as clear
-// crystal tinted by the light behind it, never grey and never milk.
-const float LIFT = 0.34;
-const float CHROMA = 0.50;
-const vec3 ICE = vec3(0.861, 1.022, 1.184);
+// glass at LIFT, well above where muted text holds 4.5:1, and every step of
+// the ribbons' light above it still shows; it keeps its hue and CHROMA of its
+// colour (as much as the gamut allows, clipping toward ice), so the glass
+// reads as clear crystal tinted by the light behind it, never grey or milk.
+const float LIFT = 0.56;
+const float CHROMA = 0.30;
+const vec3 ICE = vec3(0.808, 1.040, 1.162);
 vec3 frosted(vec3 c) {
     vec3 l = c * c;
     float y = dot(l, LUMA) + 1e-4;
     float want = LIFT + (1.0 - LIFT) * y;
     vec3 s = mix(ICE * want, l * (want / y), CHROMA);
     float top = max(max(s.r, s.g), s.b);
-    s = mix(s, ICE * want, clamp((top - 1.0) / max(top - want * ICE.b, 1e-4), 0.0, 1.0));
+    s = mix(s, ICE * want, clamp((top - 0.92) / max(top - want * ICE.b, 1e-4), 0.0, 1.0));
     return sqrt(s);
 }
 
@@ -183,14 +184,14 @@ vec2 wake(vec2 px, Window w) {
 // What the windows that reach a point leave there, gathered by meet() as the
 // loop meets each: what every film asks (see()); whether an opaque window
 // hides it; and how far it is from the windows' shadows, as distances, so
-// the shadows are worked out once after the loop: a window's elevation
-// shadow reaches further below it than above, and further while it has
-// focus; its contact shadow is tight at its foot. A window casts no shadow
-// under its own glass, and as it fades its distance recedes, and its shadow
-// with it.
+// the shadow is worked out once after the loop: a window's elevation shadow
+// reaches further below it than above, and further while it has focus (its
+// contact shadow, tight all round it, needs only the nearest window). A
+// window casts no shadow under its own glass, and as it fades its distance
+// recedes, and its shadow with it.
 struct Met {
     Seen seen;
-    float lifted, foot;
+    float lifted;
 };
 
 void meet(inout Met m, vec2 px, Window w) {
@@ -199,7 +200,6 @@ void meet(inout Met m, vec2 px, Window w) {
     float below = clamp((px.y - w.rect.y - 0.5 * w.rect.w) * (1.0 / 192.0) + 0.5, 0.0, 1.0);
     float off = 12.0 + 16.0 * w.lift;
     m.lifted = min(m.lifted, under ? FAR : (w.d + off - 2.0 * off * below) * (1.0 - 0.375 * w.lift));
-    m.foot = min(m.foot, under ? FAR : w.d + 3.0 - 6.0 * below);
 }
 
 // The pearl light the glass gathers under window o, at px `into` px inside
@@ -222,21 +222,16 @@ vec3 glassLight(vec3 col, vec2 px, Window o, vec2 n, float into) {
 vec4 backdrop(vec2 px) {
     float fw = abs(dFdx(px.x));
 
-    // Each window that reaches px, once, in one body. On this GPU a branch
-    // costs a pixel what a dozen instructions do and an indexed read many
-    // more, so the first four windows are met without either, by constant
-    // index from the GPU's registers (one that is not there, or does not
-    // reach px, meets it from too far to leave anything); the rest through
-    // windowsAt().
-    Met m = Met(UNSEEN, FAR, FAR);
+    // Each window that reaches px, once, in one body: the first four by
+    // constant index, so the GPU holds what they say in registers instead of
+    // fetching it for every pixel; the rest as windowsAt() gives them.
+    Met m = Met(UNSEEN, FAR);
     if (windowCount > 0) {
-        for (int i = 0; i < 4; i++) {
-            Window w = window(px, i);
-            if (i >= windowCount) w.d = FAR;
-            meet(m, px, w);
-        }
+        uint left = windowsAt(px) & (windowCount < 32 ? (1u << uint(windowCount)) - 1u : ~0u);
+        for (int i = 0; i < 4; i++)
+            if ((left & (1u << uint(i))) != 0u) meet(m, px, window(px, i));
         if (windowCount > 4) {
-            uint left = windowsAt(px) & ~15u;
+            left &= ~15u;
             for (int i = 3; next(left, i);) meet(m, px, window(px, i));
         }
     }
@@ -256,27 +251,28 @@ vec4 backdrop(vec2 px) {
     // by its thick curved rim, seen from further out the nearer the edge,
     // gathers pearl light, and is lifted with the world just outside it the
     // frost reaches to the light the glass reads.
-    if (spread > 0.0) {
-        col = liquidWorld(px, fw, leanX, a.z);
-        if (seen.over >= 0) {
-            Window o = window(px, seen.over);
-            float into = max(-edgeDistance(o), 0.0);
-            vec2 n = edgeNormal(px, o.rect, o.rounding);
-            float lens = 1.0 - smoothstep(0.0, 46.0, into);
-            if (lens > 0.0) col = liquidWorld(px + n * lens * lens * 52.0, fw, leanX, a.z);
-            col = mix(col, glassLight(col, px, o, n, into), 1.0 - smoothstep(-1.0, 1.0, nearest));
-        }
-    } else {
-        col = liquidWorld(px, fw, leanX, a.z);
+    vec2 at = px, n = vec2(0.0);
+    float into = 0.0;
+    bool glassy = spread > 0.0 && seen.over >= 0;
+    Window o;
+    if (glassy) {
+        o = window(px, seen.over);
+        into = max(-edgeDistance(o), 0.0);
+        n = edgeNormal(px, o.rect, o.rounding);
+        float lens = 1.0 - smoothstep(0.0, 46.0, into);
+        at += n * lens * lens * 52.0;
     }
+    col = liquidWorld(at, fw, leanX, a.z);
+    if (glassy) col = mix(col, glassLight(col, px, o, n, into), 1.0 - smoothstep(-1.0, 1.0, nearest));
 
     // Around the windows: their shadows, so each floats, and the focused
     // one's sapphire bloom, flaring as it opens, lands or takes focus.
     if (windowCount > 0) {
-        float soft = clamp(1.0 - m.lifted * (1.0 / 60.0), 0.0, 1.0), tight = clamp(1.0 - m.foot * (1.0 / 9.0), 0.0, 1.0);
+        float soft = clamp(1.0 - m.lifted * (1.0 / 60.0), 0.0, 1.0), tight = clamp(1.0 - nearest * (1.0 / 7.0), 0.0, 1.0) * step(-2.0, nearest);
         col = mix(col, SHADOW, 0.46 * soft * soft + 0.30 * tight * tight);
         float fd = seen.focus, flare = windowFlare(max(focusedIndex, 0), 0.5);
-        float bloom = clamp(1.0 - fd * (1.0 / 60.0), 0.0, 1.0) / (1.0 + max(fd, 0.0) * 0.1) * step(-1.0, fd);
+        float bloom = clamp(1.0 - fd * (1.0 / 60.0), 0.0, 1.0) * step(-1.0, fd);
+        bloom *= bloom * bloom;
         col = mix(col, AZURE, min(bloom * (0.30 + 0.24 * flare) * focusAlpha, 0.60));
     }
 
