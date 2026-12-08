@@ -1,7 +1,7 @@
 // omarchy-cinema contract 17
 // Nancy Grace Roman: NASA's Nancy Grace Roman Space Telescope first images
-// (Carina Nebula, Orion Nebula, Galactic Center, Fornax A, Abell 3128, and
-// the Large Magellanic Cloud), kept crystal clear. The picture breathes a
+// and James Webb Space Telescope (JWST) infrared mosaics (wide panoramas and
+// 1:1 gigapixel detail crops), kept crystal clear. The picture breathes a
 // little closer and back once a minute and leans toward the focused window;
 // its real stars shimmer softly as starlight does, and pearl motes drift up
 // through the dark round the windows. The windows are luminous frosted glass:
