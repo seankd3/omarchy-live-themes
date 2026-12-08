@@ -22,7 +22,7 @@ world keeps moving while you can see it, and holds still with *No animations*.
 | ![Oblivion](themes/oblivion/preview.png) **Oblivion** | ![Evangelion](themes/evangelion/preview.png) **Evangelion** |
 | ![The Matrix](themes/the-matrix/preview.png) **The Matrix** | ![Roadster](themes/roadster/preview.png) **Roadster** (the 2026 Tesla Roadster's UI) |
 | ![Wii](themes/wii/preview.png) **Wii** (Nintendo Wii System Menu) | ![Liquid Glass](themes/liquid-glass/preview.png) **Liquid Glass** (optical frosted crystal & chromatic rims) |
-| ![Nancy Grace Roman](themes/nancy-grace-roman/preview.png) **Nancy Grace Roman** (NASA Roman Space Telescope first images & twinkling starlight glass) | |
+| ![Nancy Grace Roman](themes/nancy-grace-roman/preview.png) **Nancy Grace Roman** (NASA Roman & JWST deep-space mosaics with twinkling starlight glass) | |
 
 ## Upgraded stock Omarchy themes (23)
 
