@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Lupine: the wallpaper Omarchy shows, the cherry blossom, pastel clouds or
 // blue silk wave, kept bright and clear in one cool light. It breathes a
 // hair closer and back and leans toward the focus while soft airy bokeh

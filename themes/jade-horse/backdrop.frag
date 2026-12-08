@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Jade Horse: the theme's own wallpaper, the misty mountain horses, the ink
 // horse or the carved jade horse, alive. The picture breathes slowly and
 // leans a little away from the focused window; pale celadon mist drifts low

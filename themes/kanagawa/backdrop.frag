@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Kanagawa: the theme's own wallpaper, Hokusai's Great Wave off Kanagawa,
 // alive. The print breathes slowly and leans a little away from the focused
 // window; the sea swells under it in a slow undulation and its currents part

@@ -262,7 +262,7 @@ def frosted(ctx, theme, world):
     """The two frosts the glass reads, as main.cpp's frost() makes them from
     the world (frost.glsl), in 8 bits, as levels 0 and 1 of one texture."""
     p = plan(theme)
-    read = (PIXELS[0] >> p["read"], PIXELS[1] >> p["read"])
+    read = (PIXELS[0] >> p["outLevel"], PIXELS[1] >> p["outLevel"])
     textures = {0: world, "read": ctx.texture(read, 4), "deep": ctx.texture(tuple(max(s >> 1, 1) for s in read), 4)}
     for k, size in enumerate(p["sizes"][1:], 1):
         textures[k] = ctx.texture(tuple(size), 4, internal_format=0x8059)
@@ -348,11 +348,12 @@ def surface(theme, colors):
         return source
     vec3 = lambda c: "vec3({:.6f}, {:.6f}, {:.6f})".format(*c)
     out = "layout(location = 0) out vec4 fragColor;"
+    bilinear = "#define CINEMA_BILINEAR_FROST\n" if plan(theme)["preUpsample"] else ""
     source = source.replace(out, f"""const vec3  CINEMA_BACKGROUNDS[{len(shades)}] = vec3[]({", ".join(map(vec3, shades))});
 const float CINEMA_GLASS = {min(max(glass, 0.0), 1.0):.4f};
 const int   CINEMA_FROST_LEVEL = 0, CINEMA_FROST_DEEP_LEVEL = 1;
 const vec3  CINEMA_BACKGROUND = {vec3(colors["background"])}, CINEMA_MUTED = {vec3(colors.get("muted", (0.5, 0.5, 0.5)))};
-""" + DITHER + (ROOT / "plugin/glass.glsl").read_text() + out, 1)
+{bilinear}""" + DITHER + (ROOT / "plugin/glass.glsl").read_text() + out, 1)
     read = "#if USE_DISCARD && !USE_BLUR"
     source = source.replace(read, "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor), cinemaCard);\n#endif\n\n" + read, 1)
     source = re.sub(r"\w+\.a <= discardAlphaValue", "cinemaOwn <= discardAlphaValue", source)

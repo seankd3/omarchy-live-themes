@@ -24,6 +24,7 @@ for theme in "$@"; do
     fi
     mains=(main-backdrop)
     grep -qE '\bvec4[[:space:]]+frame[[:space:]]*\(' "$film" && mains+=(main-frame)
+    grep -qE '\bvec4[[:space:]]+stepField[[:space:]]*\(' "$film" && mains+=(main-field)
     for main in "${mains[@]}"; do
       out=$(cat "$engine/contract.glsl" <(printf '\n#line 1\n') "$film" "$engine/dither.glsl" "$engine/$main.glsl" |
         glslangValidator --stdin -S frag 2>&1) || { echo "$film, with $main.glsl:" >&2; grep -E 'ERROR|error' <<<"$out" >&2; failed=1; }

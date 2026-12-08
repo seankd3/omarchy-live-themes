@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Anduril Bluechip: Omarchy's own Anduril Bluechip photographs (the Fury in
 // its hangar, Old Glory, the Mojave) kept as they are, brought alive. The
 // picture breathes a percent nearer and back every 60 s and leans toward
