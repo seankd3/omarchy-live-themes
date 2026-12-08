@@ -1,4 +1,4 @@
-// Ethereal's dictation popup: a capsule of twilight glass, night at its foot
+// Nancy Grace Roman's dictation popup: a capsule of twilight glass, night at its foot
 // and deep periwinkle at its top, a pearl sheen across its upper half and a
 // rim lit periwinkle through orchid to peach. Inside, the voice is an aurora:
 // three ribbons of light, periwinkle, orchid and peach, mirrored about the

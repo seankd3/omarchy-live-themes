@@ -1,0 +1,4 @@
+# Nancy Grace Roman's dictation popup. Voxtype's Quickshell OSD loads it from
+# the current theme, in the colours of its colors.toml.
+name = "nancy-grace-roman"
+qml_entry = "osd-nancy-grace-roman/VoxtypeOsd.qml"

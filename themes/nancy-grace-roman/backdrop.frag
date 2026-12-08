@@ -1,17 +1,17 @@
 // omarchy-cinema contract 17
-// Ethereal: Ethereal's own photographs, the cosmic veil, the misty meadow and
-// the roadster under the stars, kept crystal clear. The picture breathes a
+// Nancy Grace Roman: NASA's Nancy Grace Roman Space Telescope first images
+// (Carina Nebula, Orion Nebula, Galactic Center, Fornax A, Abell 3128, and
+// the Large Magellanic Cloud), kept crystal clear. The picture breathes a
 // little closer and back once a minute and leans toward the focused window;
-// its own brightest points, its stars and the sun through the leaves,
-// shimmer softly as starlight does, and pearl motes drift up through the
-// dark round the windows. The windows are luminous frosted glass: each casts
-// a soft deep shadow, the focused one wears a halo from periwinkle at its
-// foot to peach at its crown, an aurora turning slowly round its rim, that
-// breathes slowly, and a moving window stirs the picture behind it into a
+// its real stars shimmer softly as starlight does, and pearl motes drift up
+// through the dark round the windows. The windows are luminous frosted glass:
+// each casts a soft deep shadow, the focused one wears a halo from periwinkle
+// at its foot to peach at its crown, an aurora turning slowly round its rim,
+// that breathes slowly, and a moving window stirs the picture behind it into a
 // wake of stardust. Behind the glass the picture keeps its own colours, its
-// light eased just under what the glass can show and still hold muted text
-// at 4.5:1, so a nebula, the sun in the mist or the roadster glows through
-// the pane and never turns to flat grey (specs/depth.md).
+// light eased just under what the glass can show and still hold muted text at
+// 4.5:1, so nebulae and galaxy clusters glow through the pane and never turn
+// to flat grey (specs/depth.md).
 
 const vec3 PERI = vec3(0.49, 0.51, 0.85);
 const vec3 PEACH = vec3(1.0, 0.81, 0.68);
@@ -82,9 +82,9 @@ float sparks(vec2 px, float keep, float seed) {
     return exp(-length(px - at) / (0.8 + spread)) / (1.0 + spread);
 }
 
-// The aurora round a window's rim at px: Ethereal's three lights,
-// periwinkle, orchid and peach, laid round it by angle and turning once
-// every 40 s, so its edge shimmers as a thin sky does.
+// The aurora round a window's rim at px: three twilight lights, periwinkle,
+// orchid and peach, laid round it by angle and turning once every 40 s, so
+// its edge shimmers as a thin sky does.
 vec3 aurora(vec2 px, vec4 r) {
     vec2 q = (px - r.xy - r.zw * 0.5) / max(r.zw, vec2(1.0));
     float a = (atan(q.y, q.x) / TAU + cycle(40.0)) * TAU;
