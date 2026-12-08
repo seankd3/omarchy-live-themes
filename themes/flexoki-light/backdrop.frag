@@ -45,10 +45,12 @@ float sunbeam(vec2 px) {
 
 // The wallpaper at q as the desk holds it: 2% closer than Omarchy draws it,
 // so it can lean, breathing 0.5% closer and back every 30 s; four taps a
-// pixel, so the orb's stipple stays dots.
-vec3 room(vec2 q) {
+// pixel on the exposed desk so the orb's stipple stays dots, one tap under
+// frost where the blur washes out sub-pixel jitter.
+vec3 room(vec2 q, bool fast) {
     vec2 c = resolution * 0.5;
     vec2 at = c + (q - c) / (1.02 + 0.005 * sin(cycle(30.0) * TAU));
+    if (fast) return wallpaperAt(at);
     return 0.25 * (wallpaperAt(at + vec2(-0.125, -0.375)) + wallpaperAt(at + vec2(0.375, -0.125))
                  + wallpaperAt(at + vec2(0.125, 0.375)) + wallpaperAt(at + vec2(-0.375, 0.125)));
 }
@@ -65,10 +67,10 @@ vec2 lean() {
 // The desk at q: the wallpaper as vellum, its fibres breathing faintly in
 // the light, the sunbeam warming what it crosses and the rest of the room a
 // shade cooler.
-vec3 desk(vec2 px, vec2 q, out float beam) {
-    vec3 col = room(q);
+vec3 desk(vec2 px, vec2 q, bool fast, out float beam) {
+    vec3 col = room(q, fast);
     float fine = fineness();
-    float fibre = noise(px * vec2(0.08, 0.9)) * 0.6 + noise(px * 0.21 + 7.0) * 0.4;
+    float fibre = fine > 0.0 ? noise(px * vec2(0.08, 0.9)) * 0.6 + noise(px * 0.21 + 7.0) * 0.4 : 0.5;
     float pulp = noise(px * 0.012 + orbit(60.0, 0.8));
     float breath = 0.5 + 0.5 * sin(cycle(12.0) * TAU);
     col *= 1.0 - (0.012 + 0.008 * breath) * (pulp + mix(0.5, fibre, fine) - 0.6);
@@ -153,7 +155,8 @@ vec4 backdrop(vec2 px) {
 
     float beam;
     float nearest = seen.nearest;
-    vec3 col = vellum(desk(px, px - lean(), beam), nearest);
+    bool fast = spread > 0.0 || nearest <= -1.0;
+    vec3 col = vellum(desk(px, px - lean(), fast, beam), nearest);
     float fine = fineness();
 
     // Dictation: dust motes glinting in the sunbeam, the beam warming.
@@ -166,8 +169,8 @@ vec4 backdrop(vec2 px) {
         col = mix(col, mix(SUNLIGHT, OCHRE, 0.25), mix(0.06, mote, fine) * beam * voice * 0.9);
     }
 
-    vec4 a = answers(px);
     if (nearest > -1.0) {
+        vec4 a = impulseCount > 0 ? answers(px) : vec4(0.0);
         col *= mix(vec3(1.0), vec3(0.87, 0.85, 0.81), shadow * (0.62 - 0.22 * beam));
         col = mix(col, BASE600, smudge * 0.30 * mix(0.6, 0.3 + 0.7 * noise(px * vec2(0.06, 0.4)), fine));
 

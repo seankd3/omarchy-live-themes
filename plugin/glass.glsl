@@ -62,6 +62,9 @@ flat in highp vec4 cinemaFrostSizes;
 // 0.1% (tools/frost-check).
 vec4 cinemaFrost(vec2 uv, int level) {
     float lod  = float(level);
+#ifdef CINEMA_BILINEAR_FROST
+    return textureLod(blurredBG, uv, lod);
+#else
 #ifdef CINEMA_VERTEX_FROST
     vec2 size = level == CINEMA_FROST_LEVEL ? cinemaFrostSizes.xy : cinemaFrostSizes.zw;
 #else
@@ -73,6 +76,7 @@ vec4 cinemaFrost(vec2 uv, int level) {
     vec2  p = (i - 0.5 + w1 / a) / size, q = (i + 1.5 + w3 / b) / size;
     return a.y * (a.x * textureLod(blurredBG, p, lod) + b.x * textureLod(blurredBG, vec2(q.x, p.y), lod)) +
         b.y * (a.x * textureLod(blurredBG, vec2(p.x, q.y), lod) + b.x * textureLod(blurredBG, q, lod));
+#endif
 }
 vec4 cinemaHold(vec4 pix, vec2 uv, float k, int own) {
     // No frost and nothing of the app's: not drawn (the bar's layer is screen-sized).

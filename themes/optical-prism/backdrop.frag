@@ -53,9 +53,9 @@ vec3 crystal(vec2 p, float aa) {
     float reflection = square(band(p.y + p.x * 0.40 + 35.0, 94.0));
     float entry = band(p.y + 12.0 + p.x * 0.09, 5.0 + aa);
     float internal = band(p.y - p.x * 0.23 - 15.0, 9.0 + aa);
-    vec3 body = FLINT * (0.065 + 0.22 * reflection + 0.12 * step(front, side));
-    body += SILVER * (0.42 * bevel + 0.32 * seam + 0.23 * polish);
-    body += SILVER * (0.24 * entry + 0.30 * internal);
+    vec3 body = FLINT * (0.14 + 0.34 * reflection + 0.18 * step(front, side));
+    body += SILVER * (0.58 * bevel + 0.44 * seam + 0.32 * polish);
+    body += SILVER * (0.34 * entry + 0.42 * internal);
     return body * smoothstep(-aa, aa, face);
 }
 
@@ -63,26 +63,26 @@ vec3 bench(vec2 p, float aa) {
     vec3 light = vec3(0.0);
     if (p.x < -105.0) {
         float arrival = p.y + 12.0 + p.x * 0.09;
-        if (abs(arrival) < 80.0) {
-            float start = smoothstep(-970.0, -585.0, p.x);
+        if (abs(arrival) < 110.0) {
+            float start = smoothstep(-1150.0, -560.0, p.x);
             float end = 1.0 - smoothstep(-123.0, -105.0, p.x);
-            float shaft = 0.72 * band(arrival, 4.5 + aa)
-                        + 0.18 * square(band(arrival, 21.0))
-                        + 0.075 * square(band(arrival, 80.0));
+            float shaft = 0.88 * band(arrival, 5.5 + aa)
+                        + 0.28 * square(band(arrival, 28.0))
+                        + 0.14 * square(band(arrival, 110.0));
             if (voice > 0.0) shaft *= 1.0 + 0.28 * voice * cos(arrival * 0.53 - cycle(1.0) * TAU);
             light += SILVER * (shaft * start * end);
         }
     }
-    if (p.x > 28.0 && p.y > 0.0) {
-        vec2 r = p - vec2(28.0, 18.0);
-        float width = 13.0 + r.x * 0.30;
-        float start = smoothstep(0.0, 36.0, r.x);
-        float fade = 1.0 - smoothstep(370.0, 1220.0, r.x);
-        light += rays(r, width, 0.79 * start * fade);
-        if (r.x > 170.0 && r.y < r.x * 0.46) {
-            float pool = square(band(r.x - 590.0, 420.0));
-            light += spectrum(clamp(r.y / width - 0.23, 0.0, 1.0))
-                   * (0.21 * pool * square(band(r.y - r.x * 0.33, 95.0)));
+    if (p.x > 28.0 && p.y > -24.0) {
+        vec2 r = p - vec2(28.0, 14.0);
+        float width = 22.0 + r.x * 0.38;
+        float start = smoothstep(0.0, 34.0, r.x);
+        float fade = 1.0 - smoothstep(460.0, 1380.0, r.x);
+        light += rays(r, width, 0.95 * start * fade);
+        if (r.x > 140.0 && r.y < r.x * 0.55) {
+            float pool = square(band(r.x - 590.0, 480.0));
+            light += spectrum(clamp(r.y / width - 0.18, 0.0, 1.0))
+                   * (0.34 * pool * square(band(r.y - r.x * 0.34, 135.0)));
         }
     }
     if (p.x > -148.0 && p.x < 86.0 && p.y > -146.0 && p.y < 73.0) {
@@ -139,21 +139,21 @@ vec4 backdrop(vec2 px) {
         vec2 beyond = offset - focused.zw;
         vec2 gap = max(-offset, beyond);
         float edge = max(gap.x, gap.y);
-        if (edge > -8.0 && edge < 104.0) {
-            vec3 tint = mix(FLINT, SILVER, band(px.y - focused.y, 96.0));
+        if (edge > -8.0 && edge < 120.0) {
+            vec3 tint = mix(FLINT, SILVER, band(px.y - focused.y, 110.0));
             float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.7) : 0.0;
-            float hot = 0.20 + 0.18 * voice + 0.34 * flare;
-            float aura = square(band(edge - 2.0, 102.0)) * smoothstep(-8.0, 0.0, edge);
+            float hot = 0.28 + 0.18 * voice + 0.36 * flare;
+            float aura = square(band(edge - 2.0, 118.0)) * smoothstep(-8.0, 0.0, edge);
             light += tint * (aura * hot * focusAlpha);
         }
 
         float dx = beyond.x;
-        if (dx > 0.0 && dx < 204.0) {
+        if (dx > 0.0 && dx < 220.0 && px.y >= focused.y - 20.0 && px.y <= focused.y + focused.w + 20.0) {
             float beamY = origin.y - 12.0 * scale - 0.09 * (focused.x - origin.x);
             float hit = clamp(beamY, focused.y + focused.w * 0.2, focused.y + focused.w * 0.8);
-            float lit = band(hit - beamY, 155.0);
-            light += rays(vec2(dx, px.y - hit), 14.0 + dx * 0.46,
-                          0.45 * focusAlpha * lit * square(band(dx, 204.0)));
+            float lit = 0.45 + 0.55 * band(hit - beamY, 220.0);
+            light += rays(vec2(dx, px.y - hit), 18.0 + dx * 0.48,
+                          0.52 * focusAlpha * lit * square(band(dx, 220.0)));
         }
     }
 
@@ -170,25 +170,25 @@ vec4 backdrop(vec2 px) {
         }
     }
 
-    if (p.y > -150.0 && p.y < 483.0) light += bench(p, aa);
-    vec3 plate = background + vec3(0.012, 0.016, 0.031)
-               * square(band((px.y - origin.y) / resolution.y, 0.63));
-    if (spread == 0.0 && abs(p.y) < 324.0) {
+    if (p.y > -170.0 && p.y < 540.0) light += bench(p, aa);
+    vec3 plate = background + vec3(0.026, 0.040, 0.072)
+               * square(band((px.y - origin.y) / resolution.y, 0.68));
+    if (spread == 0.0 && abs(p.y) < 380.0) {
         vec2 hole = mod(p, 54.0) - 27.0;
         float r2 = dot(hole, hole);
-        if (r2 < 20.0) {
-            float rim = band(r2 - 12.0, 8.0) * clamp(0.25 - hole.y * 0.22, 0.0, 1.0);
-            plate += vec3(0.027, 0.033, 0.048) * rim - plate * (0.45 * band(r2, 9.0));
+        if (r2 < 22.0) {
+            float rim = band(r2 - 12.0, 8.0) * clamp(0.32 - hole.y * 0.22, 0.0, 1.0);
+            plate += vec3(0.048, 0.062, 0.092) * rim - plate * (0.48 * band(r2, 9.0));
         }
     }
 
     if (impulseCount > 0) light += prismAnswers(px);
     float below;
-    if (atBar(px, below) && abs(below) < 16.0) {
-        float edge = 0.33 * band(below, 1.8 + aa) + 0.11 * square(band(below, 16.0));
-        light += mix(SILVER, spectrum(px.x / resolution.x), 0.45) * edge;
+    if (atBar(px, below) && abs(below) < 18.0) {
+        float edge = 0.42 * band(below, 2.0 + aa) + 0.16 * square(band(below, 18.0));
+        light += mix(SILVER, spectrum(px.x / resolution.x), 0.55) * edge;
     }
-    return vec4(plate + light * (spread > 0.0 ? 0.26 : 1.0), 1.0);
+    return vec4(plate + light * (spread > 0.0 ? 0.36 : 1.0), 1.0);
 }
 
 vec4 frame(vec2 px, Window w) {

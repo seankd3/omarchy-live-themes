@@ -1,9 +1,10 @@
 // omarchy-cinema contract 17
 // A Tektronix graticule and P31 phosphor with a live digital timing bus.
-const vec3 P31 = vec3(0.17, 0.96, 0.56);
-const vec3 HOT = vec3(0.75, 1.0, 0.88);
-const vec3 AMBER = vec3(1.0, 0.67, 0.28);
-const vec3 GRAT = vec3(0.10, 0.29, 0.22);
+const vec3 P31 = vec3(0.18, 0.98, 0.58);
+const vec3 HOT = vec3(0.80, 1.0, 0.90);
+const vec3 AMBER = vec3(1.0, 0.70, 0.30);
+const vec3 GRAT = vec3(0.14, 0.44, 0.32);
+const vec3 CRT_TINT = vec3(0.018, 0.058, 0.044);
 const float CELL = 16.0;
 
 float band(float d, float width) {
@@ -24,14 +25,14 @@ float graticule(vec2 p, vec2 uv, float aa) {
     vec2 pitch = resolution * (width / divisions);
     vec2 phase = uv * (divisions / width);
     vec2 gap = abs(fract(phase + 0.5) - 0.5) * pitch;
-    float grid = 0.32 * band(min(gap.x, gap.y), aa + 0.72);
+    float grid = 0.52 * band(min(gap.x, gap.y), aa + 0.85);
     float axis = min(abs(p.x), abs(p.y));
     if (axis < 6.0 + aa) {
         float across = abs(p.x) < abs(p.y) ? phase.y : phase.x;
         float tickPitch = abs(p.x) < abs(p.y) ? pitch.y : pitch.x;
         float tick = abs(fract(across * 5.0 + 0.5) - 0.5) * (tickPitch * 0.2);
-        grid += 0.40 * band(axis, aa + 0.70);
-        grid += 0.74 * band(tick, aa + 0.62) * band(axis, 5.0 + aa);
+        grid += 0.56 * band(axis, aa + 0.80);
+        grid += 0.92 * band(tick, aa + 0.70) * band(axis, 5.5 + aa);
     }
     return grid;
 }
@@ -40,26 +41,35 @@ vec3 waveform(float x, float y, float kick, float aa, float amp) {
     vec3 light = vec3(0.0);
     // The same harmonics give the vertical position and sweep velocity.
     float fromCenter = y - kick;
-    if (abs(fromCenter) < amp * 1.025 + 20.0) {
+    if (abs(fromCenter) < amp * 1.05 + 34.0) {
         float phase = x * (2.35 * TAU) - cycle(12.0) * TAU;
         float s = sin(phase), c = cos(phase);
         float h = 0.43 + 0.20 * voice;
         float d = abs(fromCenter - amp * s * (0.85 + h * c));
-        if (d < 20.0) {
+        if (d < 34.0) {
             float rate = 0.85 * c + h * (2.0 * c * c - 1.0);
-            float linger = 0.37 + 0.58 / (1.0 + 3.1 * rate * rate);
-            float core = band(d, 1.67 + aa);
-            light += (HOT * (core * 0.49) + P31 * (square(core) * 0.84 + square(band(d, 20.0)) * 0.25)) * linger;
+            float linger = 0.44 + 0.58 / (1.0 + 2.8 * rate * rate);
+            float core = band(d, 1.9 + aa);
+            light += (HOT * (core * 0.65) + P31 * (square(core) * 0.95 + square(band(d, 34.0)) * 0.34)) * linger;
         }
     }
 
-    // A dim amber reference channel stays below the primary trace.
+    // Secondary CH2 upper harmonic trace and lower amber reference channel.
+    float upper = y + resolution.y * 0.245;
+    float upperAmp = resolution.y * 0.042 + 24.0 * voice;
+    if (abs(upper) < upperAmp + 22.0) {
+        float d = abs(upper - sin(x * (3.5 * TAU) + cycle(16.0) * TAU) * upperAmp);
+        if (d < 22.0) {
+            light += P31 * (0.42 * band(d, 1.35 + aa) + 0.14 * square(band(d, 22.0)));
+        }
+    }
+
     float ref = y - resolution.y * 0.231;
-    float refAmp = 19.0 + 32.0 * voice;
-    if (abs(ref) < refAmp + 15.0) {
+    float refAmp = 24.0 + 32.0 * voice;
+    if (abs(ref) < refAmp + 22.0) {
         float refWave = cos(x * (2.0 * TAU) + cycle(20.0) * TAU);
         float d = abs(ref - refWave * refAmp);
-        light += AMBER * (0.26 * band(d, 1.1 + aa) + 0.064 * square(band(d, 15.0)));
+        light += AMBER * (0.44 * band(d, 1.35 + aa) + 0.14 * square(band(d, 22.0)));
     }
     return light;
 }
@@ -156,8 +166,8 @@ vec4 backdrop(vec2 px) {
         if (edge > -6.0 && edge < 128.0) {
             float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.7) : 0.0;
             vec3 ink = mix(P31, AMBER, min(0.7 * flare, 1.0));
-            float glow = band(edge - 2.0, 78.0) * smoothstep(-6.0, 0.0, edge);
-            light += ink * (glow * (0.115 + 0.15 * voice + 0.29 * flare) * focusAlpha);
+            float glow = band(edge - 2.0, 96.0) * smoothstep(-6.0, 0.0, edge);
+            light += ink * (glow * (0.22 + 0.16 * voice + 0.30 * flare) * focusAlpha);
             float speed2 = dot(motion, motion);
             if (speed2 > 1225.0 && edge > 0.0) {
                 vec4 past = focused - vec4(motion * 0.12, 0.0, 0.0);
@@ -173,22 +183,23 @@ vec4 backdrop(vec2 px) {
     vec2 uv = p / resolution;
     float aa = max(0.28, 0.34 * spread);
     float edge = min(resolution.x * 0.5 - abs(p.x), resolution.y * 0.5 - abs(p.y));
-    float vignette = 1.0 - 1.15 * dot(uv, uv);
+    float vignette = clamp(1.0 - 0.95 * dot(uv, uv), 0.28, 1.0);
+    vec3 crtBase = background * vignette + CRT_TINT * vignette;
     float markings = graticule(p, uv, aa);
     if (edge < 10.0) {
         vec2 corner = max(abs(p) - resolution * 0.5 + 11.0, 0.0);
         float glass = 11.0 - length(corner);
-        markings += 0.14 * square(band(glass - 2.4, 6.5)) * (0.55 - uv.y);
+        markings += 0.22 * square(band(glass - 2.4, 6.5)) * (0.55 - uv.y);
     }
 
 
-    float amp = resolution.y * 0.065 + 112.0 * voice + min(abs(motion.x) * 0.021, 30.0);
+    float amp = resolution.y * 0.085 + 112.0 * voice + min(abs(motion.x) * 0.021, 30.0);
     light += waveform(uv.x + 0.5, p.y, kick, aa, amp);
     float below;
-    if (atBar(px, below) && abs(below) < 13.0) {
-        light += P31 * (0.24 * band(below, 1.6 + aa) + 0.10 * square(band(below, 13.0)));
+    if (atBar(px, below) && abs(below) < 15.0) {
+        light += P31 * (0.34 * band(below, 1.8 + aa) + 0.15 * square(band(below, 15.0)));
     }
-    return vec4(background * vignette + (light + GRAT * markings) * (spread > 0.0 ? 0.27 : 1.0), 1.0);
+    return vec4(crtBase + (light + GRAT * markings) * (spread > 0.0 ? 0.38 : 1.0), 1.0);
 }
 
 vec4 frame(vec2 px, Window w) {
