@@ -24,10 +24,11 @@ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 // The wallpaper at q as the room holds it: 2% closer than Omarchy draws it,
 // so it can lean, breathing 0.6% closer and back every 20 s; four taps a
-// pixel, so the scaled wallpaper stays clean.
-vec3 room(vec2 q) {
+// pixel on the exposed backdrop, single tap behind frosted glass or coarse.
+vec3 room(vec2 q, bool fast) {
     vec2 c = resolution * 0.5;
     vec2 at = c + (q - c) / (1.02 + 0.006 * sin(cycle(20.0) * TAU));
+    if (fast) return wallpaperAt(at);
     return 0.25 * (wallpaperAt(at + vec2(-0.125, -0.375)) + wallpaperAt(at + vec2(0.375, -0.125))
                  + wallpaperAt(at + vec2(0.125, 0.375)) + wallpaperAt(at + vec2(-0.375, 0.125)));
 }
@@ -125,7 +126,7 @@ vec4 backdrop(vec2 px) {
         float d = max(w.d, 0.0);
         lifted = max(lifted, w.lift * exp(-d / 110.0) * w.alpha);
         shadow = max(shadow, windowShadow(px, w, vec2(0.3, 1.0), 8.0 + 14.0 * w.lift, 16.0 + 24.0 * w.lift));
-        edgeLight = max(edgeLight, w.d < 40.0 ? caustic(px, w.d) * w.alpha * (0.6 + 0.4 * w.lift) : 0.0);
+        edgeLight = max(edgeLight, w.d > 0.0 && w.d < 40.0 ? caustic(px, w.d) * w.alpha * (0.6 + 0.4 * w.lift) : 0.0);
         // A dragged window draws the wallpaper along behind it.
         pull += w.velocity * 0.05 * wakeStrength(w, 900.0) * exp(-d / 150.0);
         if (w.i == focusedIndex) focusRounding = w.rounding;
@@ -133,10 +134,14 @@ vec4 backdrop(vec2 px) {
     float len = length(pull);
     pull *= len > 40.0 ? 40.0 / len : 1.0;
 
-    vec2 bend;
-    vec4 a = answers(px, bend);
-    vec3 world = room(px - lean() - pull - bend);
-    world = mix(world, mix(PORCELAIN, PEACH, 0.10), daylight(px));
+    float nearest = seen.nearest;
+    float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
+    bool fast = spread > 0.0 || inside > 0.99;
+
+    vec2 bend = vec2(0.0);
+    vec4 a = (impulseCount > 0 && !fast) ? answers(px, bend) : vec4(0.0);
+    vec3 world = room(px - lean() - pull - bend, fast);
+    if (!fast) world = mix(world, mix(PORCELAIN, PEACH, 0.10), daylight(px));
     vec3 col = world;
 
     // Voice: warm light pooling at the foot of the screen.
@@ -146,8 +151,6 @@ vec4 backdrop(vec2 px) {
         col = mix(col, mix(PORCELAIN, PEACH, 0.14), exp(-fromFoot / (60.0 + 120.0 * voice)) * span * voice * 0.7);
     }
 
-    float nearest = seen.nearest;
-    float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
     if (nearest > -1.0) {
         col = mix(col, PORCELAIN, lifted * 0.14);
         col *= mix(vec3(1.0), SHADE, shadow * 0.50);

@@ -38,10 +38,11 @@ vec3 morning(vec3 c, float least) {
 
 // The wallpaper at q as the morning holds it: 2% closer than Omarchy draws
 // it, so it can lean, breathing 0.6% closer and back every 24 s; four taps
-// a pixel, so its fine dots stay dots.
-vec3 room(vec2 q) {
+// a pixel on the exposed morning so fine dots stay dots, one tap under frost.
+vec3 room(vec2 q, bool fast) {
     vec2 c = resolution * 0.5;
     vec2 at = c + (q - c) / (1.02 + 0.006 * sin(cycle(24.0) * TAU));
+    if (fast) return wallpaperAt(at);
     return 0.25 * (wallpaperAt(at + vec2(-0.125, -0.375)) + wallpaperAt(at + vec2(0.375, -0.125))
                  + wallpaperAt(at + vec2(0.125, 0.375)) + wallpaperAt(at + vec2(-0.375, 0.125)));
 }
@@ -57,9 +58,9 @@ vec2 lean() {
 
 // The dawn at px: the wallpaper, a thin morning mist drifting low across it
 // and glowing where it thins, and dictation's gold sun rising from the foot.
-vec3 dawn(vec2 px, vec2 q, float sunrise) {
+vec3 dawn(vec2 px, vec2 q, float sunrise, bool fast) {
     vec2 uv = px / resolution;
-    vec3 col = room(q);
+    vec3 col = room(q, fast);
     vec2 m = px * vec2(0.0014, 0.0036) + orbit(120.0, 1.1);
     float mist = smoothstep(0.30, 0.90, noise(m) * 0.65 + noise(m * 2.3 + orbit(60.0, 0.6) + 4.0) * 0.35);
     float glow = 0.5 + 0.5 * sin(cycle(20.0) * TAU);
@@ -145,13 +146,14 @@ vec4 backdrop(vec2 px) {
         if (w.i == focusedIndex) focusRounding = w.rounding;
     }
 
-    vec3 world = dawn(px, px - lean(), voice);
-    vec3 col = world;
     float nearest = seen.nearest;
     float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
-    vec3 a = answers(px);
+    bool fast = spread > 0.0 || inside > 0.99;
+    vec3 world = dawn(px, px - lean(), voice, fast);
+    vec3 col = world;
 
     if (nearest > -1.0) {
+        vec3 a = impulseCount > 0 ? answers(px) : vec3(0.0);
         col = mix(col, mix(ROSE, SURFACE, 0.72), lifted * 0.18);
         col *= mix(vec3(1.0), vec3(0.88, 0.86, 0.93), shadow * 0.6);
         col = mix(col, mix(ROSE, SURFACE, 0.5), petals * 0.42);

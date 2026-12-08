@@ -162,9 +162,14 @@ vec4 backdrop(vec2 px) {
     }
     float nearest = seen.nearest;
     float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
+    // Wii windows are 100% opaque porcelain (glass = 1.0), so pixels buried
+    // strictly inside a window need no studio waves, hairlines, or wakes.
+    if (inside > 0.99 && spread == 0.0) {
+        return vec4(PORCELAIN, 1.0);
+    }
     near = clamp(near, 0.0, 1.0);
 
-    vec3 a = answers(px);
+    vec3 a = impulseCount > 0 ? answers(px) : vec3(0.0);
     float leanX = clamp(focusVelocity().x * 0.0005, -1.0, 1.0);
     vec3 studio = studioSurface(px, leanX, a.z);
     vec3 col = studio;

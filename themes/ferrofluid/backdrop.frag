@@ -12,17 +12,17 @@
 // speaking stands the spikes round the focused window up with the voice.
 // Each frame is a chrome meniscus.
 
-const vec3 SILVER   = vec3(0.88, 0.92, 1.00);
-const vec3 COBALT   = vec3(0.18, 0.40, 1.00);
-const vec3 ICE      = vec3(0.55, 0.74, 1.00);
+const vec3 SILVER   = vec3(0.90, 0.94, 1.00);
+const vec3 COBALT   = vec3(0.22, 0.48, 1.00);
+const vec3 ICE      = vec3(0.60, 0.79, 1.00);
 const vec3 EMBER    = vec3(1.00, 0.56, 0.24);
-const vec3 OBSIDIAN = vec3(0.004, 0.007, 0.014);
+const vec3 OBSIDIAN = vec3(0.014, 0.022, 0.044);
 const vec3 LUMA     = vec3(0.2126, 0.7152, 0.0722);
 // The cone lattice's pitch in px, and how steep a full cone's flanks stand.
-const float CELL  = 34.0;
-const float SPIKE = 1.9;
+const float CELL  = 32.0;
+const float SPIKE = 2.15;
 // How far a window's field reaches past its edge (a fifth of that inside).
-const float FIELD = 140.0;
+const float FIELD = 180.0;
 // Under the glass the world stays below this sRGB luma.
 const float CEILING = 0.30;
 // Where the softbox hangs, as the direction of a reflection's tilt.
@@ -83,8 +83,8 @@ vec4 backdrop(vec2 px) {
     for (int i = 0; i < windowCount; i++) {
         if (i < 32 && (left & (1u << i)) == 0u) continue;
         Window w = window(px, i);
-        float x = max(1.0 - max(w.d, -5.0 * w.d) / FIELD, 0.0);
-        float pull = w.alpha * (0.5 + 0.5 * w.lift) * x * x * x;
+        float x = max(1.0 - max(w.d, -4.0 * w.d) / FIELD, 0.0);
+        float pull = w.alpha * (0.58 + 0.42 * w.lift) * x * x;
         if (dot(w.velocity, w.velocity) > 35.0 * 35.0 && w.d > 0.0) {
             float t = max(1.0 - max(rectDistance(px, ago(w, 0.16), w.rounding), 0.0) / 120.0, 0.0);
             pull += t * t * wakeStrength(w, 1300.0) * (1.0 - smoothstep(0.0, FIELD, w.d));
@@ -115,38 +115,40 @@ vec4 backdrop(vec2 px) {
     vec2 pull = vec2(dFdx(field) * dFdx(px.x), dFdy(field) * dFdy(px.y));
     float pixel2 = dFdx(px.x) * dFdx(px.x);
 
-    // A glossy black mirror shows what lies the way its reflection tilts,
-    // against its slope. Flat, the black ceiling, lifting faintly where the
-    // swell leans toward the softbox.
-    vec3 col = OBSIDIAN * (1.0 + 4.0 * clamp(0.5 - 7.0 * dot(slope, KEY), 0.0, 1.0));
+    // A glossy liquid-metal mirror shows a soft studio overhead gradient on
+    // the flat swell, so the tray reads as wet obsidian rather than dead black.
+    vec2 uv = px / resolution;
+    float studioSheen = exp(-dot((uv - vec2(0.36, 0.26)) * vec2(1.1, 1.5), (uv - vec2(0.36, 0.26)) * vec2(1.1, 1.5)) * 2.4);
+    vec3 col = OBSIDIAN * (1.2 + 4.8 * clamp(0.55 - 6.0 * dot(slope, KEY), 0.0, 1.0)) + COBALT * studioSheen * 0.055;
     // Past the critical field the fluid rises into the lattice of cones,
-    // each leaning toward whatever pulls. In the frost's world they stay low,
-    // so the frost reads deep, never grey. A cone's flank shows the
-    // softbox's crisp silver streak up and left, the strip's cobalt sliver
-    // down and right.
-    float amp = smoothstep(0.14, 1.0, field) * (spread > 0.0 ? 0.45 : 1.0);
+    // each leaning toward whatever pulls. A cone's flank wears a broad glossy
+    // chrome sheen, a crisp silver softbox streak up and left, and a cobalt
+    // strip reflection down and right.
+    float amp = smoothstep(0.10, 0.85, field) * (spread > 0.0 ? 0.55 : 1.0);
     if (amp > 0.0) {
-        vec2 q = hexOffset(px / CELL) + pull * (0.12 * amp * inversesqrt(max(dot(pull, pull), 1.44e-4 * pixel2 * pixel2)));
+        vec2 q = hexOffset(px / CELL) + pull * (0.13 * amp * inversesqrt(max(dot(pull, pull), 1.44e-4 * pixel2 * pixel2)));
         float r2 = 4.0 * dot(q, q) + 0.0064, ir = inversesqrt(r2);
-        float base = 0.25 + amp * (0.7 + 0.2 * amp);
-        slope -= q * (amp * SPIKE * 2.0 * ir * (1.0 - smoothstep(0.3 * base, base, r2)));
+        float base = 0.28 + amp * (0.72 + 0.2 * amp);
+        slope -= q * (amp * SPIKE * 2.0 * ir * (1.0 - smoothstep(0.28 * base, base, r2)));
         float s2 = dot(slope, slope);
         float az = -dot(slope, KEY) * inversesqrt(max(s2, 1e-8));
-        // The streak's edge a pixel wide: the azimuth turns fastest at the tip.
-        float aa = max(0.02, 0.6 * max(spread, 0.8) * ir / CELL);
-        float key = clamp((az - 0.955) / aa, 0.0, 1.0) * smoothstep(0.01, 0.045, s2);
-        float rim = clamp((-az - 0.95) / aa, 0.0, 1.0) * smoothstep(0.045, 0.14, s2);
+        float aa = max(0.025, 0.65 * max(spread, 0.8) * ir / CELL);
+        float keyCore = clamp((az - 0.945) / aa, 0.0, 1.0) * smoothstep(0.01, 0.04, s2);
+        float keyBroad = smoothstep(0.68, 0.96, az) * smoothstep(0.015, 0.08, s2);
+        float rim = smoothstep(0.76, 0.96, -az) * smoothstep(0.03, 0.12, s2);
         float body = max(az, 0.0);
         body *= body;
-        col = OBSIDIAN * (1.0 + 4.0 * clamp(0.5 - 7.0 * dot(slope, KEY) / (1.0 + s2), 0.0, 1.0))
-            + (COBALT * 0.06 + ICE * 0.10 * body * body) * min(s2 * 6.0, 1.0)
-            + SILVER * key * (0.6 + 0.4 * min(s2, 1.0)) + COBALT * rim * 0.7;
+        float flank = min(s2 * 4.5, 1.0);
+        col = OBSIDIAN * (1.2 + 5.0 * clamp(0.55 - 6.0 * dot(slope, KEY) / (1.0 + s2), 0.0, 1.0))
+            + (COBALT * 0.16 + ICE * 0.24 * body) * flank
+            + SILVER * (keyCore * (0.85 + 0.35 * min(s2, 1.0)) + keyBroad * 0.34)
+            + mix(COBALT, ICE, 0.35) * rim * 0.78;
     }
 
     // The focused window's induction sheen, breathing along its edge.
-    if (dFocus > 0.0 && dFocus < 90.0) {
-        float x = 1.0 - dFocus / 90.0;
-        light += ICE * x * x * x * focusAlpha * (0.10 + 0.04 * sin(cycle(10.0) * TAU) + 0.16 * voice + 0.3 * windowFlare(focusedIndex, 0.7));
+    if (dFocus > 0.0 && dFocus < 110.0) {
+        float x = 1.0 - dFocus / 110.0;
+        light += mix(COBALT, ICE, 0.55) * x * x * focusAlpha * (0.20 + 0.06 * sin(cycle(10.0) * TAU) + 0.20 * voice + 0.35 * windowFlare(focusedIndex, 0.7));
     }
     // A machined hairline under the bar.
     float below;

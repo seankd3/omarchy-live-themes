@@ -29,10 +29,11 @@ const float KNEE = 0.78;
 
 // The wallpaper at q as the gallery hangs it: 2% closer than Omarchy draws
 // it, so it can lean, breathing 0.5% closer and back every 30 s; four taps
-// a pixel, so its fine paper edges stay clean.
-vec3 room(vec2 q) {
+// a pixel on the exposed backdrop, single tap behind frosted glass or coarse.
+vec3 room(vec2 q, bool fast) {
     vec2 c = resolution * 0.5;
     vec2 at = c + (q - c) / (1.02 + 0.005 * sin(cycle(30.0) * TAU));
+    if (fast) return wallpaperAt(at);
     return 0.25 * (wallpaperAt(at + vec2(-0.125, -0.375)) + wallpaperAt(at + vec2(0.375, -0.125))
                  + wallpaperAt(at + vec2(0.125, 0.375)) + wallpaperAt(at + vec2(-0.375, 0.125)));
 }
@@ -102,22 +103,33 @@ vec2 answers(vec2 px, out vec2 bend) {
 vec4 backdrop(vec2 px) {
     Seen seen = UNSEEN;
     float contact = 0.0, cast_ = 0.0;
+    vec2 wakePull = vec2(0.0);
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
         contact = max(contact, windowShadow(px, w, -LIGHT, 1.5, 3.5));
         // The long shadow, from where the plate was a moment ago while it
-        // moves, so it trails the plate like a held object's.
+        // moves, so it trails the plate like a held object's, and a subtle
+        // draft shifts the skylight paper wake behind a dragged plate.
         Window held = w;
         held.rect = ago(w, 0.09);
         cast_ = max(cast_, windowShadow(px, held, -LIGHT, 12.0 + 22.0 * w.lift, 22.0 + 34.0 * w.lift) * (0.55 + 0.45 * w.lift));
+        if (length(w.velocity) > 35.0 && w.d > 0.0 && w.d < 180.0) {
+            wakePull += w.velocity * 0.03 * wakeStrength(w, 1200.0) * exp(-w.d / 120.0);
+        }
     }
+    float wakeLen = length(wakePull);
+    if (wakeLen > 18.0) wakePull *= 18.0 / wakeLen;
 
-    vec2 bend;
-    vec2 a = answers(px, bend);
-    vec3 col = mix(room(px - lean() - bend), WHITE, skylight(px));
     float nearest = seen.nearest;
+    float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
+    bool fast = spread > 0.0 || inside > 0.99;
+
+    vec2 bend = vec2(0.0);
+    vec2 a = (impulseCount > 0 && !fast) ? answers(px, bend) : vec2(0.0);
+    vec3 col = room(px - lean() - bend - wakePull, fast);
+    if (!fast) col = mix(col, WHITE, skylight(px - wakePull));
 
     // Under the glass what is darker than KNEE lifts toward white, the darker
     // the more, never below FLOOR. Drawn coarse (spread above 0), the world

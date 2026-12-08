@@ -19,10 +19,11 @@ const vec2 LIGHT = vec2(0.45, 0.89);
 
 // The wallpaper at q as the plane holds it: 2% closer than Omarchy draws
 // it, so it can lean, breathing 0.5% closer and back every 30 s; four taps a
-// pixel, so fine petals and silk stay clean.
-vec3 room(vec2 q) {
+// pixel on the exposed backdrop, single tap behind frosted glass or coarse.
+vec3 room(vec2 q, bool fast) {
     vec2 c = resolution * 0.5;
     vec2 at = c + (q - c) / (1.02 + 0.005 * sin(cycle(30.0) * TAU));
+    if (fast) return wallpaperAt(at);
     return 0.25 * (wallpaperAt(at + vec2(-0.125, -0.375)) + wallpaperAt(at + vec2(0.375, -0.125))
                  + wallpaperAt(at + vec2(0.125, 0.375)) + wallpaperAt(at + vec2(-0.375, 0.125)));
 }
@@ -54,9 +55,10 @@ vec2 bokeh(vec2 px, float cell, float seconds, float seed) {
 }
 
 // The plane at q: the wallpaper with the bokeh drifting over it, brighter
-// while dictating.
-vec3 plane(vec2 px, vec2 q) {
-    vec3 col = room(q);
+// while dictating. Behind frosted glass or drawn coarse, skip fine bokeh discs.
+vec3 plane(vec2 px, vec2 q, bool fast) {
+    vec3 col = room(q, fast);
+    if (fast) return col;
     vec2 b = bokeh(px, 180.0, 60.0, 1.0) + bokeh(px, 110.0, 40.0, 17.0) * 0.7;
     float lift = 1.0 + 0.8 * voice;
     col = mix(col, WHITE, min(b.x * 0.11 + b.y * 0.08, 1.0) * lift);
@@ -148,11 +150,13 @@ vec4 backdrop(vec2 px) {
         }
     }
 
-    vec3 world = plane(px, px - lean() - bend);
-    vec3 col = world;
     float nearest = seen.nearest;
     float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
-    vec2 a = answers(px);
+    bool fast = spread > 0.0 || inside > 0.99;
+
+    vec3 world = plane(px, px - lean() - bend, fast);
+    vec3 col = world;
+    vec2 a = (impulseCount > 0 && !fast) ? answers(px) : vec2(0.0);
 
     // Dictation: a cobalt baseline brightening along the foot of the plane.
     if (voice > 0.005) {
