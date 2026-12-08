@@ -56,7 +56,8 @@ TIERS = {"read": 1, "deep": 2}  # each frost, and its width in Hyprland's
 def frost(plan, world):
     """The frosts the glass reads, by name, made from `world` (float RGBA
     rows, at the plan's world size) by the plan's steps."""
-    read = [PIXELS[0] >> plan["read"], PIXELS[1] >> plan["read"]]
+    out_level = plan["outLevel"]
+    read = [PIXELS[0] >> out_level, PIXELS[1] >> out_level]
     sizes = {"read": read, "deep": [max(s >> 1, 1) for s in read], **dict(enumerate(plan["sizes"]))}
     textures = {str(k): ctx.texture(tuple(s), 4, dtype="f4") for k, s in sizes.items()}
     textures["0"].write(world.astype("f4").tobytes())
@@ -76,12 +77,19 @@ def frost(plan, world):
     return out
 
 
-def shown(read):
-    """The frost as the glass shows it at the screen's pixels: read by a
-    cubic B-spline (plugin/glass.glsl, cinemaFrost()), clamped at the edges."""
-    def spline(n, size):
+def shown(read, bilinear=False):
+    """The frost as the glass shows it at the screen's pixels: read bilinear
+    when pre-upsampled by B-spline (plugin/glass.glsl, CINEMA_BILINEAR_FROST),
+    or directly by cubic B-spline otherwise."""
+    def filter_mat(n, size):
         t = (np.arange(size) + 0.5) * n / size - 0.5
         m = np.zeros((size, n))
+        if bilinear:
+            i0 = np.floor(t).astype(int)
+            f = t - i0
+            np.add.at(m, (np.arange(size), np.clip(i0, 0, n - 1)), 1.0 - f)
+            np.add.at(m, (np.arange(size), np.clip(i0 + 1, 0, n - 1)), f)
+            return m
         for k in range(-1, 3):
             i = np.floor(t) + k
             d = np.abs(t - i)
@@ -89,7 +97,7 @@ def shown(read):
             np.add.at(m, (np.arange(size), np.clip(i, 0, n - 1).astype(int)), w)
         return m
     h, w = read.shape
-    return spline(h, PIXELS[1]) @ read @ spline(w, PIXELS[0]).T
+    return filter_mat(h, PIXELS[1]) @ read @ filter_mat(w, PIXELS[0]).T
 
 
 def light(x, y, size):
@@ -114,7 +122,7 @@ for size in range(1, 9):
         x = 500 + k / 4
         made = frost(plan, light(x, 128, plan["sizes"][0]))
         for t in TIERS:
-            out = shown(made[t])
+            out = shown(made[t], bilinear=plan["preUpsample"])
             gx = np.arange(PIXELS[0]) + 0.5
             row = out.sum(axis=0)
             c = (row * gx).sum() / row.sum()

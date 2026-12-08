@@ -11,7 +11,7 @@ const BAR = 26, BORDER = 2, BAND = 48;
 const FOCUS_EASE = 0.32, VELOCITY_EASE = 0.08, IMPULSE_LIFE = 3, FADE = 0.2;
 
 const text = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.text(); };
-const engine = Object.fromEntries(await Promise.all(["contract", "dither", "glass", "main-backdrop", "main-frame", "frost"].map(async n => [n, await text(ENGINE + n + ".glsl")])));
+const engine = Object.fromEntries(await Promise.all(["contract", "dither", "glass", "main-backdrop", "main-frame", "main-field", "frost"].map(async n => [n, await text(ENGINE + n + ".glsl")])));
 const version = /^\/\/ omarchy-cinema contract (\d+)/m.exec(engine.contract)[1];
 
 const canvas = $("desk");
@@ -64,7 +64,7 @@ const vec3 = c => `vec3(${c.map(v => v.toFixed(6)).join(", ")})`;
 // The glass, as glassShaderSource() adds it to Hyprland's window shader in
 // the variant for windows it blurs (its other steps off): the app's pixel
 // turned to glass, then the frost under it held to the palette.
-function glassSource(colors, glass) {
+function glassSource(colors, glass, preUpsample) {
   const shades = Scene.shades(colors);
   const held = glass < 1 && shades.length;
   return `#version 300 es
@@ -81,7 +81,7 @@ layout(location = 0) out vec4 fragColor;
 const float CINEMA_GLASS = ${Math.min(Math.max(glass, 0), 1).toFixed(4)};
 const int CINEMA_FROST_LEVEL = 0, CINEMA_FROST_DEEP_LEVEL = 1;
 const vec3 CINEMA_BACKGROUND = ${vec3(colors.background)}, CINEMA_MUTED = ${vec3(colors.muted || [0.5, 0.5, 0.5])};
-${engine.dither}${engine.glass}` : "") + `
+${preUpsample ? "#define CINEMA_BILINEAR_FROST\n" : ""}${engine.dither}${engine.glass}` : "") + `
 void main() {
     vec4 pix = texture(tex, v_texcoord);
     vec2 blurUV = vec2(v_px.x / resolution.x, 1.0 - v_px.y / resolution.y);
@@ -169,7 +169,7 @@ async function loadFilm(base) {
 }
 
 function drop() {
-  if (programs) for (const p of [programs.backdrop, programs.frame, programs.glass]) if (p) gl.deleteProgram(p.p);
+  if (programs) for (const p of [programs.backdrop, programs.frame, programs.field, programs.glass]) if (p) gl.deleteProgram(p.p);
   programs = null;
 }
 
@@ -185,10 +185,13 @@ function build() {
       throw new Error(written ? `This film is written for contract ${written}, and this page draws contract ${version}: update its first line and what changed (contract.html).`
                               : `Its first line must say the contract it is written for: // omarchy-cinema contract ${version}`);
     const head = engine.contract + "\n#line 1\n" + source;
+    const frostSize = Scene.setting(film.colors, "frost", 3);
+    const preUpsample = Scene.frost(frostSize, 2, [1920, 1080]).preUpsample;
     const next = {
       backdrop: compile(head + engine.dither + engine["main-backdrop"]),
       frame: /\bvec4\s+frame\s*\(/.test(source) ? compile(head + engine["main-frame"]) : null,
-      glass: compile(glassSource(colors, Scene.setting(film.colors, "glass", 0.85))),
+      field: /\bvec4\s+stepField\s*\(/.test(source) ? compile(head + engine["main-field"]) : null,
+      glass: compile(glassSource(colors, Scene.setting(film.colors, "glass", 0.85), preUpsample)),
     };
     drop();
     programs = { ...next, base: film.base };
@@ -344,6 +347,7 @@ function step(t, dt) {
   voice += ((speaking ? 0.55 + 0.35 * Math.sin(t * 9) * Math.sin(t * 2.3) : 0) - voice) * Math.min(1, dt * 12);
   if (voice < 0.002) voice = 0;
   // The world's clock, as main.cpp's advance().
+  clock.dt = clock.clocked ? Math.min(Math.max(t - clock.clocked, 0), 0.05) : 0;
   if (clock.clocked) clock.time = (clock.time + t - clock.clocked) % 3600;
   clock.clocked = t;
 }
@@ -367,7 +371,7 @@ function scene(t, empty) {
   focus.drawn = target.map((v, i) => focus.from[i] + (v - focus.from[i]) * k);
   focus.alpha = focused >= 0 ? shown[focused].alpha : focus.alphaFrom * (1 - k);
   return {
-    time: clock.time, size, reserved: [BAR, 0, 0, 0], focused, focus: focus.drawn, focusAlpha: focus.alpha, voice,
+    time: clock.time, dt: clock.dt || 0, size, reserved: [BAR, 0, 0, 0], focused, focus: focus.drawn, focusAlpha: focus.alpha, voice,
     windows: shown.map((w, i) => ({ rect: w.rect, alpha: w.alpha, rounding: w.rounding, lift: w.lift, depth: shown.length - 1 - i, velocity: w.velocity })),
     impulses: impulses.map(e => ({ at: e.at, age: t - e.start, strength: e.strength, kind: e.kind, window: index.has(e.id) ? index.get(e.id) : -1 })),
   };
@@ -383,7 +387,7 @@ function targets(target) {
   const plan = Scene.frost(film.frost, 2, [target.width, target.height]);
   // The two frosts the glass reads, in 8 bits as Hyprland keeps them: the
   // levels of its blur texture main.cpp's frost() draws into, here 0 and 1.
-  const read = [target.width, target.height].map(p => Math.max(1, p >> plan.read));
+  const read = [target.width, target.height].map(p => Math.max(1, p >> plan.outLevel));
   const key = JSON.stringify([plan, read]);
   if (coarse && coarse.key === key) return coarse;
   if (coarse) {
@@ -463,17 +467,45 @@ function set(prog, values) {
   }
 }
 
-function filmProgram(prog, u, area, spread) {
+const floatExt = gl && gl.getExtension("EXT_color_buffer_float");
+let fieldState = null; // { size, tex: [t0, t1], fbo: [f0, f1], cur: 0, accum: 0 }
+
+function ensureField(target) {
+  const want = [Math.max(1, target.width >> 2), Math.max(1, target.height >> 2)];
+  if (fieldState && fieldState.size[0] === want[0] && fieldState.size[1] === want[1]) return fieldState;
+  if (fieldState) {
+    fieldState.tex.forEach(t => gl.deleteTexture(t));
+    fieldState.fbo.forEach(f => gl.deleteFramebuffer(f));
+  }
+  const internal = floatExt ? gl.RGBA16F : gl.RGBA8;
+  const type = floatExt ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+  const tex = [0, 1].map(() => texture(want[0], want[1], internal, gl.RGBA, type, null));
+  const fbo = tex.map(t => {
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.viewport(0, 0, ...want);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return f;
+  });
+  fieldState = { size: want, tex, fbo, cur: 0, accum: 1 / 120 };
+  return fieldState;
+}
+
+function filmProgram(prog, u, area, spread, fieldTex = null, fieldSize = [0, 0], stepDt = null) {
   gl.useProgram(prog.p);
   set(prog, {
-    ...u.values, area, spread, feedCount, feedPos: feedCount % 16384,
+    ...u.values, dt: stepDt !== null ? stepDt : (u.values.dt || 0), area, spread, feedCount, feedPos: feedCount % 16384,
     accent: film.palette.accent || [1, 1, 1], background: film.palette.background || [1, 1, 1],
     glyphs: 0, feed: 1, drawnWorld: 2, worldProj: [2, 0, 0, 0, -2, 0, -1, 1, 1], wallpaper: 3, wallpaperSize: [0, 0],
+    field: 4, fieldSize,
   });
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, glyphTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, feedTex);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, wallpaperTex);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, coarse.texture);
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, fieldTex || wallpaperTex);
 }
 
 const draw = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -490,12 +522,32 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, ubo);
   gl.disable(gl.BLEND);
 
+  // Step the optional 1/4-res persistent physics field before drawing the world.
+  let activeFieldTex = null, activeFieldSize = [0, 0];
+  if (programs.field) {
+    const fs = ensureField(target);
+    fs.accum = Math.min(fs.accum + (u.values.dt || 1 / 60), 4 / 120);
+    let steps = 0;
+    while (fs.accum >= 1 / 120 && steps < 4) {
+      const next = 1 - fs.cur;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fs.fbo[next]);
+      gl.viewport(0, 0, ...fs.size);
+      filmProgram(programs.field, u, all, 0, fs.tex[fs.cur], fs.size, 1 / 120);
+      draw();
+      fs.cur = next;
+      fs.accum -= 1 / 120;
+      steps++;
+    }
+    activeFieldTex = fs.tex[fs.cur];
+    activeFieldSize = fs.size;
+  }
+
   // The world drawn for the frosts, and the frosts the glass reads made from
   // it by the plan's steps (frost.glsl), in 8 bits.
   gl.bindTexture(gl.TEXTURE_2D, null);
   gl.bindFramebuffer(gl.FRAMEBUFFER, c.fbs[0]);
   gl.viewport(0, 0, ...c.sizes[0]);
-  filmProgram(programs.backdrop, u, all, size[0] / c.sizes[0][0]);
+  filmProgram(programs.backdrop, u, all, size[0] / c.sizes[0][0], activeFieldTex, activeFieldSize);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, null);
   draw();
   gl.useProgram(frost.p);
@@ -510,7 +562,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
   // The world at the screen's size.
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
   gl.viewport(0, 0, target.width, target.height);
-  filmProgram(programs.backdrop, u, all, 0);
+  filmProgram(programs.backdrop, u, all, 0, activeFieldTex, activeFieldSize);
   draw();
   if (bare) return;
 
@@ -529,7 +581,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
                 colour: accent.map(v => v * (lit ? 1 : 0.5) * w.alpha).concat(w.alpha) });
     draw();
     if (programs.frame) {
-      filmProgram(programs.frame, u, [r[0] - BAND, r[1] - BAND, r[2] + 2 * BAND, r[3] + 2 * BAND], 0);
+      filmProgram(programs.frame, u, [r[0] - BAND, r[1] - BAND, r[2] + 2 * BAND, r[3] + 2 * BAND], 0, activeFieldTex, activeFieldSize);
       set(programs.frame, { frameWindow: i, frameAlpha: w.alpha, frameBorder: BORDER });
       draw();
     }

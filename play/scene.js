@@ -10,7 +10,7 @@
 // strength, kind, window }], newest last, voice }.
 var Scene = (function () {
   const OPEN = 1, CLOSE = 2, LAND = 3, FOCUS = 4;
-  const WINDOWS = 256, IMPULSES = 32, RING = 16384;
+  const WINDOWS = 192, IMPULSES = 32, RING = 16384;
 
   // colors.toml's colours, "#rrggbb" as 0 to 1, as main.cpp's readTheme().
   function palette(text) {
@@ -102,14 +102,15 @@ var Scene = (function () {
     return [swell, landing];
   }
 
-  // The Windows block as std140 lays it out: three vec4s a window, then for
-  // 32 by 32 tiles of the screen which of windows 0 to 31 reach each.
+  // The Windows block as std140 lays it out: four vec4s a window (192 max,
+  // 12288 bytes), then 32 by 32 tiles of the screen (4096 bytes) = 16384 bytes.
   function block(scene, far) {
-    const texels = new Float32Array(3 * WINDOWS * 4), tiles = new Uint32Array(32 * 32);
+    const texels = new Float32Array(4 * WINDOWS * 4), tiles = new Uint32Array(32 * 32);
     const [W, H] = scene.size;
     const tile = (a, across) => Math.min(Math.max(Math.floor(a / across * 32), 0), 31);
     scene.windows.slice(0, WINDOWS).forEach((s, i) => {
-      texels.set([...s.rect, s.alpha, s.rounding, s.lift, s.depth, ...s.velocity, ...flare(scene.impulses, i)], 12 * i);
+      const sv = s.sizeVelocity || [0, 0];
+      texels.set([...s.rect, s.alpha, s.rounding, s.lift, s.depth, ...s.velocity, ...flare(scene.impulses, i), sv[0], sv[1], s.impact || 0, 0], 16 * i);
       if (i >= 32) return;
       const r = far + 0.3 * Math.hypot(...s.velocity), [x, y, w, h] = s.rect;
       for (let ty = tile(y - r, H); ty <= tile(y + h + r, H); ty++)
@@ -128,7 +129,10 @@ var Scene = (function () {
     return {
       values: {
         time: scene.time,
+        dt: scene.dt || 0,
         resolution: scene.size,
+        parallax: scene.parallax || [0, 0],
+        cursor: scene.cursor || [0, 0, 0, 0],
         reserved: scene.reserved,
         windowCount: Math.min(n, WINDOWS),
         focusedIndex: scene.focused,
@@ -172,13 +176,15 @@ var Scene = (function () {
   function frost(size, passes, pixels) {
     const sigma = frostWidth(size, passes);
     const read = Math.min(Math.max(Math.floor(Math.log2(Math.max(sigma / 2, 1))), 1), 2);
+    const preUpsample = read >= 2;
+    const outLevel = preUpsample ? read - 1 : read;
     const sizes = [pixels.map(p => Math.ceil(p / 2 ** read))];
     const half = s => s.map(p => Math.ceil(p / 2));
     const texel = s => pixels[0] / s[0];
     // A frost `width` wide, read `first` halvings below the world.
     const tier = (out, width, first) => {
       while (sizes.length <= first) sizes.push(half(sizes[sizes.length - 1]));
-      let spent = texel(sizes[0]) ** 2 / 12 + texel(sizes[first]) ** 2 / 3, depth = first;
+      let spent = texel(sizes[0]) ** 2 / 12 + texel(sizes[first]) ** 2 / 3 + (preUpsample ? texel(sizes[first]) ** 2 / 24 : 0), depth = first;
       for (let k = 0; k < first; k++) spent += 1.75 * texel(sizes[k]) ** 2;
       for (;;) {
         const next = half(sizes[depth]);
@@ -199,12 +205,14 @@ var Scene = (function () {
       for (let k = halved + 1; k <= depth; k++) steps.push({ kernel: 0, from: k - 1, to: k });
       halved = Math.max(halved, depth);
       if (!(depth in temps)) temps[depth] = sizes.push(sizes[depth]) - 1;
+      const dest = preUpsample ? sizes.push(sizes[first]) - 1 : out;
       steps.push({ kernel: 1, from: depth, to: temps[depth], sigma: g, along: [1, 0] });
-      steps.push({ kernel: 1, from: temps[depth], to: depth === first ? out : depth, sigma: g, along: [0, 1] });
-      for (let k = depth; k > first; k--) steps.push({ kernel: 2, from: k, to: k === first + 1 ? out : k - 1 });
+      steps.push({ kernel: 1, from: temps[depth], to: depth === first ? dest : depth, sigma: g, along: [0, 1] });
+      for (let k = depth; k > first; k--) steps.push({ kernel: 2, from: k, to: k === first + 1 ? dest : k - 1 });
+      if (preUpsample) steps.push({ kernel: 3, from: dest, to: out });
       if (depth > first) halved = Math.min(halved, first);
     }
-    return { read, sizes, steps };
+    return { read, preUpsample, outLevel, sizes, steps };
   }
 
   // The text a film draws with no agent's turned on: its own backdrop.frag as

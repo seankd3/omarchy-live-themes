@@ -1,5 +1,5 @@
 #version 300 es
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // The backdrop contract: everything a film can know and must write. A film
 // is an Omarchy theme directory with a backdrop.frag. The engine puts this
 // file in front of it; it defines backdrop() and may define frame() (at the
@@ -42,17 +42,21 @@ in vec2 v_px;
 layout(location = 0) out vec4 fragColor;
 
 uniform float time;
+uniform float dt;
 uniform vec2 resolution;
+uniform vec2 parallax;
+uniform vec4 cursor;
 uniform vec3 accent;
 uniform vec3 background;
 uniform vec4 focused;
 uniform vec4 reserved;
-// Three vec4s a window, at most 256 windows: (x, y, w, h), (alpha,
-// rounding, lift, depth) and (velocity x, y, windowFlare()'s sums). Read
-// them through the window functions. Then, for 32 by 32 tiles of the screen,
-// which of windows 0 to 31 reach each (windowsAt()).
+// Four vec4s a window, at most 192 windows: (x, y, w, h), (alpha, rounding,
+// spring lift, depth), (velocity x, y, windowFlare()'s sums), and
+// (sizeVelocity x, y, spring landing impact, 0). Read them through the window
+// functions. Then, for 32 by 32 tiles of the screen, which of windows 0 to 31
+// reach each (windowsAt()). Total UBO size stays 16384 bytes.
 layout(std140) uniform Windows {
-    vec4 windowTexels[3 * 256];
+    vec4 windowTexels[4 * 192];
     uvec4 windowTiles[256];
 };
 uniform int windowCount;
@@ -103,6 +107,11 @@ uniform sampler2D glyphs;
 // wallpaperAt().
 uniform sampler2D wallpaper;
 uniform vec2 wallpaperSize;
+// Optional persistent 1/4-res RGBA16F physics field, stepped by stepField()
+// when a film defines it; (0, 0) otherwise. Read through fieldAt() and
+// fieldOffset().
+uniform sampler2D field;
+uniform vec2 fieldSize;
 
 const float TAU = 6.28318530718;
 const float FAR = 1e5;
@@ -132,6 +141,19 @@ vec3 wallpaperAt(vec2 px) {
     vec2 drawn = wallpaperSize * scale;
     vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
     return texture(wallpaper, clamp(uv, vec2(0.001), vec2(0.999))).rgb;
+}
+
+// The persistent physics field at logical px, or offset by `texels` cells
+// of the simulation grid (y down, matching px). Zero when no field is active.
+vec4 fieldAt(vec2 px) {
+    if (fieldSize.x <= 0.0 || fieldSize.y <= 0.0) return vec4(0.0);
+    vec2 uv = vec2(px.x / resolution.x, 1.0 - px.y / resolution.y);
+    return texture(field, clamp(uv, vec2(0.0), vec2(1.0)));
+}
+vec4 fieldOffset(vec2 px, vec2 texels) {
+    if (fieldSize.x <= 0.0 || fieldSize.y <= 0.0) return vec4(0.0);
+    vec2 uv = vec2(px.x / resolution.x, 1.0 - px.y / resolution.y) + vec2(texels.x, -texels.y) / fieldSize;
+    return texture(field, clamp(uv, vec2(0.0), vec2(1.0)));
 }
 
 // 0 to 1 once every `seconds`.
@@ -185,6 +207,8 @@ struct Window {
     vec4 rect;
     float alpha, rounding, lift, depth;
     vec2 velocity;
+    vec2 sizeVelocity;
+    float impact;
     float d;
 };
 
@@ -204,8 +228,8 @@ bool next(inout uint left, inout int i) {
 }
 
 Window window(vec2 px, int i) {
-    vec4 rect = windowTexels[3 * i], a = windowTexels[3 * i + 1];
-    return Window(i, rect, a.x, a.y, a.z, a.w, windowTexels[3 * i + 2].xy, rectDistance(px, rect, a.y) + (1.0 - a.x) * 200.0);
+    vec4 rect = windowTexels[4 * i], a = windowTexels[4 * i + 1], v = windowTexels[4 * i + 2], p = windowTexels[4 * i + 3];
+    return Window(i, rect, a.x, a.y, a.z, a.w, v.xy, p.xy, p.z, rectDistance(px, rect, a.y) + (1.0 - a.x) * 200.0);
 }
 
 // The point's distance to window w's edge as it stands, without the push
@@ -221,7 +245,7 @@ vec4 ago(Window w, float seconds) {
 
 // How fast the focused window moves, px a second (0 with none).
 vec2 focusVelocity() {
-    return focusedIndex < 0 ? vec2(0.0) : windowTexels[3 * focusedIndex + 2].xy;
+    return focusedIndex < 0 ? vec2(0.0) : windowTexels[4 * focusedIndex + 2].xy;
 }
 
 // What every film asks of the windows at a point, gathered by see() as its
@@ -352,7 +376,7 @@ float glassStreak(vec2 px, vec4 r) {
 // How much window i flares from what just happened to it, within a second:
 // focus and opening as a soft swell, landing as `landing` times its strength.
 float windowFlare(int i, float landing) {
-    return dot(windowTexels[3 * i + 2].zw, vec2(1.0, landing));
+    return dot(windowTexels[4 * i + 2].zw, vec2(1.0, landing));
 }
 
 // How strongly a moving window w leaves its wake: by its speed, in full at
@@ -420,3 +444,4 @@ vec4 worldAt(vec2 px) {
 // the branch.
 vec4 backdrop(vec2 px);
 vec4 frame(vec2 px, Window w);
+vec4 stepField(vec2 px);

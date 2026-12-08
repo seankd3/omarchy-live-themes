@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Gruvbox: the wallpaper Omarchy shows, its warm classical paintings kept
 // clear and brought to life behind the glass. Each breathes slowly and leans
 // away from the focused window, recessed behind the windows, while a broad

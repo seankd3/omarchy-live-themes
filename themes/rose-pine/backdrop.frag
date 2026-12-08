@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Rosé Pine: Dawn. The wallpaper Omarchy shows, its warm dawn artwork kept
 // crystal clear, breathing a hair closer and back and leaning toward the
 // focus, with a thin morning mist drifting low across it. Windows are panes

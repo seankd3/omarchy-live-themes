@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Nord: the wallpaper Omarchy shows, its polar night kept crisp and brought
 // to life behind the glass. It breathes slowly and leans away from the
 // focused window, recessed behind the windows; a faint aurora veil sways

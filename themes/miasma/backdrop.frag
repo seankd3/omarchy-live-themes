@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Miasma: the theme's own wallpaper, The Nature of Fear or Crowned, alive.
 // The painting breathes slowly and leans a little away from the focused
 // window. Behind the glass it keeps its own colours and darks, and only its

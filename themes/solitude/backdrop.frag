@@ -1,4 +1,4 @@
-// omarchy-cinema contract 17
+// omarchy-cinema contract 18
 // Solitude: Omarchy's own Solitude photographs (the figure on the pole, the
 // wreckage, the climb, the ether, the eye) kept as they are, overcast and
 // monochrome, brought alive. Behind the glass the paper's light folds down in
