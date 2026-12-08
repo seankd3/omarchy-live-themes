@@ -1,7 +1,8 @@
 mode = "dark"
 
-# Cosmic twilight: Ethereal's own cosmic, meadow and starlight photographs,
-# periwinkle and peach, seen through luminous frosted glass.
+# Deep-field infrared twilight: NASA's Nancy Grace Roman Space Telescope first
+# images (Carina Nebula, Orion Nebula, Galactic Center, Fornax A, Abell 3128,
+# and the Large Magellanic Cloud), periwinkle and peach through frosted glass.
 accent = "#7d82d9"
 selection = "#252e56"
 # Brighter than Omarchy's stock #6d7db6, so muted text holds 4.5:1 on glass
