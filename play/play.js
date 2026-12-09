@@ -7,6 +7,7 @@
 const $ = id => document.getElementById(id);
 const ENGINE = "../plugin/";
 const LENSES = "../lenses/";
+const MATERIALS = "../materials/";
 const REPO = "seankd3/omarchy-live-themes";
 const BAR = 26, BORDER = 2, BAND = 48;
 const FOCUS_EASE = 0.32, VELOCITY_EASE = 0.08, IMPULSE_LIFE = 3, FADE = 0.2;
@@ -108,7 +109,7 @@ void main() {
 
 // ---- The film
 
-let film = null;   // { base, source, colors text, glyphs image }
+let film = null;   // { base, source, colors: its settings text (settingsOf()), glyphs image }
 let picked = 0;    // the newest load asked for; an older one that ends later is dropped
 let programs = null;
 let glyphTex = null, feedTex = null, feedCount = 0;
@@ -144,12 +145,26 @@ function texture(width, height, internal, format, type, data, filter = gl.LINEAR
 // reads it for the film's repo.
 const nameOf = source => /^\/\/ ([^:.]*)/.exec(source.split("\n")[1] || "")?.[1].trim() || "Untitled film";
 
+// A theme's settings as tools/materials.py layers them, a later line
+// winning: its material's (the engine's materials/<name>.toml; a user's own
+// is on their machine, not here), its material.toml's own, its colors.toml.
+// <name> is colors.toml's material, else material.toml's base. And whether
+// it names a material at all, as film.lua reads it.
+async function settingsOf(base, colors) {
+  const own = await text(base + "material.toml").catch(() => null);
+  const named = /^\s*material\s*=\s*"([^"]*)"/m.exec(colors)?.[1] ?? /^\s*base\s*=\s*"([^"]*)"/m.exec(own || "")?.[1] ?? "";
+  const material = /^[a-z0-9-]+$/.test(named) ? await text(MATERIALS + named + ".toml").catch(() => "") : "";
+  const settings = [material, (own || "").replace(/^\s*base\s*=.*$/gm, ""), colors].join("\n");
+  return { settings, named: own !== null || /^\s*material\s*=/m.test(colors) };
+}
+
 // The shader the engine draws for a theme (tools/film): the lens its
-// colors.toml names, else its own backdrop.frag, else, with a lens or a
-// material named, the still lens.
-async function filmSource(base, colors) {
-  const lens = /^\s*lens\s*=\s*"([a-z0-9-]+)"/m.exec(colors)?.[1];
-  const still = lens || /^\s*material\s*=/m.test(colors) ? [LENSES + "still.frag"] : [];
+// settings name, else its own backdrop.frag, else, with a lens or a material
+// named, the still lens.
+async function filmSource(base, { settings, named }) {
+  const all = [...settings.matchAll(/^\s*lens\s*=\s*"([^"]*)"/gm)];
+  const lens = /^[a-z0-9-]+$/.test(all.at(-1)?.[1] ?? "") ? all.at(-1)[1] : "";
+  const still = lens || named ? [LENSES + "still.frag"] : [];
   for (const url of [...(lens ? [LENSES + lens + ".frag"] : []), base + "backdrop.frag", ...still]) {
     try { return await text(url); } catch {}
   }
@@ -162,8 +177,8 @@ async function loadFilm(base) {
   const ticket = ++picked;
   $("status").textContent = "Loading the film…";
   try {
-    const colors = await text(base + "colors.toml");
-    const source = await filmSource(base, colors);
+    const { settings, named } = await settingsOf(base, await text(base + "colors.toml"));
+    const source = await filmSource(base, { settings, named });
     const glyphs = await new Promise(done => {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -172,7 +187,7 @@ async function loadFilm(base) {
       img.src = base + "glyphs.png";
     });
     if (ticket !== picked) return;
-    film = { base, source, colors, glyphs };
+    film = { base, source, colors: settings, glyphs };
     $("source").value = source;
     history.replaceState(null, "", "?film=" + encodeURIComponent(base));
     $("share").href = location.href;
@@ -751,7 +766,7 @@ function card(f) {
   span.textContent = "…";
   li.append(b);
   $("films").append(li);
-  return text(f.base + "colors.toml").then(colors => filmSource(f.base, colors)).then(source => { span.textContent = nameOf(source); }, () => li.remove());
+  return text(f.base + "colors.toml").then(colors => settingsOf(f.base, colors)).then(s => filmSource(f.base, s)).then(source => { span.textContent = nameOf(source); }, () => li.remove());
 }
 
 async function lists() {

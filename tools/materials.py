@@ -27,14 +27,10 @@ NAME = re.compile(r"[a-z0-9-]+")
 ALIASES = {"grain": "tooth", "sheen": "specular", "dispersion": "refract"}
 
 
-def read(path):
-    """A file's settings in order, by their current names; none for no file."""
-    try:
-        lines = Path(path).read_text().splitlines()
-    except OSError:
-        return {}
+def parse(text):
+    """A file's text as its settings in order, by their current names."""
     out = {}
-    for line in lines:
+    for line in text.splitlines():
         if m := LINE.match(line):
             key = ALIASES.get(m.group(1), m.group(1))
             out.pop(key, None)
@@ -42,9 +38,34 @@ def read(path):
     return out
 
 
+def read(path):
+    """A file's settings in order, by their current names; none for no file."""
+    try:
+        return parse(Path(path).read_text())
+    except OSError:
+        return {}
+
+
 def user_materials():
     config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.environ.get("HOME", ""), ".config")
     return Path(config) / "omarchy/materials"
+
+
+def name_of(colors, own):
+    """The material a theme rests on: colors.toml's, else material.toml's base;
+    none for a name that is not [a-z0-9-]+."""
+    name = colors.get("material", own.get("base", ""))
+    return name if NAME.fullmatch(name) else ""
+
+
+def material(name, engine=ENGINE):
+    """A material's own settings: the engine's file under the user's."""
+    return read(Path(engine) / f"{name}.toml") | read(user_materials() / f"{name}.toml") if NAME.fullmatch(name) else {}
+
+
+def merge(colors, own, engine=ENGINE):
+    """colors.toml's settings over material.toml's (own) over their material's."""
+    return material(name_of(colors, own), engine) | {k: v for k, v in own.items() if k != "base"} | colors
 
 
 def settings(theme, engine=ENGINE):
@@ -53,14 +74,7 @@ def settings(theme, engine=ENGINE):
     theme = Path(theme)
     colors = read(theme / "colors.toml")
     own = read(theme / "material.toml")
-    name = colors.get("material", own.get("base", ""))
-    merged = {}
-    if NAME.fullmatch(name):
-        merged |= read(Path(engine) / f"{name}.toml")
-        merged |= read(user_materials() / f"{name}.toml")
-    merged |= {k: v for k, v in own.items() if k != "base"}
-    merged |= colors
-    return merged, "material" in colors or (theme / "material.toml").is_file()
+    return merge(colors, own, engine), "material" in colors or (theme / "material.toml").is_file()
 
 
 def text(theme):
