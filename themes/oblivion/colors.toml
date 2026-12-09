@@ -40,14 +40,15 @@ bright_cyan = "#007a9b"
 bright_blue = "#3172bb"
 bright_magenta = "#875abc"
 
-# Clear ceramic glass (film.lua): half of a window's background is the sky
-# through a light frost, so the sky, the moon and the cloud deck read through
-# every pane in their own colours. The world drawn for the frost lifts each
-# colour darker than its floor to it in its own hue, so muted text keeps
-# 4.5:1 on all four glass shades without the glass's hold (plugin/glass.glsl)
-# stepping in.
-glass = "0.48"
+# Clear ceramic glass: more than half of a window's background is the sky
+# through a light frost, with a wash of light across its top (sheen) and the
+# sky split at its rim (refract). The world drawn for the frost lifts each
+# colour darker than its floor to it in its own hue, so muted text keeps 4.5:1
+# on all four glass shades.
+glass = "0.44"
 frost = "2"
+sheen = "0.5"
+refract = "0.3"
 
 # Reaches furthest (contract.glsl, REACH): its lift's light, exp(-d / 120).
 reach = "600"
@@ -64,3 +65,4 @@ label_tracking = "0.16"
 label_weight = "300"
 alert = "orange"
 motion = "glide"
+density = "airy"

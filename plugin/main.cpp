@@ -54,6 +54,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <numbers>
 #include <numeric>
 #include <regex>
 #include <sstream>
@@ -89,6 +90,52 @@ namespace {
     // colors.toml's background shades, in the order glass.glsl's layers of
     // glass take them (CINEMA_BACKGROUNDS): the background first.
     constexpr std::array<std::string_view, 4> SHADES{"background", "lighter_background", "dark_background", "darker_background"};
+    // A pane's surface (glass.glsl, SPEC.md "The pane's surface"): its tooth
+    // (amplitude, cell px, stretch across the light, order toward a
+    // lattice), its specular and gloss, its rim (+ glint, - falloff) and rim
+    // width in px, the key light's angle (degrees counterclockwise from the
+    // right), and how far the frost splits at the rim (refract).
+    struct SMaterial {
+        float tooth = 0, toothScale = 1, toothStretch = 0, toothOrder = 0, specular = 0, gloss = 0, rim = 0, rimWidth = 4, light = 135, refract = 0;
+        // Whether it has a surface at all, not only the frost's refraction.
+        bool surfaced() const {
+            return tooth > 0.F || specular > 0.F || rim != 0.F;
+        }
+    };
+    // colors.toml's `material` picks a row; a key of the theme's own then
+    // overrides it, grain and sheen being the older names of tooth and
+    // specular. A row sets no transmission: glass and frost stay the one
+    // authority film.lua and tools/theme-build.py read too.
+    constexpr std::array<std::pair<std::string_view, SMaterial>, 8> MATERIALS{{
+        {"flat", {}},
+        {"paper", {.tooth = 0.45F, .toothScale = 3, .toothStretch = 0.15F, .rim = -0.1F, .rimWidth = 6}},
+        {"porcelain", {.tooth = 0.05F, .specular = 0.6F, .gloss = 0.55F, .rim = 0.5F, .rimWidth = 12}},
+        {"metal", {.tooth = 0.35F, .toothStretch = 0.9F, .specular = 0.15F, .gloss = 0.2F, .rim = 0.7F, .rimWidth = 1}},
+        {"phosphor", {.tooth = 0.2F, .toothScale = 2, .toothStretch = 1, .toothOrder = 1, .rim = -0.2F, .rimWidth = 10}},
+        {"smoked", {.tooth = 0.45F, .specular = 0.1F, .gloss = 0.3F, .rim = -0.6F, .rimWidth = 24}},
+        {"crystal", {.specular = 0.75F, .gloss = 0.7F, .rim = 0.4F, .rimWidth = 3}},
+        {"lacquer", {.specular = 0.5F, .gloss = 0.95F, .rim = 0.3F, .rimWidth = 2}},
+    }};
+    // Each key, its field and its range.
+    struct SMaterialKey {
+        std::string_view key;
+        float SMaterial::*field;
+        float            low, high;
+    };
+    constexpr std::array<SMaterialKey, 12> MATERIAL_KEYS{{
+        {"tooth", &SMaterial::tooth, 0, 1},
+        {"grain", &SMaterial::tooth, 0, 1},
+        {"tooth_scale", &SMaterial::toothScale, 1, 32},
+        {"tooth_stretch", &SMaterial::toothStretch, 0, 1},
+        {"tooth_order", &SMaterial::toothOrder, 0, 1},
+        {"specular", &SMaterial::specular, 0, 1},
+        {"sheen", &SMaterial::specular, 0, 1},
+        {"gloss", &SMaterial::gloss, 0, 1},
+        {"rim", &SMaterial::rim, -1, 1},
+        {"rim_width", &SMaterial::rimWidth, 1, 64},
+        {"light", &SMaterial::light, 0, 360},
+        {"refract", &SMaterial::refract, 0, 1},
+    }};
     // The most windows a monitor's scene holds: the contract's Windows block
     // has room for 192 windows, four vec4s each (12288 bytes) + 4096 bytes of
     // 32x32 tiles = 16384 bytes (WebGL2's minimum UBO size).
@@ -113,6 +160,12 @@ namespace {
     // settle to 0 Hz after BATTERY_IDLE_SETTLE.
     constexpr double PACED_RATE_BATTERY  = 6.0; // Hz
     constexpr auto   REST_AFTER          = std::chrono::milliseconds(250);
+    // A field (stepField()) runs at full rate this long after the desktop's
+    // last change, and then sleeps with the world: long enough for the
+    // slowest field the films keep (0.996 a step, 120 steps a second) to
+    // lose all but 1/255 of a window's imprint, so a world that stands still
+    // never holds a field caught halfway.
+    constexpr auto   FIELD_SETTLE        = std::chrono::milliseconds(11600);
     constexpr auto   BATTERY_IDLE_SETTLE = std::chrono::seconds(15);
     // How often we check for owed.sock while waiting for owed.service to start.
     constexpr auto   OWE_CHECK_EVERY = std::chrono::seconds(2);
@@ -211,10 +264,12 @@ void main() {
 
 #include "spring.hpp"
 
-    // A closed window as its fadeout still needs it.
+    // A closed window as its fadeout still needs it: its rounding, its id and
+    // its decorations (decorations()), which its fadeout's box leaves out.
     struct SClosed {
-        float    rounding = 0;
-        uint64_t id       = 0;
+        float       rounding = 0;
+        uint64_t    id       = 0;
+        SBoxExtents extents = {};
     };
 
     struct SImpulse {
@@ -290,8 +345,11 @@ void main() {
         std::array<GLuint, 2> fieldTex{}, fieldFbo{};
         std::array<int, 2>    fieldSize{};
         int                   fieldCurrent = 0;
-        double                fieldAccum   = 0.0;
-        Clock::time_point     fieldLast;
+        // The world's time (SAnswer::time) the field has been stepped to: it
+        // runs on the world's clock alone, so a frame drawn for a client's
+        // damage, which the clock does not move, shows the field its
+        // surroundings show.
+        double                fieldTime = 0.0;
         GLuint                feed = 0;
         Mat3x3                proj;
         uint64_t            feedUploaded = 0;
@@ -454,6 +512,7 @@ void main() {
         // layers them.
         std::array<std::optional<std::array<float, 3>>, SHADES.size()> shades;
         float                                   glass = 0.85F;
+        SMaterial                               material; // the panes' surface (MATERIALS)
         uint64_t                                generation = 1;
         uint64_t                                compiled   = 0;
         bool                                    framed      = false; // the film's shader defines frame()
@@ -548,6 +607,8 @@ void main() {
     void        redraw(PHLMONITOR monitor, bool whole = true);
     void        ownWords();
     bool        answering();
+    bool        pacing(Clock::time_point now);
+    SBoxExtents decorations(const PHLWINDOW& w);
     std::string contractOf(std::string_view line);
 
     // Something the user must act on, said in red.
@@ -773,7 +834,7 @@ void main() {
             if (!isWindowFadeout(fadeout))
                 continue;
             if (const auto [entry, fresh] = g->closed.try_emplace(fadeout.get(), SClosed{float(*ROUNDING)}); fresh && g->closing) {
-                entry->second = {g->closing->presentation().rounding(), g->closing->metadata().stableID()};
+                entry->second = {g->closing->presentation().rounding(), g->closing->metadata().stableID(), decorations(g->closing)};
                 for (auto& [id, state] : g->monitors)
                     if (state.focusedWindow.lock() == g->closing)
                         state.focusFadeout = fadeout;
@@ -825,12 +886,31 @@ void main() {
         return !ctx.m_renderingSnapshot && solidOpaqueSurface(w, drawn);
     }
 
-    // Where renderWindow draws w on `monitor` with the presentation it draws
-    // with (workspace slides and the floating offset included): its top left
-    // and size, logical px.
-    std::pair<Vector2D, Vector2D> drawnBox(const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn, const PHLMONITOR& monitor) {
+    // Where renderWindow draws w's surface on `monitor` with the presentation
+    // it draws with (workspace slides and the floating offset included): its
+    // top left and size, logical px. What the surface covers opaque.
+    std::pair<Vector2D, Vector2D> surfaceBox(const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn, const PHLMONITOR& monitor) {
         return {w->position(GEOMETRIC_CURRENT) + drawn.workspaceOffset + drawn.floatingOffset - monitor->m_position,
                 w->size(GEOMETRIC_CURRENT)};
+    }
+
+    // What a window's decorations add to its surface inside its border, as
+    // Hyprland reserves room for them (a titlebar plugin's bar, above it),
+    // logical px: the border reserves its own width on every side, which
+    // the frame already draws round.
+    SBoxExtents decorations(const PHLWINDOW& w) {
+        const auto   reserved = w->getFullWindowReservedArea();
+        const double border   = w->presentation().borderSize();
+        const auto   inside   = [&](const Vector2D& v) { return Vector2D{std::max(v.x - border, 0.0), std::max(v.y - border, 0.0)}; };
+        return {inside(reserved.topLeft), inside(reserved.bottomRight)};
+    }
+
+    // The window as the film sees it: its surface and decorations, the
+    // whole pane a frame wraps and a shadow falls from.
+    std::pair<Vector2D, Vector2D> drawnBox(const PHLWINDOW& w, const Render::SWindowRenderPresentation& drawn, const PHLMONITOR& monitor) {
+        const auto [position, size] = surfaceBox(w, drawn, monitor);
+        const auto extents          = decorations(w);
+        return {position - extents.topLeft, size + extents.topLeft + extents.bottomRight};
     }
 
     // The windows Hyprland draws on this monitor in this frame, and those
@@ -924,11 +1004,11 @@ void main() {
             if (fadeout->monitor() != monitor || !isWindowFadeout(fadeout) ||
                 (workspace && workspace != monitor->m_activeWorkspace && !(workspace->type() == Workspace::eWorkspaceType::SPECIAL && workspace->m_alpha->value() > 0.F)))
                 continue;
-            const auto position = fadeout->position(GEOMETRIC_CURRENT) - monitor->m_position;
-            const auto size     = fadeout->size(GEOMETRIC_CURRENT);
+            const auto window   = g->closed[fadeout.get()];
+            const auto position = fadeout->position(GEOMETRIC_CURRENT) - monitor->m_position - window.extents.topLeft;
+            const auto size     = fadeout->size(GEOMETRIC_CURRENT) + window.extents.topLeft + window.extents.bottomRight;
             if (!focusedHere && fadeout == state.focusFadeout.lock())
                 scene.focusedIndex = scene.shapes.size();
-            const auto window = g->closed[fadeout.get()];
             scene.shapes.push_back({{float(position.x), float(position.y), float(size.x), float(size.y)}, fadeout->alpha(), window.rounding, {}, {}, 0, 0, 0, window.id});
             const auto plane = fadeout->plane();
             stacking.push_back(drawOrder(workspace,
@@ -1041,7 +1121,7 @@ void main() {
             const auto drawn = w->presentation().renderPresentation();
             if (!drawn.alphaVisible || drawn.fadeAlpha < 1.F || !solidOpaqueSurface(w, drawn))
                 continue;
-            const auto [pos, size] = drawnBox(w, drawn, monitor);
+            const auto [pos, size] = surfaceBox(w, drawn, monitor);
             const CBox interior    = CBox{monitor->m_position + pos, size}.expand(-w->presentation().rounding() - 3.0);
             if (interior.w > 0 && interior.h > 0)
                 region.subtract(interior);
@@ -1181,15 +1261,45 @@ void main() {
         }
     }
 
+    // The material's terms glass.glsl compiles in, only those it uses: a
+    // theme pays for nothing it does not have.
+    std::string materialDefines(const SMaterial& m) {
+        const float angle = m.light * std::numbers::pi_v<float> / 180.F;
+        std::string out;
+        const auto  define = [&](std::string_view name, float value) { out += std::format("#define CINEMA_{} {:.4f}\n", name, value); };
+        if (m.tooth > 0.F) {
+            define("TOOTH", m.tooth);
+            define("TOOTH_SCALE", m.toothScale);
+            define("TOOTH_STRETCH", m.toothStretch);
+            define("TOOTH_ORDER", m.toothOrder);
+        }
+        if (m.specular > 0.F) {
+            define("SPECULAR", m.specular);
+            define("GLOSS", m.gloss);
+        }
+        if (m.rim != 0.F) {
+            define("RIM", m.rim);
+            define("RIM_WIDTH", m.rimWidth);
+        }
+        if (m.surfaced())
+            out += std::format("#define CINEMA_SURFACE\n#define CINEMA_LIGHT vec2({:.4f}, {:.4f})\n", std::cos(angle), -std::sin(angle));
+        if (m.refract > 0.F)
+            define("REFRACT", m.refract);
+        return out;
+    }
+
     // The glass (SPEC.md, "Glass"): Hyprland's own surface shader from this
-    // build, with cinemaGlass() after the window's pixel is read (blur
-    // variant only) and cinemaHold() where the frost is composited. Hyprland
-    // reads shaders from a directory before its built-in ones, so it is
-    // written to one of the plugin's and loaded with reloadShaders.
+    // build, with cinemaGlass() after the window's pixel is read and
+    // cinemaHold() where the frost is composited (blur variant), or
+    // cinemaSolid() (the other), for a pane with no frost. Hyprland reads
+    // shaders from a directory before its built-in ones, so it is written to
+    // one of the plugin's and loaded with reloadShaders. A film with nothing
+    // to change (opaque, no surface) keeps Hyprland's own.
     std::string glassShaderSource(std::string& vertex) {
         const auto glass = g->glass;
-        if (g->source.empty() || glass >= 1.F || !g->shades[0])
+        if (g->source.empty() || !g->shades[0] || (glass >= 1.F && !g->material.surfaced()))
             return "";
+        const auto surface = materialDefines(g->material);
         const auto found = std::ranges::find(SHADERS, std::string_view{"surface.frag"}, [](const auto& pair) { return pair.first; });
         if (found == SHADERS.end())
             return "";
@@ -1215,7 +1325,7 @@ void main() {
         std::string keys;
         for (const auto& c : g->shades)
             keys += (keys.empty() ? "" : ", ") + vec3(c.value_or(*g->shades[0]));
-        const int  level       = frostLevel();
+        const int  level      = frostLevel();
         const bool preUpsample = level >= 2;
         const int  outLevel    = preUpsample ? level - 1 : level;
         if (!preUpsample) {
@@ -1242,8 +1352,8 @@ const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
 const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
 )",
                                       SHADES.size(), keys, glass, outLevel, outLevel + 1, vec3(*g->shades[0]), vec3(g->muted), grey, side, limit) +
-                              (preUpsample ? "#define CINEMA_BILINEAR_FROST\n" : (vertex.empty() ? "" : "#define CINEMA_VERTEX_FROST\n")) + DITHER + GLASS);
-        source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n    int cinemaLayer;\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor, cinemaLayer), cinemaCard);\n#endif\n\n");
+                              (preUpsample ? "#define CINEMA_BILINEAR_FROST\n" : (vertex.empty() ? "" : "#define CINEMA_VERTEX_FROST\n")) + surface + DITHER + GLASS);
+        source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n    int cinemaLayer;\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor, cinemaLayer), cinemaCard);\n#elif defined(CINEMA_SURFACE)\n    pixColor = cinemaSolid(pixColor);\n#endif\n\n");
         source = std::regex_replace(source, std::regex(R"(\w+\.a <= discardAlphaValue)"), "cinemaOwn <= discardAlphaValue");
         // The frost is held where Hyprland composites it, for the window's
         // pixel and, when it mirrors, the mirror's.
@@ -1498,8 +1608,9 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
             }
             // Advances the optional 1/4-res RGBA16F persistent physics field in
-            // fixed FIELD_STEP substeps so wave/fluid equations stay frame-rate
-            // independent and CFL-stable across 60 Hz / 120 Hz / 240 Hz.
+            // fixed FIELD_STEP substeps to the world's time, so wave/fluid
+            // equations stay frame-rate independent and CFL-stable across
+            // 60 Hz / 120 Hz / 240 Hz, at most 4 a frame.
             if (g->hasField && gpu.field.id) {
                 const std::array<int, 2> want{std::max(1, int(monitor->m_transformedSize.x) >> 2), std::max(1, int(monitor->m_transformedSize.y) >> 2)};
                 GLint                    draw = 0;
@@ -1530,27 +1641,23 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                     }
                     coarse.fieldSize    = want;
                     coarse.fieldCurrent = 0;
-                    coarse.fieldAccum   = FIELD_STEP;
-                    coarse.fieldLast    = Clock::now();
-                } else {
-                    const auto   now = Clock::now();
-                    const double el  = std::clamp(seconds(now - coarse.fieldLast), 0.0, 0.05);
-                    coarse.fieldLast = now;
-                    if (moves(monitor))
-                        coarse.fieldAccum = std::min(coarse.fieldAccum + el, 4.0 * FIELD_STEP);
+                    coarse.fieldTime    = state.answered.time - FIELD_STEP;
                 }
+                // Settled, it sleeps where it stands, however the world's
+                // own clock runs on.
+                const bool   awake  = !pacing(Clock::now());
+                const double behind = std::fmod(state.answered.time - coarse.fieldTime + 3600.0, 3600.0);
+                const int    steps  = awake ? std::min(int(behind / FIELD_STEP), 4) : 0;
+                coarse.fieldTime    = !awake || behind > 4 * FIELD_STEP ? state.answered.time : coarse.fieldTime + steps * FIELD_STEP;
                 const Mat3x3 yFlipProj{std::array<float, 9>{2, 0, -1, 0, -2, 1, 0, 0, 1}};
                 const CBox   fullArea{0, 0, monitor->m_size.x, monitor->m_size.y};
-                int          steps = 0;
-                while (coarse.fieldAccum >= FIELD_STEP && steps < 4) {
+                for (int step = 0; step < steps; step++) {
                     const int next = 1 - coarse.fieldCurrent;
                     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, coarse.fieldFbo[next]);
                     glViewport(0, 0, coarse.fieldSize[0], coarse.fieldSize[1]);
                     prepare(coarse, true, [&] { setUniforms(gpu.field, monitor, state.drawn, state.answered, yFlipProj, fullArea, float(FIELD_STEP)); });
                     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
                     coarse.fieldCurrent = next;
-                    coarse.fieldAccum -= FIELD_STEP;
-                    steps++;
                 }
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -1763,7 +1870,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             if (m_layer == DECORATION_LAYER_OVER && g->framed)
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CFramePass>(monitor, window->metadata().stableID(), a, float(window->presentation().borderSize())));
             else if (m_layer == DECORATION_LAYER_UNDER && (frosted(ctx, window, drawn) || solidOpaque(ctx, window, drawn))) {
-                const auto [position, size] = drawnBox(window, drawn, monitor);
+                const auto [position, size] = surfaceBox(window, drawn, monitor);
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CGlassPass>(monitor, CBox{position, size}.expand(-window->presentation().rounding() - 2.0)));
             }
         }
@@ -1862,11 +1969,12 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
     }
 
     // Whether the world is paced now: desktop at rest (no scene changed for
-    // REST_AFTER, no impulse alive, no voice). Anything active draws at the
-    // panel's full refresh rate on the very frame it starts.
+    // REST_AFTER, or for FIELD_SETTLE in a film with a field; no impulse
+    // alive, no voice). Anything active draws at the panel's full refresh
+    // rate on the very frame it starts.
     bool pacing(Clock::time_point now) {
         const bool voice = g->voice > 0 && now - g->voiceReceived <= VOICE_STALE;
-        return now - g->changed >= REST_AFTER && g->impulses.empty() && !voice;
+        return now - g->changed >= (g->hasField ? FIELD_SETTLE : REST_AFTER) && g->impulses.empty() && !voice;
     }
 
     bool continuousMotion() {

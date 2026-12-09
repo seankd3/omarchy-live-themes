@@ -37,9 +37,11 @@ bright_cyan = "#85f2e7"
 bright_blue = "#91d0ff"
 bright_magenta = "#dfb8ff"
 
-# Phosphor glass so graticule, waveforms, and decoded bus traces read clearly.
-glass = "0.50"
+# Instrument bezel glass: 67% of each pane stays, with a faint phosphor tooth
+# (grain), so the graticule and traces glow through behind bold 2 px lines.
+glass = "0.67"
 frost = "2"
+grain = "0.2"
 
 # Reach of the timing bus cell clearance checks.
 reach = "40"
@@ -48,7 +50,7 @@ reach = "40"
 radius = "6"
 control_shape = "match"
 line = "accent"
-line_width = "1"
+line_width = "2"
 elevation = "glow"
 label_font = "mono"
 label_case = "upper"
@@ -56,3 +58,4 @@ label_tracking = "0.12"
 label_weight = "400"
 alert = "orange"
 motion = "snap"
+density = "tight"

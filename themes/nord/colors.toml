@@ -39,24 +39,28 @@ bright_cyan = "#8fbcbb"
 bright_blue = "#9cb8d4"
 bright_magenta = "#c7a6c1"
 
-# Clear ice glass: the wallpaper reads through it (film.lua). The glass holds
-# muted text at 4.5:1, so muted and backdrop.frag's CEILING set how clear.
-glass = "0.55"
-frost = "3"
+# Clear polar ice: 56% of each pane is the sky behind through a light frost,
+# with a wash of light across its top (sheen) and the aurora split at its rim
+# (refract). The glass holds muted text at 4.5:1.
+glass = "0.44"
+frost = "2"
+sheen = "0.55"
+refract = "0.5"
 
 # Reaches furthest (contract.glsl, REACH): the ice glow, exp(-d / 20) at
 # 0.72 (glowReach 164 px).
 reach = "200"
 
 # Material tokens (tools/theme-build.py)
-radius = "4"
+radius = "8"
 control_shape = "match"
 line = "foreground"
 line_width = "1"
-elevation = "flat"
+elevation = "bevel"
 label_font = "sans"
 label_case = "upper"
 label_tracking = "0.1"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+material = "crystal"

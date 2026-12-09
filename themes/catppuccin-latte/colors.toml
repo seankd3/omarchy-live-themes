@@ -42,12 +42,13 @@ bright_cyan = "#179299"
 bright_blue = "#7287fd"
 bright_magenta = "#ea76cb"
 
-# Clear latte glass (film.lua): about half of each window is the pastel fade
-# behind it. The backdrop lifts anything darker than the fade to its
-# lightness with its hue kept (steamed()), so muted ink holds at least 4.6:1 on all
-# four glass shades and the glass never greys it.
-glass = "0.50"
-frost = "2"
+# Milky latte glass: 62% of each pane stays, with the faint tooth of steamed
+# milk (grain), over the pastel fade behind. The backdrop lifts anything
+# darker than the fade to its lightness with its hue kept (steamed()), so
+# muted ink keeps 4.5:1.
+glass = "0.62"
+frost = "3"
+grain = "0.15"
 
 # Reaches furthest (contract.glsl, REACH): a lifted window's porcelain light,
 # exp(-d / 110), and a dragged window's pull on the foam, exp(-d / 150).
@@ -65,3 +66,4 @@ label_tracking = "0.01"
 label_weight = "600"
 alert = "red"
 motion = "spring"
+density = "airy"

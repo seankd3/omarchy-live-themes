@@ -40,11 +40,11 @@ bright_cyan = "#3aa99f"
 bright_blue = "#4385be"
 bright_magenta = "#ce5d97"
 
-# Vellum (film.lua): the wallpaper reads through each sheet as soft
-# graphite. The glass holds muted text at 4.5:1, so muted and backdrop.frag's
-# CEILING set how clear.
-glass = "0.55"
+# Ink on paper: 82% of each sheet stays, with the tooth of a paper stock
+# (grain), so the wallpaper reads through as soft graphite under the ink.
+glass = "0.82"
 frost = "3"
+grain = "0.45"
 
 # Reaches furthest (contract.glsl, REACH): the graphite a dragged sheet
 # smudges where its edges were 0.1 s ago.

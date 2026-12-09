@@ -69,9 +69,12 @@ async function fetchText(url) {
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.text();
 }
+// The studio's secret for this run, in the page it served (tools/studio):
+// every write carries it.
+const STUDIO_TOKEN = document.querySelector('meta[name="studio-token"]')?.content ?? "";
 async function api(url, body) {
   const opts = body !== undefined
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    ? { method: "POST", headers: { "Content-Type": "application/json", "X-Studio-Token": STUDIO_TOKEN }, body: JSON.stringify(body) }
     : {};
   const r = await fetch(url, opts);
   const data = await r.json();

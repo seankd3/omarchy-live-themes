@@ -38,9 +38,14 @@ bright_cyan = "#0f7890"
 bright_blue = "#286bb8"
 bright_magenta = "#864eb8"
 
-# Crisp tracing-vellum glass so dimension lines and grids read cleanly behind.
-glass = "0.56"
+# Technical vellum: 84% of each sheet stays, with a fine drafting-film tooth
+# (grain), so the grid and dimension lines behind read faint and clean.
+glass = "0.84"
 frost = "2"
+grain = "0.5"
+# Drafting paper: a fibre tooth three pixels across and a soft falloff
+# at each sheet's edge (plugin/main.cpp, MATERIALS).
+material = "paper"
 
 # Shadows, dimension lines and the centre line in a gap reach 64 px.
 reach = "64"
@@ -57,3 +62,4 @@ label_tracking = "0.14"
 label_weight = "400"
 alert = "red"
 motion = "snap"
+density = "tight"

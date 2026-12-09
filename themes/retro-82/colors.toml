@@ -40,10 +40,9 @@ bright_cyan = "#8cbfb8"
 bright_blue = "#faa968"
 bright_magenta = "#3f8f8a"
 
-# Clear glass (film.lua), so the Retro 82 wallpaper reads through: the
-# backdrop folds its light just under the glass's 4.5:1 limit in its own
-# colours.
-glass = "0.50"
+# CRT bezel glass: 64% of each pane stays, so the Retro 82 wallpaper glows
+# through behind bold 2 px lines.
+glass = "0.64"
 # Hyprland's usual frost: the wallpaper glows through as colour.
 frost = "3"
 
@@ -55,7 +54,7 @@ reach = "450"
 radius = "2"
 control_shape = "match"
 line = "accent"
-line_width = "1"
+line_width = "2"
 elevation = "bevel"
 label_font = "mono"
 label_case = "upper"
@@ -63,3 +62,4 @@ label_tracking = "0.12"
 label_weight = "600"
 alert = "red"
 motion = "step"
+density = "tight"

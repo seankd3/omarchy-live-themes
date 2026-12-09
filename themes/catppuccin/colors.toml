@@ -39,12 +39,12 @@ bright_cyan = "#a9e8de"
 bright_blue = "#a0c3fb"
 bright_magenta = "#f8d2ee"
 
-# Clear frosted glass: the artwork behind it shows through in its own
-# colours, the soot sprites and Totoro's belly still there, its light eased
-# under what the glass holds for Subtext0 at 4.5:1 (backdrop.frag, CEILING;
-# film.lua).
-glass = "0.54"
+# Soft frosted glass: the artwork behind shows through in its own colours, the
+# soot sprites and Totoro's belly still there, with a gentle wash of light
+# across each pane's top (sheen). The glass holds Subtext0 at 4.5:1.
+glass = "0.56"
 frost = "3"
+sheen = "0.25"
 
 # Reaches furthest (contract.glsl, REACH): the warm halo, exp(-d / 30) at
 # 0.72 (glowReach 246 px).
@@ -62,3 +62,4 @@ label_tracking = "0.01"
 label_weight = "600"
 alert = "red"
 motion = "spring"
+density = "airy"

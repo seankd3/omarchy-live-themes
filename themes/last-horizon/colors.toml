@@ -41,9 +41,9 @@ bright_cyan = "#a5a0b6"
 bright_blue = "#b59790"
 bright_magenta = "#c4d8e2"
 
-# Smoked glass: the picture and the embers glow through it. The glass holds
-# muted text at 4.5:1, so muted and backdrop.frag's CEILING set how clear.
-glass = "0.52"
+# Smoked glass: the picture and the embers glow through it over a wide frost.
+# The glass holds muted text at 4.5:1.
+glass = "0.56"
 
 # A smoky frost (film.lua): embers behind the glass bloom into warmth.
 frost = "4"
@@ -64,3 +64,4 @@ label_tracking = "0.04"
 label_weight = "400"
 alert = "red"
 motion = "glide"
+density = "airy"

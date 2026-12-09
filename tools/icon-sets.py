@@ -401,7 +401,12 @@ def write_set(target, files):
     old = target.with_name(f".{target.name}.old")
     shutil.rmtree(old, ignore_errors=True)
     if target.exists():
-        target.rename(old)
+        try:
+            target.rename(old)
+        except OSError as exc:
+            if exc.errno != 18:  # EXDEV on overlayfs lower-layer directory
+                raise
+            shutil.rmtree(target)
     fresh.rename(target)
     shutil.rmtree(old, ignore_errors=True)
     return True

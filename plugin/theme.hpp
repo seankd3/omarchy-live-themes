@@ -39,6 +39,17 @@ inline float glassOf(std::string value) {
     return error == std::errc{} && end == value.data() + value.size() && std::isfinite(glass) ? std::clamp(glass, 0.F, 1.F) : 0.85F;
 }
 
+// A plain decimal number, signed or not, or none.
+inline std::optional<float> numberOf(std::string value) {
+    if (value.starts_with('+'))
+        value.erase(0, 1);
+    float      number       = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+    if (error != std::errc{} || end != value.data() + value.size() || !std::isfinite(number))
+        return std::nullopt;
+    return number;
+}
+
 inline float amountOf(const std::string& value, float otherwise) {
     static const std::regex AMOUNT(R"([0-9]{1,5}(\.[0-9]{0,3})?)");
     if (std::regex_match(value, AMOUNT))
@@ -127,7 +138,7 @@ inline void loadShader(const std::string& dir, const std::string& shaderPath, bo
     g->framed      = std::regex_search(shader, FRAME);
     g->hasField    = std::regex_search(shader, FIELD);
     g->usesWorldAt = shader.find("worldAt") != std::string::npos;
-    g->restMoves   = g->hasField;
+    g->restMoves   = false;
     g->usesCursor  = false;
     for (size_t pos = 0; pos < shader.size();) {
         const auto nl   = shader.find('\n', pos);
@@ -231,21 +242,32 @@ inline void readTheme() {
     loadShader(dir, isFilm ? resolveShaderPath(dir, bgPath) : dir + "/backdrop.frag", true);
 
     static const std::regex PALETTE(R"re(^\s*([a-z_]+)\s*=\s*"#([0-9a-fA-F]{6})")re");
-    static const std::regex SETTING(R"re(^\s*(glass|reach|rest_fps)\s*=\s*"\s*([^"\s]*)\s*")re");
+    static const std::regex SETTING(R"re(^\s*([a-z_]+)\s*=\s*"\s*([^"\s]*)\s*")re");
     std::istringstream      colors(readFile(dir + "/colors.toml"));
     g->shades = {};
     g->glass  = 0.85F;
     g->reach  = INFINITY;
     g->restRateOverride.reset();
+    // The material's row, then the theme's own keys over it, in either order.
+    std::string_view                                 material = "flat";
+    std::vector<std::pair<const SMaterialKey*, float>> own;
     for (std::string line; std::getline(colors, line);) {
         std::smatch match;
         if (std::regex_search(line, match, SETTING)) {
-            if (match[1] == "glass")
+            const auto key = match[1].str();
+            const auto surface = std::ranges::find(MATERIAL_KEYS, key, &SMaterialKey::key);
+            if (key == "glass")
                 g->glass = glassOf(match[2]);
-            else if (match[1] == "rest_fps") {
+            else if (key == "material") {
+                if (const auto row = std::ranges::find(MATERIALS, match[2].str(), &std::pair<std::string_view, SMaterial>::first); row != MATERIALS.end())
+                    material = row->first;
+            } else if (surface != MATERIAL_KEYS.end()) {
+                if (const auto value = numberOf(match[2]))
+                    own.emplace_back(&*surface, std::clamp(*value, surface->low, surface->high));
+            } else if (key == "rest_fps") {
                 if (const float fps = amountOf(match[2], -1.F); fps >= 0.F)
                     g->restRateOverride = double(fps);
-            } else
+            } else if (key == "reach")
                 g->reach = amountOf(match[2], INFINITY);
         }
         if (!std::regex_search(line, match, PALETTE))
@@ -259,6 +281,9 @@ inline void readTheme() {
         if (const auto shade = std::ranges::find(SHADES, name); shade != SHADES.end())
             g->shades[shade - SHADES.begin()] = value;
     }
+    g->material = std::ranges::find(MATERIALS, material, &std::pair<std::string_view, SMaterial>::first)->second;
+    for (const auto& [key, value] : own)
+        g->material.*(key->field) = value;
 
     readGlyphs(dir + "/glyphs.png");
     if (!g->source.empty())

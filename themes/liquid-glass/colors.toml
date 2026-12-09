@@ -44,9 +44,12 @@ bright_blue = "#0a6cd6"
 bright_magenta = "#7b48c4"
 
 # Clear crystal: 70% of a window's background is the world's light through a
-# light frost, lifted in its own hue and bent at the rim.
-glass = "0.30"
+# light frost, lifted in its own hue, with a wash of light across its top
+# (sheen) and the light behind split at its rim (refract).
+glass = "0.3"
 frost = "2"
+sheen = "0.75"
+refract = "0.8"
 
 # How far a window reaches (contract.glsl, REACH): its elevation shadow, 112 px
 # below it while it has focus, and its sapphire bloom.
@@ -64,3 +67,4 @@ label_tracking = "0.01"
 label_weight = "500"
 alert = "red"
 motion = "spring"
+density = "airy"

@@ -29,6 +29,16 @@ vec3 underGlass(vec3 c) {
     return sqrt(l * held / max(y, 1e-6));
 }
 
+// Bright light rolls off in its own hue, as on a film's shoulder: its
+// brightest channel eases toward 0.96 and the others keep their share of it,
+// so the AT field burns rich amber however much light piles up, never a
+// clipped white that drowns a window's edge. Dim light passes as 1.3 of
+// itself.
+vec3 shoulder(vec3 light) {
+    float peak = max(max(light.r, light.g), light.b);
+    return peak > 0.0 ? light * ((1.0 - exp(-peak * 1.3)) * 0.96 / peak) : vec3(0.0);
+}
+
 // Where NERV's light comes from: above, a little to the left. Shadows fall
 // away from it and the frames are brightest facing it.
 const vec2 LIGHT = vec2(-0.34, -0.94);
@@ -287,10 +297,9 @@ vec4 backdrop(vec2 px) {
     vec2 lens = px / resolution - 0.5;
     light *= 1.0 - 0.6 * dot(lens, lens);
 
-    // Bright light saturates toward white, as it does on film.
     // Drawn coarse, the world is the glass's alone (its frost and the
     // frames' sides), and it is folded to the light the glass reads.
-    vec3 col = background + (1.0 - exp(-light * 1.3));
+    vec3 col = background + shoulder(max(light, 0.0));
     return vec4(spread > 0.0 ? underGlass(col) : col, 1.0);
 }
 
@@ -345,5 +354,5 @@ vec4 frame(vec2 px, Window w) {
     }
     vec3 glow = rimTint * (wall + hairline) + tint * wash + behind * 3.0 * (wall + hairline) / max(strength, 0.3);
     float a = clamp(max(edge * 0.9, max(wall, hairline)), 0.0, 1.0);
-    return vec4((background + behind) * 1.12 * edge * 0.9 + glow, a);
+    return vec4(background * 1.008 * edge + shoulder(max(behind * 1.008 * edge + glow, 0.0) / 1.3), a);
 }

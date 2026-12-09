@@ -40,10 +40,10 @@ bright_cyan = "#3e3e3e"
 bright_blue = "#1a1a1a"
 bright_magenta = "#2e2e2e"
 
-# Frosted crystal plates (film.lua): clear enough that the gallery's paper
-# and its shadows read through. The glass holds muted text at 4.5:1, so muted
-# and backdrop.frag's FLOOR set how clear.
-glass = "0.55"
+# Gallery white: 86% of each plate stays, so the gallery's paper and its
+# shadows behind are a soft presence, and the windows float on wide soft
+# shadows.
+glass = "0.86"
 frost = "4"
 
 # Reaches furthest (contract.glsl, REACH): a lifted plate's long, soft paper
@@ -62,3 +62,4 @@ label_tracking = "0"
 label_weight = "500"
 alert = "foreground"
 motion = "glide"
+density = "airy"

@@ -37,9 +37,11 @@ bright_cyan = "#80ebde"
 bright_blue = "#91ccf8"
 bright_magenta = "#d8b8f8"
 
-# Clear water-glass so river stones and sunlit caustics glow through panes.
-glass = "0.52"
+# Clear water glass: half of each pane is the river stones and caustics
+# behind, with a wash of light across its top (sheen) like a sunlit surface.
+glass = "0.5"
 frost = "3"
+sheen = "0.4"
 
 # Ripples reach 150 px past a raft, its wake 190 px, voice ripple 220 px.
 reach = "220"
@@ -56,3 +58,4 @@ label_tracking = "0.14"
 label_weight = "400"
 alert = "orange"
 motion = "glide"
+density = "airy"

@@ -36,11 +36,13 @@ bright_cyan = "#b8f1ff"
 bright_blue = "#80c4ff"
 bright_magenta = "#c9b6ff"
 
-# Clear holographic glass: half of a window's background is the workshop's
-# light through a light frost, folded under a ceiling in its own hue, so the
-# globe and rings glow through every window in cyan and amber.
-glass = "0.5"
+# Clear holographic glass: more than half of a window's background is the
+# workshop's light through a light frost, folded under a ceiling in its own
+# hue, with a wash of light across its top (sheen), so the globe and rings
+# glow through every window in cyan and amber.
+glass = "0.42"
 frost = "2"
+sheen = "0.5"
 
 # Reaches furthest (contract.glsl, REACH): its pooled light, exp(-d / 110).
 reach = "800"

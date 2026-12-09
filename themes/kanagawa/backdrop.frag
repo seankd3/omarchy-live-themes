@@ -1,30 +1,30 @@
 // omarchy-cinema contract 18
-// Kanagawa: a black lacquer basin of night water, seen from above under a
-// high moon. Sumi and Prussian-blue ink float in it as suminagashi, drawn out
-// into filaments by slow curl currents. The water's swells tilt its surface,
-// so the moon's sheen and a cool sky Fresnel slide across it, and the ink
-// below bends through every slope. Fine maki-e gold leaf rides the currents
-// and flashes only where a swell tips a flake toward the moon. Dragging or
-// resizing a window stirs the basin (stepField): the water parts, its wake
-// curls the ink and gathers leaf, and a dropped window rings the surface.
+// Kanagawa: the wallpaper Omarchy shows, a woodblock sea brought alive. The
+// print itself is never redrawn and never smeared: each point reads it at
+// full detail, only moved, by fields smooth enough that every ink line,
+// boat and rower travels whole. What kind of place a point is comes from the
+// print blurred broad: its Prussian-blue sea rolls in an orbital swell along
+// the way its own waves run (the slope of its light, read broad), its warm
+// parchment sky drifts slowly with the washi's fibre catching the light,
+// and its grey hollow and Fuji hold still. Spray motes lift off the bright
+// crests and a paper-gold sheen glides over the foam. The water is wet: a
+// dragged window pushes and swirls it in its wake, shedding foam and gold
+// leaf off its trailing corners, and the water springs back (stepField()); a
+// landed window sends a tidal swell rolling out across the sea, glinting
+// gold on the foam it crosses. Behind the glass the print stills and rolls
+// off under the 4.5:1 hold (specs/depth.md).
 
-const vec3 ABYSS    = vec3(0.051, 0.059, 0.086); // #0d0f16
-const vec3 SUMI     = vec3(0.086, 0.086, 0.114); // #16161d
-const vec3 INK_BLUE = vec3(0.122, 0.184, 0.275); // #1f2f46
-const vec3 PRUSSIAN = vec3(0.176, 0.310, 0.404); // #2d4f67
-const vec3 MIST     = vec3(0.494, 0.612, 0.847); // #7e9cd8
-const vec3 MOON     = vec3(0.863, 0.843, 0.729); // #dcd7ba
-const vec3 PARCH    = vec3(0.784, 0.753, 0.576); // #c8c093
-const vec3 LEAF     = vec3(0.902, 0.765, 0.518); // #e6c384
-const vec3 HAIRLINE = vec3(0.330, 0.330, 0.427);
-const vec3 LUMA     = vec3(0.2126, 0.7152, 0.0722);
-const float CEILING = 0.26;
-// Toward the moon (x right, y down the screen, z up), and the eye above the
-// basin, both in screen heights from its middle: the moon's glade lies up
-// and to the right of the middle.
-const vec3 LIGHT    = vec3(0.27, -0.23, 0.934);
-const vec3 EYE      = vec3(0.0, 0.15, 1.25);
-const float LEAF_CELL = 13.0;
+const vec3 ABYSS = vec3(0.035, 0.040, 0.066);
+const vec3 INDIGO = vec3(0.106, 0.141, 0.220);
+const vec3 SUMI = vec3(0.22, 0.25, 0.40);       // the shadow's indigo multiply
+const vec3 IVORY = vec3(0.863, 0.843, 0.729);   // #dcd7ba
+const vec3 LEAF = vec3(0.902, 0.765, 0.518);    // #e6c384
+const vec3 SPRAY = vec3(0.96, 0.95, 0.90);
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+// The print's light under the glass: its own up to a knee, rolling off
+// toward CEILING so muted #a6a69c keeps 4.5:1 over glass = 0.64 of
+// lighter_background (#223249) on paper and on Prussian blue alike.
+const float CEILING = 0.28;
 
 vec3 underGlass(vec3 c) {
     float y = sqrt(dot(c * c, LUMA)), knee = CEILING * 0.55;
@@ -33,304 +33,348 @@ vec3 underGlass(vec3 c) {
     return c * ((knee + (CEILING - knee) * t / (1.0 + t)) / y);
 }
 
-// Value noise and its gradient, eased by a quintic so the currents built
-// from its curl bend smoothly instead of kinking at its lattice.
-vec3 noised(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0), du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
-    float k = a - b - c + d;
-    return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2(b - a, c - a) + k * u.yx));
+bool hasPrint() {
+    return wallpaperSize.x > 0.0 && wallpaperSize.y > 0.0;
 }
 
-// The basin's current at px, `o` field texels away, and how much it spreads
-// out there.
-vec2 currentAt(vec2 px, vec2 o) {
-    return fieldOffset(px, o).ba;
-}
-float spreading(vec2 px, vec2 o) {
-    return 0.5 * (currentAt(px, o + vec2(1.0, 0.0)).x - currentAt(px, o - vec2(1.0, 0.0)).x
-                + currentAt(px, o + vec2(0.0, 1.0)).y - currentAt(px, o - vec2(0.0, 1.0)).y);
-}
-
-// Persistent basin (RGBA16F at 1/4 res): r the water's height, g its height
-// a step ago (a damped wave equation whose viscosity stills the finest
-// ripples first), ba the surface current in field texels a step, carried
-// along itself so a wake curls, and kept from piling into shocks by easing
-// where it converges. A moving window drags the water along its edges, a
-// resizing one pushes it out from them, a landing one drops into it.
-vec4 stepField(vec2 px) {
-    vec4 c = fieldAt(px);
-    vec4 l = fieldOffset(px, vec2(-1.0, 0.0)), r = fieldOffset(px, vec2(1.0, 0.0));
-    vec4 u = fieldOffset(px, vec2(0.0, -1.0)), d = fieldOffset(px, vec2(0.0, 1.0));
-    float texel = resolution.x / max(fieldSize.x, 1.0);
-    float h = max(dt, 1.0 / 240.0) / texel;
-
-    vec2 ease = vec2(spreading(px, vec2(1.0, 0.0)) - spreading(px, vec2(-1.0, 0.0)),
-                     spreading(px, vec2(0.0, 1.0)) - spreading(px, vec2(0.0, -1.0))) * 0.5;
-    vec2 flow = (mix(currentAt(px, -c.ba), (l.ba + r.ba + u.ba + d.ba) * 0.25, 0.2) + ease * 0.25) * 0.994;
-    float lap = l.r + r.r + u.r + d.r - 4.0 * c.r;
-    float lapPrev = l.g + r.g + u.g + d.g - 4.0 * c.g;
+// With no wallpaper: dark indigo washi, its fibres catching a little light.
+vec3 washi(vec2 px) {
     vec2 uv = px / resolution;
-    float border = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    float height = (2.0 * c.r - c.g + 0.2 * lap + 0.1 * (lap - lapPrev)) * mix(0.93, 0.993, smoothstep(0.0, 0.03, border));
+    float n = noise(px * 0.002) * 0.6 + noise(px * 0.0051 + 3.7) * 0.4;
+    float fibre = noise(px * vec2(0.012, 0.21)) * 0.5 + noise(px * vec2(0.031, 0.5) + 9.1) * 0.5;
+    vec3 c = mix(ABYSS, INDIGO, clamp(0.35 + 0.6 * (1.0 - uv.y) * n, 0.0, 1.0));
+    return c * (0.94 + 0.12 * fibre);
+}
 
-    float drive = 0.0, inside = 0.0;
+// The print at px as wallpaperAt() places it, at mip `lod`.
+vec3 printLod(vec2 px, float lod) {
+    if (!hasPrint()) return washi(px);
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    vec2 drawn = wallpaperSize * scale;
+    vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
+    return textureLod(wallpaper, clamp(uv, vec2(0.001), vec2(0.999)), lod).rgb;
+}
+
+// The mip that reads the print about `across` screen px wide a texel.
+float broad(float across) {
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    return log2(max(across / scale, 1.0));
+}
+
+// The print at px, read at the detail the screen's pixels `dx`, `dy` (px a
+// pixel, across and down) take of it unmoved, however far px was moved: a
+// moved point never reads a blurrier mip.
+vec3 printAt(vec2 px, vec2 dx, vec2 dy) {
+    if (!hasPrint()) return washi(px);
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    vec2 drawn = wallpaperSize * scale;
+    vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
+    return textureGrad(wallpaper, clamp(uv, vec2(0.001), vec2(0.999)), dx / drawn, dy / drawn).rgb;
+}
+
+// Where the print is read for px: 1.5% in, so its edges have room to move.
+vec2 inset(vec2 px) {
+    vec2 c = resolution * 0.5;
+    return c + (px - c) / 1.015;
+}
+
+// The water and the air over it (RGBA16F at 1/4 res): rg how fast it moves
+// (px a second), ba how far it has been pushed (px), springing back.
+vec4 stepField(vec2 px) {
+    vec2 texel = resolution / max(fieldSize, vec2(1.0));
+    vec4 cur = fieldAt(px);
+    vec4 from = fieldOffset(px, -cur.rg * dt / texel);
+    vec4 around = 0.25 * (fieldOffset(px, vec2(1.0, 0.0)) + fieldOffset(px, vec2(-1.0, 0.0))
+                        + fieldOffset(px, vec2(0.0, 1.0)) + fieldOffset(px, vec2(0.0, -1.0)));
+    vec4 st = mix(from, around, 0.12);
+    vec2 v = st.rg * (1.0 - dt / 0.9);
+    vec2 push = st.ba;
+
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
-        float e = edgeDistance(w);
-        if (e > 120.0) continue;
-        vec2 v = w.velocity * h;
-        float moving = smoothstep(20.0 * h, 80.0 * h, length(v));
-        // The water the window's edge drags along: a boundary layer either
-        // side of it, which sheds into the wake as the window passes.
-        float drag = exp(-abs(e) / 30.0) * smoothstep(-40.0, -8.0, e) * w.alpha * moving;
-        flow = mix(flow, v, drag * 0.3);
-        vec2 n = edgeNormal(px, w.rect, w.rounding);
-        float rim = exp(-abs(e) / 22.0) * w.alpha;
-        float sizing = abs(n.x) * w.sizeVelocity.x + abs(n.y) * w.sizeVelocity.y;
-        flow += n * sizing * h * rim * 0.5;
-        drive += rim * (clamp((dot(n, w.velocity) + sizing) / 1000.0, -0.5, 0.5) * 0.006 + w.impact * 0.02);
-        inside = max(inside, w.alpha * smoothstep(0.0, -24.0, e));
-    }
-
-    for (int k = impulseCount - 1; k >= 0; k--) {
-        vec4 e = impulses[k];
-        if (e.z > 0.16) break;
-        int kind = impulseKinds[k];
-        float dist = kind == CLOSE ? length(px - e.xy) - 24.0 : impulseDistance(px, k);
-        if (abs(dist) < 48.0) {
-            float s = 0.5 + 0.5 * cos(dist / 48.0 * 3.14159);
-            drive += (kind == CLOSE ? -1.0 : 1.0) * s * e.w * (kind == LAND ? 0.012 : 0.006) * (1.0 - e.z / 0.16);
+        float speed = length(w.velocity);
+        vec2 c = w.rect.xy + w.rect.zw * 0.5;
+        if (speed > 20.0 && w.d > -4.0) {
+            // The water it drags behind it, along where it was in the last 0.25 s.
+            vec2 ab = -w.velocity * 0.25;
+            float t = clamp(dot(px - c, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+            float dd = max(rectDistance(px - ab * t, w.rect, w.rounding), 0.0);
+            float drag = exp(-dd / 40.0) * (1.0 - 0.6 * t) * w.alpha;
+            v += (w.velocity * 0.5 - v) * min(drag * dt * 8.0, 1.0);
+            // Counter-rotating eddies shed off its two trailing corners.
+            vec2 dir = w.velocity / speed;
+            for (int k = 0; k < 4; k++) {
+                vec2 corner = w.rect.xy + w.rect.zw * vec2(float(k & 1), float(k >> 1));
+                vec2 out_ = corner - c;
+                float trailing = max(-dot(normalize(out_), dir), 0.0);
+                vec2 r = px - corner;
+                float dist = length(r);
+                float spin = sign(dir.x * out_.y - dir.y * out_.x);
+                vec2 swirl = vec2(-r.y, r.x) / max(dist, 1.0) * spin * min(speed, 1600.0) * 0.7;
+                v += swirl * trailing * exp(-dist / 80.0) * smoothstep(0.0, 18.0, dist) * dt * 7.0 * w.alpha;
+            }
+        }
+        // A resizing window's moving edges push the water before them.
+        if (dot(abs(w.sizeVelocity), vec2(1.0)) > 20.0 && w.d > -4.0) {
+            vec2 n = edgeNormal(px, w.rect, w.rounding);
+            vec2 moving = w.sizeVelocity * step(0.5, n);
+            v += n * dot(n, moving) * exp(-max(w.d, 0.0) / 34.0) * dt * 6.0;
         }
     }
-    if (voice > 0.005 && focusAlpha > 0.0) {
-        float df = abs(rectDistance(px, focused, 8.0));
-        if (df < 40.0) drive += (1.0 - df / 40.0) * voice * focusAlpha * 0.05 * sin(cycle(0.4) * TAU);
+    // A landing window heaves the water out; a closing one draws it in.
+    for (int k = impulseCount - 1; k >= 0; k--) {
+        vec4 e = impulses[k];
+        if (e.z > 0.4) break;
+        int kind = impulseKinds[k];
+        if (kind != LAND && kind != CLOSE && kind != OPEN) continue;
+        float d = max(impulseDistance(px, k), 0.0);
+        vec4 r = impulseRect(k);
+        vec2 n = normalize(px - r.xy - r.zw * 0.5 + 1e-3);
+        float pulse = exp(-e.z * 10.0) * e.w;
+        float sgn = kind == CLOSE ? -0.6 : (kind == OPEN ? 0.5 : 1.0);
+        v += n * sgn * 4800.0 * pulse * exp(-d / 130.0) * dt;
+    }
+    // The water goes a third of the way the air does, and sloshes back.
+    push += v * dt * 0.32;
+    push *= 1.0 - dt / 1.5;
+    v /= max(1.0, length(v) / 1600.0);
+    push /= max(1.0, length(push) / 24.0);
+    return vec4(v, push);
+}
+
+// The field at px, its quarter-res texels smoothed into each other.
+vec4 fieldSmooth(vec2 px) {
+    if (fieldSize.x <= 0.0) return vec4(0.0);
+    return 0.25 * (fieldOffset(px, vec2(0.6, 0.6)) + fieldOffset(px, vec2(-0.6, 0.6))
+                 + fieldOffset(px, vec2(0.6, -0.6)) + fieldOffset(px, vec2(-0.6, -0.6)));
+}
+
+// What kind of place q is, from the print read broad: x sea (Prussian blue,
+// or white foam low down), y sky (warm parchment), z still (the grey hollow
+// and the mountain in it); and the way the waves run there, a unit vector
+// facing right.
+vec3 place(vec2 q, out vec2 flow) {
+    float lod = broad(80.0);
+    vec3 b = printLod(q, lod);
+    vec3 wide = printLod(q, lod + 1.5);
+    float y = dot(b, LUMA);
+    float wsat = max(wide.r, max(wide.g, wide.b)) - min(wide.r, min(wide.g, wide.b));
+    float low = smoothstep(0.42, 0.7, q.y / resolution.y);
+    float blue = smoothstep(-0.04, 0.08, b.b - b.r);
+    float foam = smoothstep(0.6, 0.8, y) * low;
+    float still = (1.0 - smoothstep(0.04, 0.1, wsat)) * (1.0 - smoothstep(0.45, 0.62, dot(wide, LUMA)));
+    float sea = max(blue, foam) * (1.0 - still);
+    float sky = smoothstep(0.05, 0.14, b.r - b.b) * (1.0 - sea);
+
+    // Along the edges, from the slope of the print's light read broader
+    // still, signed to face right; where the edges stand upright the sea's
+    // own swell (east, a little up) takes over, so the sign never flips.
+    const float H = 140.0;
+    float lw = broad(220.0);
+    vec3 c0 = printLod(q - vec2(H, 0.0), lw), c1 = printLod(q + vec2(H, 0.0), lw);
+    vec3 c2 = printLod(q - vec2(0.0, H), lw), c3 = printLod(q + vec2(0.0, H), lw);
+    vec2 g = vec2(dot(c1 - c0, LUMA), dot(c3 - c2, LUMA));
+    vec2 T = normalize(vec2(-g.y, g.x) + vec2(1e-6, 0.0));
+    T *= T.x < 0.0 ? -1.0 : 1.0;
+    float lean = smoothstep(0.3, 0.7, T.x) * smoothstep(0.02, 0.1, length(g));
+    flow = normalize(mix(vec2(0.94, -0.34), T, lean));
+    return vec3(sea, sky, still);
+}
+
+// The orbital swell at q: each patch of sea turns a slow circle 1 to 5 px
+// wide along its flow, the swells rolling east every 10 s, gathering in sets.
+vec2 swellAt(vec2 q, vec2 flow, out float phase) {
+    vec2 N = vec2(-flow.y, flow.x);
+    float set = noise(q * 0.0017 + orbit(60.0, 0.7));
+    phase = dot(q, flow) * (TAU / 420.0) + dot(q, N) * (TAU / 1900.0) - cycle(10.0) * TAU + noise(q * 0.0022) * 4.0;
+    float a = 1.0 + 3.6 * set * set;
+    float chop = sin(dot(q, vec2(0.021, 0.013)) - cycle(6.0) * TAU * 2.0 + set * 5.0);
+    return a * (flow * cos(phase) + N * 0.55 * sin(phase)) + flow * 0.6 * chop;
+}
+
+// What happened lately, answered at px: light, the tidal swell it sends
+// (how far it bends the water, and the glint along its front).
+vec3 answers(vec2 px, out vec2 heave, out float front) {
+    vec3 light = vec3(0.0);
+    heave = vec2(0.0);
+    front = 0.0;
+    for (int k = impulseCount - 1; k >= 0; k--) {
+        vec4 e = impulses[k];
+        int kind = impulseKinds[k];
+        float age = e.z;
+        if (age > 2.6) break;
+        if (kind == CLOSE) {
+            if (age < 1.4) light += IVORY * glowLine(closingFront(px, e), 1.5) * 0.35 * swell(age, 0.1, 1.2);
+            continue;
+        }
+        float d = impulseDistance(px, k);
+        if (d < 0.0) continue;
+        if (kind == LAND) {
+            // A ring of swell rolling out at 520 px a second, widening.
+            float x = (d - age * 520.0) / (60.0 + age * 70.0);
+            float fade = (1.0 - smoothstep(0.5, 2.6, age)) * e.w;
+            vec4 r = impulseRect(k);
+            vec2 n = normalize(px - r.xy - r.zw * 0.5 + 1e-3);
+            heave += n * (-2.0 * x * exp(-x * x)) * 9.0 * fade;
+            front += exp(-x * x) * fade;
+        } else if (age > 1.4) {
+            continue;
+        } else if (kind == OPEN) {
+            light += LEAF * glowLine(openingFront(d, min(age, 0.7)), 1.5) * 0.5 * swell(age, 0.1, 0.7);
+        } else if (kind == FOCUS) {
+            light += LEAF * 0.4 * focusWarmth(d, e);
+        }
+    }
+    return light;
+}
+
+// Spray off the crests: motes 1 to 2 px across in 26 px cells, each lifting
+// from a cell that sits on a bright crest and drifting off down and east over
+// its 6 s life, two staggered layers so some are always being born.
+float spray(vec2 q) {
+    float sum = 0.0;
+    for (int l = 0; l < 2; l++) {
+        float u = fract(cycle(6.0) + 0.5 * float(l));
+        vec2 drift = vec2(34.0, 16.0) * u * 6.0;
+        vec2 p = q - drift - vec2(float(l) * 13.0, float(l) * 7.0);
+        vec2 cell = floor(p / 26.0);
+        float seed = hash(cell + float(l) * 17.0);
+        if (seed < 0.7) continue;
+        vec2 at = (cell + 0.2 + 0.6 * vec2(hash(cell + 3.1), hash(cell + 7.7))) * 26.0;
+        vec2 born = at + vec2(float(l) * 13.0, float(l) * 7.0);
+        vec3 there = printLod(born, broad(6.0)), round_ = printLod(born, broad(24.0));
+        float crest = smoothstep(0.55, 0.78, dot(there, LUMA)) * smoothstep(-0.07, 0.0, round_.b - round_.r);
+        vec2 wobble = vec2(sin(u * TAU * 1.5 + seed * 30.0), cos(u * TAU + seed * 20.0)) * 4.0;
+        float r = 0.6 + 0.9 * fract(seed * 13.7);
+        float dot_ = 1.0 - smoothstep(r - 0.5, r + 0.6, length(p - at - wobble));
+        sum += dot_ * crest * sin(u * 3.14159) * (0.55 + 0.45 * fract(seed * 5.3));
+    }
+    return sum;
+}
+
+// The print brought alive at px with nothing in front of it, and how much
+// its water has been stirred.
+vec3 living(vec2 px, vec2 dx, vec2 dy, float calm, vec2 heave, float front, out float stirred) {
+    vec4 f = fieldSmooth(px);
+    stirred = smoothstep(1.0, 12.0, length(f.ba)) + smoothstep(60.0, 700.0, length(f.rg));
+    vec2 q0 = inset(px);
+
+    vec2 flow;
+    vec3 kind = place(q0, flow);
+    float wet = kind.x;
+    // The water takes the whole push, the air above a fifth, the still
+    // hollow and mountain almost none.
+    vec2 pushed = f.ba * mix(mix(0.2, 1.0, wet), 0.05, kind.z) + heave * wet;
+
+    // Frosted, or still under the glass, it is the plain print, pushed.
+    if (spread > 0.0) {
+        float lod = log2(max(spread * max(wallpaperSize.x / resolution.x, wallpaperSize.y / resolution.y), 1.0));
+        return printLod(q0 - pushed, lod);
+    }
+    if (calm <= 0.0) return printAt(q0 - pushed, dx, dy);
+
+    float phase;
+    vec2 roll = swellAt(q0, flow, phase) * wet;
+    vec2 drift = kind.y * vec2(3.0 * sin(cycle(60.0) * TAU + q0.y * 0.003) + 1.2 * (noise(q0 * 0.004 + orbit(30.0, 0.5)) - 0.5),
+                               0.8 * sin(cycle(20.0) * TAU + q0.x * 0.002));
+    vec2 q = q0 + (roll + drift) * calm - pushed;
+
+    // The print itself, crisp, only moved.
+    vec3 col = printAt(q, dx, dy);
+    float l0 = dot(col, LUMA);
+
+    // The swell's light: faces turning toward the sky a touch brighter.
+    col *= 1.0 + 0.035 * wet * sin(phase) * calm;
+
+    // Foam: the white of the print on the sea.
+    float foam = smoothstep(0.6, 0.85, l0) * wet;
+    // A quiet paper-gold sheen gliding east over the foam every 20 s.
+    float band = 0.5 + 0.5 * sin(dot(q0, vec2(0.0042, 0.0016)) - cycle(20.0) * TAU + noise(q0 * 0.003) * 2.5);
+    band = band * band * band * band;
+    float gold = foam * (band * 0.8 + 1.6 * front + 1.2 * stirred) * calm;
+    col *= 1.0 + vec3(0.07, 0.035, -0.07) * gold;
+
+    // The washi's fibre in the sky, a slow light crossing it.
+    if (kind.y > 0.01) {
+        float fibre = noise(q * vec2(0.018, 0.22)) * 0.6 + noise(q * vec2(0.05, 0.6) + 4.0) * 0.4;
+        float sweep = 0.5 + 0.5 * sin(dot(q0, vec2(0.0024, 0.0011)) - cycle(30.0) * TAU);
+        col *= 1.0 + kind.y * calm * (fibre - 0.5) * (0.018 + 0.03 * sweep * sweep);
     }
 
-    height = clamp(mix(height + drive, height * 0.7, inside * 0.85), -1.4, 1.4);
-    return vec4(height, c.r, clamp(flow, vec2(-3.0), vec2(3.0)));
-}
+    // Spray lifting off the crests, more of it where the water is stirred.
+    float s = spray(q0) * calm * (1.0 - kind.z * 0.7);
+    col = mix(col, SPRAY, clamp(s * (0.55 + 0.6 * stirred + 0.6 * front), 0.0, 0.9));
 
-// The basin's own swells at b (screen heights): their slope. Two long swells
-// from the north-west, bent by a slow noise so their crests never run
-// straight, under wind ripples.
-vec2 swells(vec2 b) {
-    float bend = noised(b * 0.9 + orbit(720.0, 0.6)).x;
-    vec2 d1 = vec2(0.83, 0.56), d2 = vec2(0.42, 0.91);
-    float p1 = dot(d1, b) * (TAU / 0.62) - cycle(20.0) * TAU + bend * 2.6;
-    float p2 = dot(d2, b) * (TAU / 0.41) - cycle(15.0) * TAU + bend * 1.8;
-    vec2 slope = d1 * cos(p1) * 0.018 + d2 * cos(p2) * 0.012;
-    // Wind ripples: short crests fanned round the wind, only in the patches
-    // gusts touch (glassy calm between), their phase bent so no crest runs
-    // straight.
-    float breeze = noised(b * 2.6 - orbit(600.0, 1.5) + 4.0).x;
-    float gust = 0.12 + 1.5 * smoothstep(0.3, 0.85, breeze);
-    float warp = (breeze + bend) * 0.9 + noised(b * 5.0 + orbit(360.0, 2.0) + 9.0).x * 0.6;
-    const vec4 R[6] = vec4[6](vec4(-0.30, 0.090, 10.0, 0.020), vec4(0.28, 0.066, 8.0, 0.018), vec4(-0.08, 0.049, 6.0, 0.016),
-                              vec4(0.45, 0.037, 5.0, 0.013), vec4(-0.50, 0.028, 4.0, 0.011), vec4(0.12, 0.021, 3.0, 0.009));
-    for (int n = 0; n < 6; n++) {
-        float a = 0.6 + R[n].x;
-        vec2 dir = vec2(cos(a), sin(a));
-        float ph = dot(dir, b) * (TAU / R[n].y) - cycle(R[n].z) * TAU + warp * (1.0 + 0.5 * float(n));
-        slope += dir * cos(ph) * R[n].w * gust;
+    // Gold leaf shed off a moving window, flecks a pixel or two wide.
+    if (stirred > 0.02) {
+        vec2 c = floor(px / 7.0);
+        float h = hash(c + floor(time * 8.0) * 0.013);
+        vec2 at = (c + 0.15 + 0.7 * vec2(hash(c + 5.3), hash(c + 9.1))) * 7.0;
+        float fleck = step(0.9, h) * (1.0 - smoothstep(0.5, 1.4, length(px - at)));
+        col = mix(col, mix(LEAF, IVORY, foam), clamp(fleck * stirred * (0.4 + 0.6 * wet), 0.0, 0.8) * calm);
     }
-    return slope;
-}
-
-// The ink at b: suminagashi rings, sumi and Prussian blue, in plumes the
-// currents have drawn out. x the plume, y the ring's ink, z how sumi-dark it
-// is, w the plume's misty heart; `carried` is how far the currents moved the
-// point, so the leaf rides with the ink.
-vec4 ink(vec2 b, vec2 stir, float fine, out vec2 carried) {
-    // Two passes of curl currents, broad then fine, each drifting round its
-    // own slow orbit: rings dropped on the water are drawn out into
-    // filaments and folded where the currents shear.
-    vec2 q = b * 1.4 + stir;
-    vec3 c = noised(q * 0.8 + orbit(900.0, 1.4) + 11.0);
-    float broad = c.x;
-    q += vec2(c.z, -c.y) * 0.42;
-    c = noised(q * 1.7 - orbit(600.0, 1.1) + 3.7);
-    q += vec2(c.z, -c.y) * 0.17;
-    carried = q - b * 1.4;
-
-    // Suminagashi: concentric rings round three drops, pressed together
-    // where their rings meet, each ring's width set by how the drop spread.
-    vec2 d1 = q - vec2(-0.55, -0.20) - orbit(3600.0, 0.3), d2 = q - vec2(0.75, 0.35), d3 = q - vec2(0.10, 0.62);
-    float s = -log(exp(-6.0 * length(d1)) + exp(-6.0 * length(d2)) + exp(-6.0 * length(d3))) / 6.0;
-    vec3 jitter = noised(q * 2.3 + 5.0);
-    float ring = pow(max(s, 0.0), 0.75) * 24.0 + jitter.x * 1.4;
-    float edge = 0.5 + 0.22 * (c.x - 0.5);
-    float band = smoothstep(edge - 0.28, edge + 0.28, 0.5 + 0.5 * cos(ring * TAU));
-    // Where the currents stretch a ring it thins and pales, as ink does.
-    band *= (1.0 - 0.7 * smoothstep(0.03, 0.12, fwidth(ring))) * (0.35 + 0.9 * jitter.x);
-    float tone = 0.5 + 0.5 * cos(ring * TAU * 0.5 + jitter.x * 2.0);
-    float plume = noised(q * 0.75 + 7.0).x * 0.65 + broad * 0.35;
-    return vec4(smoothstep(0.3, 0.75, plume), mix(0.45, band, fine), mix(0.5, tone, fine), smoothstep(0.6, 0.85, plume));
-}
-
-// The sky the water mirrors along r: indigo dark overhead, a little lighter
-// toward the horizon, the moon's halo round LIGHT.
-vec3 sky(vec3 r) {
-    vec3 c = mix(INK_BLUE * 0.75, ABYSS, smoothstep(0.1, 0.9, r.z));
-    float m = max(dot(r, LIGHT), 0.0);
-    return c + mix(PARCH, MIST, 0.4) * (exp((m - 1.0) * 30.0) * 0.35 + exp((m - 1.0) * 6.0) * 0.04);
+    return col;
 }
 
 vec4 backdrop(vec2 px) {
+    // How much of the print a screen pixel covers, taken before any branch.
+    vec2 dx = dFdx(inset(px)), dy = dFdy(inset(px));
     Seen seen = UNSEEN;
     float shadow = 0.0, focusRounding = 0.0;
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
+        shadow = max(shadow, windowShadow(px, w, vec2(0.35, 1.0), 12.0 + 22.0 * w.lift, 20.0 + 26.0 * w.lift));
         if (w.i == focusedIndex) focusRounding = w.rounding;
-        float elev = clamp(w.lift - w.impact * 0.25, 0.0, 1.2);
-        shadow = max(shadow, windowShadow(px, w, -LIGHT.xy, 12.0 + 20.0 * elev, 18.0 + 26.0 * elev));
     }
     float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    float fine = 1.0 - smoothstep(1.0, 4.0, spread);
-    float pixel = max(spread, 1.0);
+    float calm = 1.0 - inside;
 
-    vec2 b = (px - 0.5 * resolution - parallax * 0.2) / resolution.y;
-    vec4 sim = fieldAt(px);
-    float texelB = resolution.x / max(fieldSize.x, 1.0) / resolution.y;
-    vec2 wave = vec2(fieldOffset(px, vec2(1.5, 0.0)).r - fieldOffset(px, vec2(-1.5, 0.0)).r,
-                     fieldOffset(px, vec2(0.0, 1.5)).r - fieldOffset(px, vec2(0.0, -1.5)).r) / (3.0 * texelB);
+    vec2 heave;
+    float front;
+    vec3 light = answers(px, heave, front);
+    float stirred;
+    vec3 col = living(px, dx, dy, calm, heave, front, stirred);
 
-    // The surface: its swells, the waves the windows made and the answers'
-    // rings, as one slope. The windows' waves tilt it by at most a few
-    // degrees, so they move the moonlight without shattering it.
-    wave *= 0.0013;
-    vec2 slope = swells(b) * (1.0 + voice * 0.4) + wave * (0.06 / (0.06 + length(wave)));
-    vec3 shine = vec3(0.0);
-    for (int k = impulseCount - 1; k >= 0; k--) {
-        vec4 e = impulses[k];
-        int kind = impulseKinds[k];
-        if (e.z > 2.4) break;
-        float d = kind == CLOSE ? length(px - e.xy) - 30.0 : impulseDistance(px, k);
-        if (d < -2.0) continue;
-        vec2 out_ = kind == CLOSE ? normalize(px - e.xy + 1e-4) : edgeNormal(px, impulseRect(k), 8.0);
-        if (kind == LAND || kind == CLOSE) {
-            // A damped train of crests: the leading one sharpest, those
-            // behind it fading, all spreading out from the window's edge.
-            float front = max(d, 0.0) - e.z * (kind == LAND ? 280.0 : 220.0);
-            float env = exp(-max(front, 0.0) * max(front, 0.0) / 300.0) * exp(min(front, 0.0) / 110.0)
-                      * (kind == LAND ? e.w * exp(-e.z * 1.2) : swell(e.z, 0.08, 2.0) * 0.6);
-            slope += out_ * env * sin(front / 9.0) * 0.14 * smoothstep(-2.0, 12.0, d);
-            shine += LEAF * env * env * 0.03;
-        } else if (kind == OPEN) {
-            float g = swell(e.z, 0.15, 0.9);
-            shine += MOON * exp(-openingFront(max(d, 0.0), min(e.z, 0.7)) / 18.0) * g * 0.10;
-        } else if (kind == FOCUS) {
-            shine += mix(PARCH, LEAF, 0.5) * focusWarmth(max(d, 0.0), e) * 0.22;
-        }
+    // Sumi-indigo shadows, and the print's edges a little dimmer.
+    vec2 v = px / resolution - 0.5;
+    col *= mix(vec3(1.0), SUMI, shadow * 0.85) * (1.0 - 0.22 * dot(v, v));
+
+    if (focusAlpha > 0.0) {
+        float fd = rectDistance(px, focused, focusRounding);
+        float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.6) : 0.0;
+        light += mix(IVORY, LEAF, 0.5) * exp(-max(fd, 0.0) / 22.0) * step(0.0, fd) * (0.1 + 0.3 * flare + 0.1 * voice) * focusAlpha;
     }
-    vec3 n = normalize(vec3(-slope, 1.0));
-
-    // The ink, seen through the surface: bent by its slope, carried by the
-    // currents the windows left.
-    vec2 current = sim.ba * (resolution.x / max(fieldSize.x, 1.0)) / resolution.y;
-    vec2 carried;
-    vec4 k = ink(b - slope * 0.05, -current * 9.0, fine, carried);
-    float stirred = smoothstep(0.35, 1.8, length(sim.ba));
-
-    float depth = length((b - vec2(0.15, -0.05)) * vec2(0.75, 1.1));
-    vec3 below = mix(SUMI, ABYSS, smoothstep(0.15, 0.85, depth));
-    vec3 inkCol = mix(mix(INK_BLUE, PRUSSIAN, 0.7), ABYSS * 0.7, k.z * 0.75);
-    inkCol = mix(inkCol, mix(PRUSSIAN, MIST, 0.3), k.w * (1.0 - k.z) * 0.4);
-    vec3 under = mix(below, inkCol, k.y * (0.07 + 0.62 * k.x) * (1.0 - 0.45 * smoothstep(0.4, 1.0, depth)));
-    under = mix(under, mix(PRUSSIAN, MIST, 0.25), stirred * 0.12);
-
-    // Moonlight on the surface: the sky by Fresnel, the moon's broad sheen
-    // and its sharp glints where a slope faces it.
-    vec3 p3 = vec3(b, 0.0);
-    vec3 view = normalize(EYE - p3);
-    vec3 half_ = normalize(LIGHT + view);
-    float facing = max(dot(n, view), 0.0);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
-    vec3 r = reflect(-view, n);
-    float nh = max(dot(n, half_), 0.0);
-    float sheen = exp((nh - 1.0) / 0.05) * 0.07 + exp((nh - 1.0) / 0.0014) * 0.06;
-    float glint = exp((nh - 1.0) / 0.00016) * mix(1.0, 0.35, 1.0 - fine);
-    vec3 col = under * (1.0 - fresnel) + sky(r) * fresnel * 3.0;
-    // The rough sheen: every slope turned toward the moon catches a little
-    // of it, so swells and rings read across the whole basin.
-    float rough = max(dot(n, LIGHT) - LIGHT.z, -0.05);
-    col += mix(MIST, MOON, 0.65) * (sheen + rough * 0.6) + MOON * glint * 0.9;
-
-    // Gold leaf, a few flakes a cell, riding where the ink is carried and
-    // gathered by the eddies a window leaves.
-    vec2 lp = (px + carried * resolution.y / 1.4 - current * resolution.y * 4.0) / LEAF_CELL + vec2(60.0, 20.0) * cycle(600.0);
-    vec2 cell = floor(lp);
-    float h0 = hash(cell);
-    float present = 0.006 + 0.16 * k.x * k.y * (1.0 - k.y) * 4.0 * fine + 0.12 * stirred;
-    if (h0 < present && fine > 0.0) {
-        vec2 h1 = vec2(hash(cell + 17.3), hash(cell + 41.9));
-        vec2 at = (fract(lp) - 0.25 - 0.5 * h1) * LEAF_CELL;
-        float a = h0 * 97.0;
-        vec2 local = mat2(cos(a), sin(a), -sin(a), cos(a)) * at;
-        float size = 0.9 + 2.4 * pow(fract(h0 * 53.1), 2.0);
-        float cover = clamp((1.0 - length(local / vec2(size, size * 0.55))) * size * 0.55 / pixel + 0.5, 0.0, 1.0);
-        vec2 tilt = (h1 - 0.5) * 0.7 + 0.12 * vec2(sin(cycle(6.0) * TAU + h0 * 40.0), cos(cycle(8.0) * TAU + h1.x * 40.0));
-        vec3 nf = normalize(vec3(-slope * 1.4 + tilt, 1.0));
-        float flash = exp((max(dot(nf, half_), 0.0) - 1.0) / 0.0009);
-        vec3 leaf = mix(LEAF, PARCH, 0.3) * (0.34 + 0.2 * fract(h0 * 7.0)) + mix(LEAF, MOON, 0.45) * flash * 1.6;
-        col = mix(col, leaf, cover * fine);
-    }
-
-    // Lacquer grain, fine and restrained.
-    float grain = hash(floor(px * 0.85)) - 0.5;
-    col *= 1.0 + grain * 0.035 * fine;
-    col = mix(col, ABYSS * 0.6, smoothstep(0.55, 1.25, length(b * vec2(0.9, 1.35))) * 0.55);
-
-    // The windows: grounded shadows away from the moon, a parchment-gold
-    // breath round the focused one.
-    col = mix(col, ABYSS * 0.5, shadow * 0.5);
-    float fd = focusAlpha > 0.0 ? rectDistance(px, focused, focusRounding) : FAR;
-    if (fd > -1.0 && fd < 60.0) {
-        float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.4) : 0.0;
-        shine += mix(PARCH, LEAF, 0.3) * exp(-max(fd, 0.0) / 16.0) * (0.06 + 0.10 * flare + 0.08 * voice) * focusAlpha;
-    }
-    col += shine * smoothstep(-1.0, 4.0, seen.nearest);
-
-    col = mix(col, underGlass(col), spread > 0.0 ? 1.0 : inside);
+    float below;
+    if (reserved.x > 0.5 && atBar(px, below)) light += IVORY * glowLine(abs(below), 1.0, vec2(0.15, 4.0)) * 0.05;
     if (seen.over >= 0) {
         Window o = window(px, seen.over);
-        float top = exp(-max(px.y - o.rect.y, 0.0) / 80.0);
-        col = mix(col, PARCH, (0.03 * glassStreak(px, o.rect) + 0.02 * top) * o.alpha * inside);
+        light += IVORY * 0.035 * glassStreak(px, o.rect) * o.alpha;
     }
 
-    float below_;
-    if (reserved.x > 0.5 && atBar(px, below_)) {
-        col = mix(col, ABYSS, 0.2 * step(below_, 0.0));
-        col = mix(col, PRUSSIAN, (1.0 - smoothstep(0.3, 1.1, abs(below_))) * 0.35);
-    }
-    return vec4(col, 1.0);
+    col += (1.0 - col) * (1.0 - exp(-light * mix(1.0, 0.6, inside)));
+    return vec4(mix(col, underGlass(col), spread > 0.0 ? 1.0 : inside), 1.0);
 }
 
+// Each window's edge: a shoji's frame of lacquered glass. The print bends
+// dark indigo through its thin side, and a calm paper-gold hairline runs the
+// focused one's edge; the others keep a faint indigo line.
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 16.0) return vec4(0.0);
+    if (d < -2.0 || d > 24.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
     vec2 n = edgeNormal(px, w.rect, w.rounding);
-    float flare = windowFlare(w.i, 0.5);
-    float surge = clamp(abs(w.impact), 0.0, 1.0);
-    vec3 outside = worldAt(px + n * 9.0).rgb;
-    float gleam = max(dot(n, normalize(LIGHT.xy)), 0.0);
-
-    float edge = glassSide(d, 4.0);
-    vec3 bent = mix(outside, INK_BLUE, 0.25);
-    vec3 tint = focus ? mix(MOON, LEAF, 0.25 * (1.0 - gleam)) : mix(HAIRLINE, PRUSSIAN * 1.6, 0.3 * gleam);
-    float line = focus
-        ? (1.0 - smoothstep(0.5, 1.5, abs(d - 0.7))) * 0.95
-        : (1.0 - smoothstep(0.35, 1.1, abs(d - 0.5))) * 0.80;
-    float glint = line * gleam * (0.18 + 0.22 * surge);
-    float halo = focus ? exp(-max(d, 0.0) / 7.0) * step(0.0, d) * (0.12 + 0.16 * flare + 0.12 * w.lift + 0.20 * surge) : surge * exp(-max(d, 0.0) / 7.0) * step(0.0, d) * 0.18;
-
-    float a = clamp(max(max(edge * 0.6, line), halo), 0.0, 1.0);
-    vec3 col = bent * edge * 0.6 * (1.0 - line) + tint * line + MOON * glint + PARCH * halo;
-    return vec4(min(col, vec3(a)), a);
+    float facing = dot(n, normalize(vec2(-0.3, -1.0)));
+    vec3 behind = d < 6.0 ? worldAt(px - n * 7.0).rgb : vec3(0.0);
+    float side = glassSide(d, 4.0);
+    vec3 lacquer = mix(behind, behind * vec3(0.55, 0.62, 0.85), 0.6) * 0.8;
+    vec3 tint = focus ? mix(IVORY, LEAF, 0.35) : mix(INDIGO, IVORY, 0.3);
+    float rim = (1.0 - smoothstep(0.3, 1.1, abs(d - 0.5))) * (focus ? 0.9 : 0.45);
+    float bevel = (1.0 - smoothstep(0.0, 1.4, abs(d + 0.8))) * max(facing, 0.0);
+    float glow = focus ? 0.12 * exp(-max(d, 0.0) / 6.0) * step(0.0, d) : 0.0;
+    vec3 col = lacquer * side + tint * rim + IVORY * bevel * 0.25 + LEAF * glow;
+    float a = clamp(max(max(side * 0.85, rim), bevel * 0.25), 0.0, 1.0);
+    return vec4(col, a);
 }

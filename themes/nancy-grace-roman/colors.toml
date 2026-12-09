@@ -40,12 +40,12 @@ bright_cyan = "#dfeaf0"
 bright_blue = "#c2c4f0"
 bright_magenta = "#ead7e7"
 
-# Luminous frosted glass (film.lua): clear, with a wide frost, so the
-# wallpaper glows through the windows as soft light, never as detail, its
-# light eased just under where muted text holds 4.5:1 (backdrop.frag,
-# CEILING).
-glass = "0.5"
+# Deep cosmic glass: clear, with a wide frost, so the wallpaper glows through
+# as soft light, never as detail, with a faint wash of light across each
+# pane's top (sheen). The glass holds muted text at 4.5:1.
+glass = "0.48"
 frost = "4"
+sheen = "0.45"
 
 # Reaches furthest (contract.glsl, REACH): a moving window stirring the
 # wallpaper behind it, 7 px by exp(-d / 120), under 0.05 px by 590 px.
@@ -63,3 +63,4 @@ label_tracking = "0.02"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+density = "airy"

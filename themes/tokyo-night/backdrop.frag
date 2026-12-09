@@ -1,349 +1,189 @@
 // omarchy-cinema contract 18
-// Tokyo Night: rain on a dark penthouse window at night, seen through a macro
-// lens focused on the glass at f/1.2. The city beyond is only light: storm
-// indigo air, the soft discs of its lights thrown far out of focus (oval, as
-// an anamorphic lens draws them, and pinched into cat's eyes toward the
-// frame's edges), and the wet streets' reflections running down beneath the
-// farthest. On the pane a fine condensation softens them further; beads cling
-// in it, each a lens holding the city small and upside down, dark at its rim,
-// a point of skylight at its shoulder and a caustic glowing low inside, and
-// each clears a little ring of fog around it. Heavy drops wait, then run,
-// wiping clear tracks that slowly fog over again. The persistent field
-// (stepField) holds the water the windows move: they squeegee the pane clear,
-// heap a ridge of water along their leading edge, smear the neon into the wet
-// film, and a dropped window shakes its sill's beads loose.
+// Tokyo Night: the Living Nocturnal-Twilight Lens. Whatever twilight the
+// wallpaper is (the sunset lake, the winding road, the Oma cityscape), it is
+// shown crisp, every silhouette and gradient its own, and brought alive by
+// reading the picture itself: its brightest magenta, coral and cyan breathe
+// with slow atmospheric light and bloom a little, sideways, like a lens; the
+// bright reflective water and wet road low in it shimmer and catch dancing
+// glints; out-of-focus orbs and tiny humid glints of the night's neon drift
+// before it, leaning away from the focused window.
+//
+// The picture is a wet surface the windows move (stepField): a dragged window
+// ripples it and sheds silky cyan-to-magenta neon off its trailing corners; a
+// dropped one sends a liquid-neon shock front out that bends the picture and
+// flares the bright twilight it crosses. Each window is a slab of dark indigo
+// acrylic over a soft indigo shadow, a cyan catchlight at its top left and a
+// magenta one at its bottom right, the focused one in a sapphire-violet aura.
 
+const vec3 NIGHT   = vec3(0.059, 0.067, 0.110); // #0f111c
+const vec3 STORM   = vec3(0.102, 0.106, 0.149); // #1a1b26
 const vec3 BLUE    = vec3(0.478, 0.635, 0.969); // #7aa2f7
 const vec3 VIOLET  = vec3(0.733, 0.604, 0.969); // #bb9af7
 const vec3 CYAN    = vec3(0.490, 0.812, 1.000); // #7dcfff
-const vec3 AMBER   = vec3(1.000, 0.620, 0.392); // #ff9e64
-const vec3 CRIMSON = vec3(0.969, 0.463, 0.557); // #f7768e
-const vec3 TOP     = vec3(0.035, 0.043, 0.071); // #090b12
-const vec3 LOW     = vec3(0.078, 0.094, 0.157); // #141828
-const vec3 SKY     = vec3(0.780, 0.850, 1.000);
-const vec3 WARM    = vec3(1.000, 0.880, 0.760);
-const vec3 NIGHT   = mix(BLUE, VIOLET, 0.3);
+const vec3 PINK    = vec3(0.969, 0.463, 0.557); // #f7768e
+const vec3 PEARL   = vec3(0.900, 0.930, 1.000);
+const vec3 INDIGO  = vec3(0.110, 0.090, 0.260);
 const vec3 LUMA    = vec3(0.2126, 0.7152, 0.0722);
+const vec2 LIGHT   = vec2(-0.7071, -0.7071);
+const vec3 NEON[4] = vec3[](CYAN, BLUE, VIOLET, PINK);
 
-// The world is lit in linear light (each colour squared) and shown again
-// as its square root.
+// The world is lit in linear light (each colour squared) and shown again as
+// its square root, so a point nothing lights shows the picture exactly.
 vec3 lin(vec3 c) { return c * c; }
 
-const float KNEE = 0.03, CEILING = 0.095;
-vec3 underGlass(vec3 c) {
-    vec3 l = c * c, night = NIGHT * NIGHT;
+// The world as the glass reads it, folded under a ceiling in linear light so
+// muted text holds 4.5:1 on the frost, its hue kept and a little richer.
+const float KNEE = 0.03, CEILING = 0.092;
+vec3 underGlass(vec3 l) {
     float y = dot(l, LUMA);
-    l = mix(max(vec3(y) + (l - y) * 1.5, 0.0), night * (y / dot(night, LUMA)), 0.25);
-    y = dot(l, LUMA);
+    l = max(vec3(y) + (l - y) * 1.35, 0.0);
+    y = dot(l, LUMA) + 1e-6;
     float over = max(y - KNEE, 0.0);
     float held = y - over + (CEILING - KNEE) * (1.0 - exp(-over / (CEILING - KNEE)));
-    return sqrt(l * held / max(y, 1e-6));
+    return l * (held / y);
 }
 
-// The city's lights: mostly sapphire, then violet and cyan, distant amber,
-// and now and then crimson.
-vec3 ink(float h) {
-    return h < 0.34 ? BLUE : h < 0.56 ? VIOLET : h < 0.76 ? CYAN : h < 0.93 ? AMBER : CRIMSON;
+float line(float d, float w) {
+    return clamp(1.0 - abs(d) / w, 0.0, 1.0);
+}
+
+// With no wallpaper: midnight indigo rising to a violet-pink neon horizon.
+vec3 midnight(vec2 px) {
+    vec2 uv = px / resolution;
+    float n = noise(px * 0.0018 + orbit(120.0, 0.7)) * 0.6 + noise(px * 0.005 - orbit(60.0, 0.5)) * 0.4;
+    float horizon = exp(-pow((uv.y - 0.62) * 6.0, 2.0));
+    vec3 c = mix(NIGHT, INDIGO, smoothstep(0.0, 0.62, uv.y));
+    c = mix(c, mix(VIOLET, PINK, uv.x), horizon * (0.35 + 0.25 * n));
+    return mix(c, NIGHT * 0.8, smoothstep(0.66, 1.0, uv.y));
+}
+
+bool hasArt() {
+    return wallpaperSize.x > 0.0 && wallpaperSize.y > 0.0;
+}
+
+// The picture at px as wallpaperAt() places it, at mip `lod`, in sRGB.
+vec3 artLod(vec2 px, float lod) {
+    if (!hasArt()) return midnight(px);
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    vec2 drawn = wallpaperSize * scale;
+    vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
+    return textureLod(wallpaper, clamp(uv, vec2(0.001), vec2(0.999)), lod).rgb;
+}
+
+vec3 artAt(vec2 px) {
+    return hasArt() ? wallpaperAt(px) : midnight(px);
+}
+
+// The mip the picture is broad at for a span of `px` screen pixels.
+float lodFor(float px) {
+    float s = hasArt() ? max(wallpaperSize.x / resolution.x, wallpaperSize.y / resolution.y) : 1.0;
+    return log2(max(px * s, 1.0));
+}
+
+// Where the picture is read for px: zoomed 1.5% so it can lean, breathing
+// 0.3% every 30 s, leaning away from the focused window by `depth`.
+vec2 lean(float depth) {
+    vec2 c = resolution * 0.5;
+    return (c - focused.xy - focused.zw * 0.5) * 0.006 * depth * focusAlpha;
+}
+
+vec2 recessed(vec2 px) {
+    vec2 c = resolution * 0.5;
+    float zoom = 1.015 + 0.003 * sin(cycle(30.0) * TAU);
+    return c + (px - c) / zoom + lean(1.0);
+}
+
+// How neon a colour of the picture is (sRGB): bright and saturated magenta,
+// coral or cyan light, not its white sun core nor its dark silhouettes.
+float neonOf(vec3 c) {
+    float y = dot(c, LUMA);
+    float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    return smoothstep(0.32, 0.62, y) * smoothstep(0.12, 0.38, sat);
 }
 
 // ---------------------------------------------------------------------------
-// The water on the pane (RGBA16F at a quarter of the screen's size):
-//   r  water: a film holds, the rest runs down a texel at a time
-//   g  neon smeared into the wet film by moving windows
-//   b  its hue, carried with it
-//   a  wiped: glass a window swept clear, fogging over again in about 8 s
+// The wet surface (RGBA16F, a quarter of the screen's size):
+//   r  ripple height, g its velocity: a damped wave the windows push and ring
+//   b  neon a moving window sheds onto it, fading over about 2 s
+//   a  how hot it was laid, 0 a slow drag's magenta to 1 a fling's cyan;
+//      from -1 down (-1 - heat) where glass covered the surface last frame
+// Neon is laid only where a window's trailing edge has just uncovered the
+// surface, so it follows where the glass truly went: a window that has not
+// moved yet lays none, and a fast one lays a strip as wide as its stride.
+
+float heatOf(float a) {
+    return a < 0.0 ? clamp(-a - 1.0, 0.0, 1.0) : a;
+}
+
 vec4 stepField(vec2 px) {
-    float s = resolution.y / 1080.0;
     vec4 here = fieldAt(px);
-    float meander = (noise(px * 0.05 / s) - 0.5) * 0.9;
-    vec4 above = fieldOffset(px, vec2(meander, -1.0));
-
-    const float HOLD = 0.03, SLIDE = 0.92;
-    float water = min(here.r, HOLD) * exp(-dt / 6.0)
-                + max(here.r - HOLD, 0.0) * (1.0 - SLIDE)
-                + max(above.r - HOLD, 0.0) * SLIDE * 0.996;
-    float smear = here.g * exp(-dt / 3.5);
-    float hue = here.b;
-    float wiped = here.a * exp(-dt / 2.7);
-
-    float breakup = noise(px * vec2(0.07, 0.03) / s);
+    vec4 l = fieldOffset(px, vec2(-1.0, 0.0)), r = fieldOffset(px, vec2(1.0, 0.0));
+    vec4 u = fieldOffset(px, vec2(0.0, -1.0)), d = fieldOffset(px, vec2(0.0, 1.0));
+    float h = min(dt, 1.0 / 60.0);
+    bool was = here.a < -0.5, covered = false;
+    float push = 0.0, laid = 0.0, way = 0.0;
+    // The surface turns round each ripple (the curl of its height), in px a
+    // second, and a moving window draws the surface just behind it after it.
+    vec2 flow = vec2(d.r - u.r, l.r - r.r) * 600.0;
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
-        float d = edgeDistance(w);
-        if (d > 40.0 * s) continue;
-        vec2 move = w.velocity + w.sizeVelocity;
-        float motion = min(length(move) / 700.0, 1.0) * w.alpha;
-        if (motion > 0.02) {
-            // A squeegee: the pane under it wiped clear of fog and beads,
-            // the water it meets heaped into a ridge on its leading edge and
-            // left in drips off its trailing one.
-            float under = 1.0 - smoothstep(-4.0, 2.0, d);
-            wiped = max(wiped, under * min(motion * 3.0, 1.0));
-            water *= 1.0 - under * min(motion * 3.0, 1.0);
-            vec2 n = edgeNormal(px, w.rect, w.rounding);
-            float lead = dot(n, move / max(length(move), 1e-3));
-            float rim = exp(-abs(d - 5.0 * s) / (4.0 * s)) * step(0.0, d);
-            water = max(water, rim * motion * (smoothstep(0.25, 0.75, breakup) * 0.5 * max(lead, 0.0) + 0.4 * step(0.8, breakup) * max(-lead, 0.0)));
-            vec2 dir = move / max(length(move), 1e-3);
-            float streak = noise(vec2(dot(px, vec2(-dir.y, dir.x)) / (14.0 * s), dot(px, dir) / (220.0 * s)));
-            float k = under * motion * smoothstep(0.45, 0.9, streak) * 0.007;
-            float h = fract(hash(vec2(float(w.i), 9.1)) + streak * 0.6);
-            hue = (smear * hue + k * h) / max(smear + k, 1e-4);
-            smear = min(smear + k, 1.0);
-        }
-        if (abs(w.impact) > 0.05) {
-            // A dropped window shakes the beads off its sill.
-            float sill = w.rect.y + w.rect.w;
-            float spacing = 29.0 * s;
-            float b = floor(px.x / spacing);
-            float hb = hash(vec2(b, float(w.i) + 0.5));
-            vec2 at = vec2((b + 0.3 + 0.4 * hb) * spacing, sill + (5.0 + 30.0 * fract(hb * 7.0)) * s);
-            if (hb > 0.4 && px.x > w.rect.x && px.x < w.rect.x + w.rect.z) {
-                float r = (3.5 + 3.0 * fract(hb * 13.0)) * s;
-                water = max(water, min(abs(w.impact) * 1.6, 1.2) * w.alpha * (1.0 - smoothstep(r * 0.3, r, length(px - at))));
+        float edge = edgeDistance(w);
+        if (edge < -24.0 || edge > 90.0) continue;
+        covered = covered || (edge < 0.0 && w.alpha > 0.5);
+        float band = clamp(1.0 - abs(edge - 6.0) / 30.0, 0.0, 1.0) * w.alpha;
+        float shed = smoothstep(-2.0, 6.0, edge) * exp(-edge / 22.0) * w.alpha;
+        float speed = length(w.velocity);
+        if (speed > 20.0) {
+            vec2 dir = w.velocity / speed, side = vec2(-dir.y, dir.x);
+            float k = smoothstep(20.0, 1400.0, speed);
+            float lead = dot(edgeNormal(px, w.rect, w.rounding), dir);
+            float trail = max(-lead, 0.0);
+            push += lead * k * band * 40.0;
+            flow += w.velocity * 0.6 * shed * trail;
+            if (was && edge >= 0.0) {
+                // Off the trailing bevel, most from its two corners, where
+                // the surface parts round the slab into a pair of streaks.
+                float along = dot(px, dir);
+                float fibre = noise(vec2(dot(px, side) * 0.035, along * 0.004 + time * 0.3));
+                float across = abs(dot(px - w.rect.xy - 0.5 * w.rect.zw, side)) / (0.5 * dot(abs(side), w.rect.zw))
+                             - 0.94 + 0.07 * sin(along * 0.011 + time * 1.7);
+                float lay = (0.3 + 0.7 * k) * trail * trail * (0.025 + 1.2 * exp(-across * across * 60.0)) * (0.5 + fibre) * w.alpha;
+                laid = max(laid, lay);
+                way = k;
             }
         }
-    }
-    return vec4(clamp(water, 0.0, 2.0), clamp(smear, 0.0, 1.0), clamp(hue, 0.0, 1.0), clamp(wiped, 0.0, 1.0));
-}
-
-// ---------------------------------------------------------------------------
-// The city beyond, as light, in linear light. `fog` (0 to 1) is how much of
-// the pane's condensation it is seen through, which spreads every disc.
-
-// Where the city's lights and lit towers stand, drawn once: for each light
-// where it stands across (x) and up (y), its size (z) and its phase (w); how
-// it sways, as the cosine and sine of its phase and of its second phase; and
-// for each tower where it stands, how wide and which colour.
-const vec4 LIGHT[32] = vec4[32](
-    vec4(0.7057, 0.0313, 0.4187, 0.8933), vec4(0.3604, 0.7831, 0.2115, 0.2629),
-    vec4(0.3369, 0.3723, 0.1384, 0.5083), vec4(0.7017, 0.4334, 0.9609, 0.1211),
-    vec4(0.5767, 0.8480, 0.4927, 0.6848), vec4(0.8623, 0.2480, 0.2988, 0.2158),
-    vec4(0.4390, 0.5440, 0.2162, 0.0886), vec4(0.7654, 0.7938, 0.6676, 0.0750),
-    vec4(0.6831, 0.2676, 0.6240, 0.2119), vec4(0.8099, 0.3131, 0.1267, 0.6910),
-    vec4(0.1470, 0.1338, 0.2087, 0.6672), vec4(0.4067, 0.1580, 0.8235, 0.1089),
-    vec4(0.1549, 0.9085, 0.8837, 0.2606), vec4(0.9819, 0.6608, 0.9739, 0.7004),
-    vec4(0.0391, 0.9229, 0.9036, 0.9131), vec4(0.2601, 0.2310, 0.3721, 0.5887),
-    vec4(0.6528, 0.9907, 0.5463, 0.5681), vec4(0.5840, 0.5681, 0.8674, 0.6284),
-    vec4(0.6492, 0.0355, 0.3156, 0.2100), vec4(0.1641, 0.1279, 0.9303, 0.2742),
-    vec4(0.3218, 0.8484, 0.4053, 0.5576), vec4(0.2766, 0.8148, 0.2698, 0.0574),
-    vec4(0.5198, 0.0769, 0.1307, 0.8235), vec4(0.6812, 0.2427, 0.1282, 0.0845),
-    vec4(0.6774, 0.3344, 0.9690, 0.6764), vec4(0.7249, 0.8424, 0.1517, 0.2207),
-    vec4(0.9678, 0.5312, 0.7480, 0.5366), vec4(0.8557, 0.5986, 0.4172, 0.0715),
-    vec4(0.7837, 0.4283, 0.9983, 0.4702), vec4(0.1851, 0.7175, 0.2710, 0.9180),
-    vec4(0.8159, 0.6122, 0.6192, 0.2471), vec4(0.2751, 0.8846, 0.6553, 0.1726));
-const vec3 TOWERS[6] = vec3[6](vec3(0.1940, 0.0075, 0.6191), vec3(0.0397, 0.2811, 0.7503), vec3(0.6882, 0.9941, 0.1193), vec3(0.6042, 0.0130, 0.6794), vec3(0.8754, 0.6320, 0.3794), vec3(0.1228, 0.8721, 0.4751));
-const vec4 SWAY[32] = vec4[32](
-    vec4(0.7836, -0.6213, -0.2676, 0.9635), vec4(-0.0812, 0.9967, -0.9759, 0.2184),
-    vec4(-0.9986, -0.0521, -0.6351, -0.7725), vec4(0.7242, 0.6895, 0.9706, 0.2407),
-    vec4(-0.3982, -0.9173, 0.5606, 0.8281), vec4(0.2131, 0.9770, -1.0000, -0.0074),
-    vec4(0.8489, 0.5285, -0.2796, 0.9601), vec4(0.8911, 0.4537, -0.2337, -0.9723),
-    vec4(0.2370, 0.9715, 0.3553, -0.9347), vec4(-0.3620, -0.9322, 0.3798, -0.9251),
-    vec4(-0.4969, -0.8678, 0.6687, -0.7436), vec4(0.7750, 0.6320, 0.7911, -0.6116),
-    vec4(-0.0667, 0.9978, 0.7922, 0.6102), vec4(-0.3064, -0.9519, -0.6826, -0.7308),
-    vec4(0.8546, -0.5194, 0.1622, -0.9868), vec4(-0.8485, -0.5292, 0.9390, -0.3440),
-    vec4(-0.9098, -0.4150, 0.8451, 0.5346), vec4(-0.6918, -0.7221, -0.9633, 0.2684),
-    vec4(0.2489, 0.9685, -0.9975, -0.0712), vec4(-0.1513, 0.9885, 0.5223, 0.8528),
-    vec4(-0.9352, -0.3542, 0.9401, -0.3410), vec4(0.9357, 0.3527, -0.3974, 0.9176),
-    vec4(0.4455, -0.8953, 0.9478, -0.3190), vec4(0.8624, 0.5062, 0.2677, 0.9635),
-    vec4(-0.4462, -0.8949, -0.8026, -0.5965), vec4(0.1830, 0.9831, -0.6641, 0.7476),
-    vec4(-0.9736, -0.2281, -0.0060, 1.0000), vec4(0.9007, 0.4345, -0.9822, 0.1876),
-    vec4(-0.9825, 0.1861, -0.8867, 0.4623), vec4(0.8701, -0.4929, 0.4442, 0.8959),
-    vec4(0.0184, 0.9998, 0.5271, -0.8498), vec4(0.4673, 0.8841, 0.2991, -0.9542));
-
-// The storm air: indigo darkening upward, the city's glow hanging at eye
-// level, and broad soft columns where distant towers stand lit.
-vec3 air(vec2 p, float s) {
-    float v = p.y / resolution.y;
-    vec3 c = mix(lin(TOP), lin(LOW), smoothstep(0.02, 0.9, v)) * 0.85;
-    float drift = noise(p / (520.0 * s) + orbit(120.0, 0.7));
-    float glow = exp(-pow((v - 0.6) / 0.24, 2.0));
-    c += lin(mix(BLUE, VIOLET, drift)) * glow * (0.006 + 0.010 * drift);
-    float rise = 1.0 - smoothstep(0.75, 1.05, v);
-    for (int i = 0; i < 6; i++) {
-        vec3 h = TOWERS[i];
-        float x = (0.06 + 0.88 * h.x) * resolution.x + parallax.x * 0.04;
-        float w = (40.0 + 90.0 * h.y) * s;
-        c += lin(ink(h.z)) * exp(-pow((p.x - x) / w, 2.0)) * smoothstep(0.25 + 0.15 * h.z, 0.6, v) * rise * (0.003 + 0.004 * h.y);
-    }
-    return c;
-}
-
-// The lights, far (0), mid (1) and near (2): each a disc of the aperture,
-// oval, its edge soft and fringed in colour, a little brighter toward its rim
-// and warm at its heart, pinched toward the frame's edges; the far ones
-// over wet streets that throw their light down in columns. Each sways on its
-// layer's cycle, offset by its own phase.
-vec3 lights(vec2 p, float fog, float s) {
-    vec3 sum = vec3(0.0);
-    vec2 mid = 0.5 * resolution;
-    float diag = length(mid);
-    vec3 turn = vec3(cycle(120.0), cycle(90.0), cycle(60.0)) * TAU;
-    vec3 sn = sin(turn), cs = cos(turn);
-    float ripple = cycle(6.0) * TAU;
-    for (int i = 0; i < 32; i++) {
-        vec4 h = LIGHT[i], w = SWAY[i];
-        int layer = i < 15 ? 0 : i < 26 ? 1 : 2;
-        float r = (layer == 0 ? 11.0 + 13.0 * h.z : layer == 1 ? 30.0 + 26.0 * h.z : 78.0 + 60.0 * h.z) * s;
-        vec2 band = layer == 0 ? vec2(0.48, 0.22) : layer == 1 ? vec2(0.32, 0.52) : vec2(0.10, 0.80);
-        float sa = sn[layer], ca = cs[layer];
-        vec2 c = vec2(-0.04 + 1.08 * h.x, band.x + band.y * h.y) * resolution
-               + parallax * (layer == 0 ? 0.05 : layer == 1 ? 0.12 : 0.24)
-               + vec2(sa * w.x + ca * w.y, sa * w.z + ca * w.w) * (5.0 + 9.0 * float(layer)) * s;
-        vec2 d = p - c;
-        float soft = r * 0.08 + 0.8 + fog * 11.0 * s;
-        float reach = r * 1.9 + soft + 2.0;
-        bool disc = abs(d.x) < reach && abs(d.y) < reach * 1.3;
-        float wide = r * 0.8 + fog * 16.0 * s;
-        bool street = layer == 0 && d.y > -r && abs(d.x) < 3.0 * wide;
-        if (!disc && !street) continue;
-
-        float hue = fract(h.w * 7.31 + h.z);
-        vec3 tint = lin(ink(layer == 0 ? hue : hue * 0.76));
-        float amp = pow(15.0 * s / r, 1.15) * (0.30 + 0.70 * h.y * h.w + 0.25 * h.x) * (layer == 2 ? 0.55 : 1.0);
-        amp *= 0.86 + 0.14 * sin((cycle(layer == 0 ? 8.0 : 12.0) + h.x) * TAU);
-        if (street) {
-            float run = smoothstep(-r, 2.0 * r, d.y) * exp(-max(d.y, 0.0) / ((0.12 + 0.16 * h.y) * resolution.y));
-            sum += tint * exp(-pow(d.x / wide, 2.0)) * run * (0.75 + 0.25 * sin(p.y / (19.0 * s) + h.w * 40.0 - ripple)) * amp * 0.08;
+        // A resizing window's moving edges push the surface before them.
+        if (dot(abs(w.sizeVelocity), vec2(1.0)) > 20.0) {
+            vec2 n = edgeNormal(px, w.rect, w.rounding);
+            push += dot(n, w.sizeVelocity * step(0.5, n)) * band * 0.04;
         }
-        if (!disc) continue;
-        d.y *= 0.78;
-        vec2 d2 = d + (c - mid) / diag * r * 0.85;
-        float l = max(length(d), length(d2));
-        float fringe = r * 0.012 + 0.2;
-        vec3 cover = 1.0 - smoothstep(vec3(r - soft + fringe, r - soft, r - soft - fringe), vec3(r + soft + fringe, r + soft, r + soft - fringe), vec3(l));
-        float x = length(d) / r;
-        float body = 0.86 + 0.22 * smoothstep(0.55, 0.98, x);
-        vec3 heart = mix(tint, lin(WARM) * dot(tint, LUMA) * 1.6, 0.4 * exp(-x * x * 3.5));
-        float halo = 1.0 - smoothstep(r - soft, 1.9 * r + soft, l);
-        halo *= halo * (1.0 - cover.g);
-        sum += (heart * cover * body + tint * halo * 0.16) * amp * mix(1.0, 0.8, fog);
+        push += band * max(w.impact, 0.0) * 120.0 * (edge > 0.0 ? 1.0 : -0.4);
     }
-    return sum;
+    // A damped wave, about 130 px a second.
+    float lap = l.r + r.r + u.r + d.r - 4.0 * here.r;
+    float v = (here.g + (lap * 1100.0 + push - 1.6 * here.g - 18.0 * here.r) * h) * (1.0 - 0.6 * h);
+    float height = clamp(here.r + v * h, -1.5, 1.5);
+    // The neon is carried on the flow, spreads a little and fades, and the
+    // surface just uncovered takes its new lay, never past full.
+    vec4 carried = fieldOffset(px, -flow * h * fieldSize / resolution);
+    float glow = mix(carried.b, (l.b + r.b + u.b + d.b) * 0.25, 0.3) * (1.0 - 0.75 * h);
+    laid = min(laid, 1.0) * max(1.0 - glow, 0.0);
+    float heat = mix(heatOf(carried.a), way, laid / max(glow + laid, 1e-3));
+    heat = clamp(heat, 0.0, 1.0);
+    return vec4(height, clamp(v, -20.0, 20.0), min(glow + laid, 1.0), covered ? -1.0 - heat : heat);
 }
 
-// ---------------------------------------------------------------------------
-// Water on the pane. Each drop is a lens: where its pixel looks, how much of
-// the pixel it covers, its skylight glint, its dark rim, the caustic low
-// inside it, and how much of the fog around it it has gathered.
-struct Lens { vec2 bend; float cover, spec, rim, caustic, clear; };
-const Lens DRY = Lens(vec2(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
-
-// A drop of radius r seen at n = (px - centre) / r. It shows the city in a
-// wide inverted field, the same for every drop, so a small drop holds it
-// small and sharp. Drops finer than the frost fade, so it stays silky.
-void drop(inout Lens g, vec2 n, float r, float amount, float s) {
-    n.y *= n.y < 0.0 ? 1.12 : 0.92;
-    float l2 = dot(n, n);
-    if (l2 > 2.6) return;
-    float l = sqrt(l2);
-    float fine = 1.0 - smoothstep(0.5, 1.4, spread / r);
-    g.clear = max(g.clear, amount * (1.0 - smoothstep(1.0, 1.6, l)) * 0.8);
-    float aa = (0.9 + spread) / r;
-    float c = (1.0 - smoothstep(1.0 - aa, 1.0 + aa, l)) * amount * fine;
-    if (c <= g.cover) return;
-    g.bend = mix(g.bend, -n * (r + min(90.0 * s, 16.0 * r) + 3.0 * r * l2), c);
-    float sig = max(0.085, 0.75 / r);
-    vec2 hl = n - vec2(-0.34, -0.46);
-    float glint = exp(-dot(hl, hl) / (2.0 * sig * sig));
-    float sheen = exp(-dot(n - vec2(0.38, 0.30), n - vec2(0.38, 0.30)) * 9.0) * 0.12;
-    g.spec = max(g.spec, (glint + sheen) * c * smoothstep(1.4, 4.0, r / s));
-    g.rim = max(g.rim, smoothstep(0.62, 0.98, l) * c * mix(0.4, 1.0, smoothstep(1.5, 4.5, r / s)));
-    vec2 low = n - vec2(0.04, 0.56);
-    g.caustic = max(g.caustic, exp(-dot(low * vec2(1.0, 2.2), low * vec2(1.0, 2.2)) * 5.0) * c);
-    g.cover = c;
+// Neon laid over the picture as colour, not only light, so it reads as
+// cyan and magenta on the bright sky as on the night: premultiplied, summed.
+void lay(inout vec4 neon, vec3 c, float a) {
+    neon += vec4(c, 1.0) * a;
 }
 
-// Beads that cling where they landed: at most one to each cell of a grid
-// turned by `turn`, so no two sizes line up, many small and few large.
-void beads(inout Lens g, vec2 px, float cell, float turn, float seed, float density, vec2 radius, float grow, float s) {
-    mat2 R = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
-    vec2 q = R * px;
-    vec2 id = floor(q / cell);
-    vec2 mid = ((id + 0.5) * cell) * R;
-    if (hash(id + seed) > density * (0.35 + 1.1 * noise(mid / (380.0 * s) + seed))) return;
-    vec3 k = vec3(hash(id + seed + 1.7), hash(id + seed + 3.1), hash(id + seed + 5.3));
-    float r = mix(radius.x, radius.y, k.x * k.x * k.x) * grow;
-    if (r < 0.4) return;
-    vec2 c = ((id + 0.5) * cell + (k.yz - 0.5) * (cell - 2.8 * r)) * R;
-    drop(g, (px - c) / r, r, 1.0, s);
-}
-
-// Running drops, one to a lane: each waits, then runs faster down a
-// meandering path until it catches, again and again, wiping a clear track
-// through the fog that fogs over again, and leaving beads behind.
-const float PAUSE = 0.45;
-
-float runDown(float phase, float stops) {
-    float m = clamp((fract(phase * stops) - PAUSE) / (1.0 - PAUSE), 0.0, 1.0);
-    return (floor(phase * stops) + m * m) / stops;
-}
-float passedAt(float y, float stops) {
-    y = clamp(y, 0.0, 0.9999) * stops;
-    return (floor(y) + PAUSE + (1.0 - PAUSE) * sqrt(fract(y))) / stops;
-}
-
-void runner(inout Lens g, vec2 px, float lane, vec2 radius, float seed, float wipe, float s) {
-    float col = floor(px.x / lane);
-    float h0 = hash(vec2(col, seed));
-    if (h0 > 0.62) return;
-    vec2 h = fract(h0 * vec2(37.17, 91.31) + vec2(0.13, 0.71));
-    float r = mix(radius.x, radius.y, h.x);
-    float xc = (col + 0.3 + 0.4 * h.y) * lane;
-    float tx = px.x - xc - 5.0 * s * sin(px.y / (61.0 * s) + h.x * 20.0) - 2.0 * s * sin(px.y / (23.0 * s) + h.y * 30.0);
-    if (abs(tx) > r * 1.7 + 2.0) return;
-    float period = h.y < 0.2 ? 15.0 : h.y < 0.4 ? 18.0 : h.y < 0.6 ? 20.0 : h.y < 0.8 ? 24.0 : 30.0;
-    float stops = 3.0 + floor(h.x * 4.0);
-    float span = resolution.y + 8.0 * r + 60.0 * s;
-    float lift = 4.0 * r + 30.0 * s;
-    float phase = fract(cycle(period) + h0 * 7.0);
-    float headY = runDown(phase, stops) * span - lift;
-    float dy = px.y - headY;
-
-    // The head: a teardrop, its tail drawn up the path while it runs.
-    if (abs(dy) < 2.2 * r) {
-        float run = smoothstep(PAUSE, PAUSE + 0.15, fract(phase * stops));
-        vec2 n = vec2(tx / (r * (1.0 + 0.06 * run)), dy / r);
-        n.y *= n.y < 0.0 ? mix(0.9, 0.62, run) : 1.0;
-        drop(g, n, r, 1.0, s);
-    }
-    if (dy > -r) return;
-
-    // Its track: clear glass where the head passed, fogging over again, and
-    // the thin wet film it left, fresh just behind it.
-    float age = fract(phase - passedAt((px.y + lift) / span, stops)) * period;
-    float track = 1.0 - smoothstep(r * 0.55, r * 0.95, abs(tx));
-    g.clear = max(g.clear, track * (1.0 - smoothstep(0.0, period * 0.8, age)) * (1.0 - wipe));
-    float fresh = 1.0 - smoothstep(0.0, 2.5, age);
-    float tw = r * (0.2 + 0.25 * fresh);
-    float x = tx / tw;
-    float film = (1.0 - smoothstep(1.0 - (0.8 + spread) / tw, 1.0, abs(x))) * fresh * 0.6 * (1.0 - smoothstep(0.6, 1.6, spread / tw));
-    if (film > g.cover * 0.8) {
-        g.bend = mix(g.bend, vec2(-x * tw * 3.0, 0.0), film * 0.8);
-        g.spec = max(g.spec, exp(-pow((x + 0.45) / 0.25, 2.0)) * film * 0.06);
-        g.rim = max(g.rim, smoothstep(0.6, 1.0, abs(x)) * film * 0.25);
-        g.cover = max(g.cover, film * 0.6);
-    }
-    // Beads it left behind, until the next run sweeps them up.
-    float spacing = r * 1.9;
-    float i = floor(px.y / spacing);
-    float hb = hash(vec2(i, col + seed * 3.0));
-    if (hb < 0.45 || age > period * 0.85) return;
-    float by = (i + 0.2 + 0.6 * fract(hb * 7.0)) * spacing;
-    float br = r * (0.14 + 0.18 * fract(hb * 13.0)) * (1.0 - smoothstep(period * 0.5, period * 0.85, age));
-    if (br > 0.4) drop(g, vec2(tx - (fract(hb * 29.0) - 0.5) * r * 0.6, px.y - by) / br, br, 1.0, s);
-}
-
-// The fog of condensation on the pane, 0 to 1: heavier low down, in drifts.
-float condensation(vec2 px, float s) {
-    float v = px.y / resolution.y;
-    vec2 q = mat2(0.8, 0.6, -0.6, 0.8) * px;
-    float n = 0.6 * noise(q / (340.0 * s)) + 0.4 * noise(px / (110.0 * s) + 7.1);
-    return clamp(0.22 + 0.48 * smoothstep(0.1, 1.0, v) + (n - 0.5) * 0.9, 0.0, 1.0);
-}
-
-vec3 answers(vec2 px) {
+// The light the desktop's answers send across the world, the neon they lay,
+// how far (`bend`, px) they bend the picture, and how much they flare its
+// bright twilight.
+vec3 answers(vec2 px, inout vec4 neon, inout vec2 bend, inout float flare) {
     vec3 light = vec3(0.0);
     for (int k = impulseCount - 1; k >= 0; k--) {
         vec4 e = impulses[k];
@@ -351,123 +191,276 @@ vec3 answers(vec2 px) {
         float age = e.z;
         if (age > 1.4) break;
         if (kind == CLOSE) {
-            light += lin(VIOLET) * glowLine(closingFront(px, e), 1.5, vec2(0.3, 6.0)) * 0.30 * swell(age, 0.1, 1.2);
+            if (age > 1.0) continue;
+            float f = closingFront(px, e) * sign(length(px - e.xy) - 40.0 - age * 240.0);
+            float g = swell(age, 0.06, 1.0), ring = exp(-f * f / 300.0);
+            light += (lin(PINK) * exp(-(f - 8.0) * (f - 8.0) / 30.0) + lin(VIOLET) * 0.5 * exp(-(f + 8.0) * (f + 8.0) / 30.0)) * 0.22 * g;
+            bend += normalize(px - e.xy + 1e-3) * f * ring * 1.4 * g;
             continue;
         }
         float d = impulseDistance(px, k);
-        if (d < 0.0) continue;
+        if (d < 0.0 || d > 760.0) continue;
+        int wi = impulseWindows[k];
+        vec2 n = wi < 0 ? normalize(px - e.xy + 1e-3) : edgeNormal(px, impulseRect(k), 6.0);
         if (kind == LAND) {
-            light += lin(CYAN) * glowLine(abs(d - age * 260.0), 1.5, vec2(0.3, 6.0)) * 0.28 * (1.0 - smoothstep(0.0, 1.2, age)) * e.w;
+            // A liquid-neon shock front, cyan ahead and magenta behind, that
+            // bends the picture it crosses and flares its bright twilight.
+            float f = d - age * 520.0 + 7.0 * sin(dot(px - e.xy, vec2(0.011, 0.017)) + 4.0 * age);
+            float g = (1.0 - smoothstep(0.0, 1.4, age)) * e.w;
+            lay(neon, lin(CYAN), exp(-(f - 8.0) * (f - 8.0) / 30.0) * 0.75 * g);
+            lay(neon, lin(BLUE), exp(-f * f / 30.0) * 0.4 * g);
+            lay(neon, lin(PINK), exp(-(f + 8.0) * (f + 8.0) / 30.0) * 0.7 * g);
+            light += lin(PEARL) * exp(-(f - 4.0) * (f - 4.0) / 12.0) * 0.12 * g;
+            bend += n * f * exp(-f * f / 800.0) * 1.8 * g;
+            flare += exp(-f * f / 2400.0) * g;
         } else if (kind == OPEN) {
-            light += lin(BLUE) * glowLine(openingFront(d, min(age, 0.7)), 1.5, vec2(0.3, 6.0)) * 0.30 * swell(age, 0.1, 0.7);
+            if (age > 0.8) continue;
+            float f = openingFront(d, age), g = swell(age, 0.08, 0.8);
+            light += (lin(CYAN) * exp(-f * f / 60.0) * 0.30 + lin(VIOLET) * 0.10 / (1.0 + f * f * 0.01)) * g;
+            bend -= n * 14.0 * exp(-f * f / 600.0) * g;
         } else if (kind == FOCUS) {
-            light += lin(BLUE) * 0.18 * focusWarmth(d, e);
+            light += mix(lin(BLUE), lin(VIOLET), 0.5) * focusWarmth(d, e) * 0.22;
         }
     }
     return light;
 }
 
+// ---------------------------------------------------------------------------
+// The air before the picture, in linear light: out-of-focus orbs in the
+// night's neon at two depths, each circling its place and leaning further
+// from the focused window the nearer it is, and tiny humid glints of light
+// drifting down through it.
+vec3 air(vec2 px, float lit) {
+    vec3 col = vec3(0.0);
+    for (int i = 0; i < 2; i++) {
+        float size = i == 0 ? 210.0 : 340.0;
+        vec2 p = px + lean(i == 0 ? 3.0 : 6.0) * 2.0 + vec2(cycle(120.0) * size * (i == 0 ? 1.0 : -1.0), 0.0);
+        vec2 g = p / size + float(i) * 3.7, cell = floor(g);
+        float k = hash(cell);
+        if (k < 0.72) continue;
+        float j = hash(cell + 11.3);
+        vec2 c = 0.5 + (vec2(j, hash(cell + 5.1)) - 0.5) * 0.4 + orbit(60.0, 0.08) * vec2(cos(k * 40.0), sin(j * 40.0));
+        float rad = 0.12 + 0.12 * j, dist = length(fract(g) - c);
+        float soft = 0.03 + 0.03 * float(i);
+        float disc = smoothstep(rad, rad - soft, dist) * (0.65 + 0.35 * smoothstep(rad * 0.5, rad - soft * 0.5, dist));
+        float pulse = 0.6 + 0.4 * sin(cycle(12.0) * TAU + k * 50.0);
+        col += lin(NEON[int(j * 16.0) % 3]) * disc * (k - 0.72) * (i == 0 ? 0.12 : 0.08) * pulse * (0.6 + 0.8 * lit);
+    }
+    // Glints: one in a few 46 px cells, drifting down and twinkling.
+    vec2 p = px + lean(2.0) + vec2(8.0 * sin(px.y * 0.004 + cycle(20.0) * TAU), -cycle(30.0) * 92.0);
+    vec2 cell = floor(p / 46.0);
+    float s = hash(cell + 31.0);
+    if (s > 0.9) {
+        vec2 at = (cell + 0.2 + 0.6 * vec2(hash(cell + 3.1), hash(cell + 7.7))) * 46.0;
+        vec2 o = (p - at) * vec2(1.0, 0.35);
+        float tw = max(sin(cycle(4.0) * TAU + s * 80.0), 0.0);
+        col += lin(NEON[int(s * 97.0) % 4]) * exp(-length(o) / (0.9 + spread)) * tw * tw * 0.5 / (1.0 + spread);
+    }
+    return col;
+}
+
 vec4 backdrop(vec2 px) {
+    // Each window that reaches px, once: what every film asks of it, and the
+    // soft indigo shadow it casts away from the light.
     Seen seen = UNSEEN;
-    float shadow = 0.0, focusRounding = 0.0;
+    float shade = 0.0;
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
-        float elev = clamp(w.lift - w.impact * 0.25, 0.0, 1.2);
-        shadow = max(shadow, windowShadow(px, w, vec2(0.1, 1.0), 12.0 + 20.0 * elev, 24.0 + 26.0 * elev));
-        if (w.i == focusedIndex) focusRounding = w.rounding;
+        shade = max(shade, windowShadow(px, w, vec2(0.3, 1.0), 10.0 + 16.0 * w.lift, 40.0 + 12.0 * w.lift));
     }
-    float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    float s = resolution.y / 1080.0;
 
-    // What the windows did to the pane.
-    vec4 f = fieldAt(px);
-    float wipe = smoothstep(0.05, 0.9, f.a);
-    vec2 grad = vec2(fieldOffset(px, vec2(1.0, 0.0)).r - fieldOffset(px, vec2(-1.0, 0.0)).r,
-                     fieldOffset(px, vec2(0.0, 1.0)).r - fieldOffset(px, vec2(0.0, -1.0)).r);
-    float wet = smoothstep(0.03, 0.22, f.r) * (1.0 - smoothstep(1.0, 4.0, spread));
+    // At full size, under a window the glass hides the world.
+    float nearest = seen.nearest;
+    if (spread == 0.0 && nearest < -4.0) return vec4(sqrt(lin(NIGHT)), 1.0);
 
-    // The focused window's warmth, a halo of glass clear of fog.
-    float fd = FAR;
-    if (focusAlpha > 0.0) fd = rectDistance(px, focused, focusRounding);
-    float warm = focusAlpha * exp(-max(fd, 0.0) / (60.0 * s)) * step(-2.0, fd);
-
-    // The rain on the pane.
-    Lens g = DRY;
-    float grow = 1.0 - wipe;
-    beads(g, px, 11.0 * s, 0.41, 1.3, 0.35, vec2(0.7, 1.5) * s, grow, s);
-    beads(g, px, 27.0 * s, -0.67, 3.1, 0.42, vec2(1.3, 5.0) * s, grow, s);
-    beads(g, px + vec2(7.3, 3.9) * s, 57.0 * s, 1.13, 8.7, 0.45, vec2(3.0, 10.5) * s, grow, s);
-    runner(g, px, 97.0 * s, vec2(6.0, 9.5) * s, 1.7, wipe, s);
-    runner(g, px + vec2(41.0 * s, 0.0), 61.0 * s, vec2(3.4, 5.6) * s, 5.3, wipe, s);
-    // Where the water stands above a film, its edge is a drop's: how far
-    // inside it a point is, in its radius, read from the height and slope.
-    float slope = length(grad);
-    float texel = resolution.x / max(fieldSize.x, 1.0);
-    float l = 1.0 + (0.2 - f.r) / max(slope * 0.85, 0.02);
-    if (f.r > 0.1 && l < 1.6) drop(g, -grad / max(slope, 1e-4) * max(l, 0.0), 1.4 * texel, 1.0, s);
-    g.clear = max(g.clear, wet);
-
-    float fog = condensation(px, s) * (1.0 - wipe) * (1.0 - 0.75 * warm) * (1.0 - g.clear);
-    vec2 at = px + g.bend;
-    vec3 col = air(at, s) + lights(at, fog * (1.0 - g.cover), s) * (0.9 + 0.3 * voice);
-
-    // The fog scatters what it softens back toward the eye, in a grain of
-    // droplets too fine to see one by one.
-    float grain = 1.0;
-    if (spread < 1.0) grain = 0.7 + 0.6 * noise(px * 0.62) * (0.6 + 0.4 * noise(px * 0.21 + 3.3));
-    col += fog * (1.0 - g.cover) * (lin(LOW) * 0.12 + col * 0.18) * grain;
-
-    // Lenses gather what they hold, darken at their rim and catch the sky.
-    col *= (1.0 + 0.7 * g.cover) * (1.0 - 0.9 * g.rim);
-    col += (col * 2.2 + lin(NIGHT) * 0.02) * g.caustic * 0.8;
-    col += lin(SKY) * g.spec * 0.55 * (1.0 - smoothstep(1.0, 3.0, spread));
-
-    // The water the windows moved: its ridges bend the light, darken where
-    // they fall away, and glisten where they face the sky.
-    col += lin(mix(BLUE, VIOLET, f.b)) * f.g * 0.03 * (1.0 - 0.5 * inside);
-
-    vec2 v = px / resolution - 0.5;
-    col *= (1.0 - 0.5 * shadow) * (1.0 - 0.55 * dot(v, v));
-
+    vec2 bend = vec2(0.0);
+    float flare = 0.0;
     vec3 light = vec3(0.0);
-    if (focusAlpha > 0.0 && fd > 0.0) {
-        float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.6) : 0.0;
-        vec2 n = edgeNormal(px, focused, focusRounding);
-        float fresnel = 0.55 + 0.45 * clamp(-n.y, 0.0, 1.0);
-        light += lin(BLUE) * (exp(-fd / (2.2 * s)) * 0.10 + exp(-fd / (18.0 * s)) * 0.022) * fresnel * (1.0 + flare + 0.5 * voice) * focusAlpha;
-    }
-    if (impulseCount > 0) light += answers(px) * mix(1.0, 0.6, inside);
-    if (seen.over >= 0) {
-        Window o = window(px, seen.over);
-        light += lin(NIGHT) * 0.012 * glassStreak(px, o.rect) * o.alpha;
-    }
-    float below;
-    if (reserved.x > 0.5 && atBar(px, below)) light += lin(NIGHT) * 0.005 * exp(-max(below, 0.0) / (16.0 * s)) * smoothstep(-6.0, 12.0, below);
+    vec4 neon = vec4(0.0);
+    if (impulseCount > 0) light = answers(px, neon, bend, flare);
 
-    col = 1.0 - exp(-(col + light) * 1.15);
-    col = sqrt(col);
-    return vec4(spread > 0.0 ? underGlass(col) : col, 1.0);
+    // The wet surface: its ripples bend the picture and catch the glow, and
+    // the neon a window sheds onto it lies there as silk.
+    float energy = 0.0;
+    if (fieldSize.x > 0.0) {
+        vec4 wet = fieldAt(px);
+        vec4 rx = fieldOffset(px, vec2(1.0, 0.0)), ry = fieldOffset(px, vec2(0.0, 1.0));
+        vec2 slope = vec2(rx.r - wet.r, ry.r - wet.r);
+        vec2 streak = vec2(rx.b, ry.b) - wet.b;
+        bend += slope * 80.0 + streak * 120.0;
+        energy = wet.b;
+        // The silk: its hue by how hot it was laid, a pearl core only where
+        // it lies thickest, split cyan on one flank and magenta on the other.
+        vec3 ink = mix(mix(lin(PINK), lin(CYAN), heatOf(wet.a)), lin(PEARL), 0.12 * smoothstep(0.7, 1.0, energy));
+        float fringe = (streak.x + streak.y) * 6.0;
+        lay(neon, ink, smoothstep(0.03, 0.7, energy) * 0.7);
+        lay(neon, lin(CYAN), min(max(fringe, 0.0), 1.0) * 0.5);
+        lay(neon, lin(PINK), min(max(-fringe, 0.0), 1.0) * 0.5);
+        light += ink * energy * 0.12;
+        light += (lin(CYAN) * max(slope.x - slope.y, 0.0) + lin(PINK) * max(slope.y - slope.x, 0.0)) * 0.3;
+    }
+
+    vec2 q0 = recessed(px) - bend;
+    vec3 col;
+    float lit = 0.0;
+    if (spread > 0.0) {
+        // Drawn coarse for the frost: the plain picture, at the mip its
+        // pixels cover.
+        col = lin(artLod(q0, lodFor(spread)));
+    } else {
+        // What kind of place this is, from the picture read broad: how neon
+        // its light is, and whether it is the bright reflective water or wet
+        // road low in it.
+        vec3 broad = artLod(q0, lodFor(24.0));
+        float by = dot(broad, LUMA);
+        float low = smoothstep(0.52, 0.72, px.y / resolution.y);
+        float mirror = low * smoothstep(0.16, 0.34, by);
+
+        // The surface shimmers where it is reflective and smooth both ways,
+        // never across a silhouette or a stripe: a fine horizontal ripple of
+        // a pixel or so.
+        vec3 art = artAt(q0);
+        float l0 = dot(art, LUMA);
+        float fine = lodFor(2.0);
+        float lc = dot(artLod(q0, fine), LUMA);
+        float lx = dot(artLod(q0 + vec2(4.0, 0.0), fine), LUMA), ly = dot(artLod(q0 + vec2(0.0, 4.0), fine), LUMA);
+        float detail = abs(lx - lc) * 2.0 + abs(ly - lc) * 0.7 + abs(l0 - lc);
+        float shimmer = mirror * (1.0 - smoothstep(0.008, 0.03, detail));
+        if (shimmer > 0.01) {
+            float ph = noise(q0 * vec2(0.008, 0.04)) * 6.0;
+            vec2 q = q0 + vec2(shimmer * (1.2 * sin(q0.y * 0.23 - cycle(5.0) * TAU + ph) + 0.5 * sin(q0.y * 0.61 + q0.x * 0.01 - cycle(3.0) * TAU)), 0.0);
+            art = artAt(q);
+        }
+        col = lin(art);
+
+        // Atmospheric light breathing on the picture's own neon: a slow,
+        // wandering swell of its brightest magenta, coral and cyan.
+        float neon = neonOf(art);
+        lit = neonOf(broad);
+        float breath = 0.5 + 0.5 * sin(cycle(12.0) * TAU + noise(q0 * 0.0016 + orbit(60.0, 0.8)) * 5.0);
+        light += col * neon * (0.05 + 0.08 * breath + 0.3 * flare);
+
+        // The lens: the neon blooms softly and streaks a little sideways,
+        // like anamorphic glass, rising with the breath and a landing's flare.
+        float sw = lodFor(60.0), lw = lodFor(150.0);
+        vec3 b0 = artLod(q0, sw);
+        vec3 bl = artLod(q0 - vec2(140.0, 0.0), lw), br = artLod(q0 + vec2(140.0, 0.0), lw);
+        vec3 bloom = lin(b0) * neonOf(b0) * 0.6 + (lin(bl) * neonOf(bl) + lin(br) * neonOf(br)) * 0.25;
+        light += bloom * (0.05 + 0.06 * breath + 0.4 * flare + 0.3 * energy);
+
+        // Dancing twilight glints where the low, bright surface holds a
+        // highlight of its own: the lake's sparkle lines, the road's paint,
+        // the city's lit windows.
+        float above = mirror * smoothstep(0.015, 0.06, l0 - lc + 0.5 * (l0 - by));
+        if (above > 0.01) {
+            vec2 gp = q0 * vec2(0.12, 0.45) + vec2(cycle(6.0) * 7.2, 0.0);
+            vec2 gc = floor(gp);
+            float gs = hash(gc);
+            float tw = max(sin(cycle(2.0) * TAU + gs * 40.0), 0.0);
+            float glint = step(0.7, gs) * exp(-length((fract(gp) - 0.5) * vec2(1.0, 2.2)) * 5.0) * tw * tw;
+            vec3 tint = mix(lin(art) / max(dot(lin(art), LUMA), 0.02) * 0.3, lin(PEARL), 0.45);
+            light += tint * glint * above * (0.7 + 0.8 * flare);
+        }
+        light += air(px, lit);
+    }
+
+    // The windows float: each casts a soft deep indigo shadow.
+    col = mix(col, col * lin(INDIGO) * 6.0, 0.55 * shade);
+    float focusD = seen.focus;
+    if (focusedIndex >= 0 && focusD > 0.0) {
+        vec2 rel = (px - focused.xy) / max(focused.zw, vec2(1.0));
+        vec3 aura = mix(lin(BLUE), lin(VIOLET), clamp(0.5 * (rel.x + rel.y), 0.0, 1.0));
+        light += aura * exp(-focusD / 22.0) * (0.14 + 0.22 * windowFlare(focusedIndex, 0.6) + 0.10 * voice) * focusAlpha;
+    }
+
+    // The neon lies over the picture, and light gathers on both without
+    // ever clipping, under a soft shoulder.
+    col = mix(col, neon.rgb / max(neon.a, 1e-4), min(neon.a, 0.85));
+    col = 1.0 - (1.0 - min(col, 1.0)) * exp(-light);
+
+    // Under the glass the light lifts in its own hue, with the slide of a
+    // reflection, held under the ceiling its text needs; warm sunset light
+    // turns indigo-violet first, so it never greys to olive as it is held.
+    if (spread > 0.0) {
+        if (seen.over >= 0) {
+            col = col * 1.15 + lin(mix(BLUE, VIOLET, 0.4)) * 0.02;
+            col += lin(PEARL) * 0.02 * glassStreak(px, window(px, seen.over).rect);
+        }
+        float held = 1.0 - smoothstep(0.0, 28.0, nearest);
+        vec3 rose = lin(mix(VIOLET, BLUE, 0.3));
+        col = mix(col, dot(col, LUMA) / dot(rose, LUMA) * rose, 0.6 * held);
+        col = mix(col, underGlass(col), held);
+    }
+
+    // The bar: a hair of violet light on its lower lip, only with a bar.
+    float below;
+    if (reserved.x > 0.5 && atBar(px, below)) {
+        if (below < 0.0) col = mix(col, underGlass(col), 0.7);
+        col += mix(lin(VIOLET), lin(PINK), px.x / resolution.x) * (line(below, 1.0) * 0.18 + 0.02 * exp(-max(below, 0.0) / 10.0));
+    }
+    return vec4(sqrt(clamp(col, 0.0, 1.0)), 1.0);
 }
 
-// The window's edge: its glass's thin side shows the wet pane behind it bent
-// through, a hairline catches the sky brightest along the top, and the
-// focused one's edge holds a restrained sapphire sheen.
+// The slab's edge, wet neon acrylic: its thin side shows the twilight beyond
+// bent through dark indigo and split into colours; a cyan catchlight at the
+// top left and a magenta one at the bottom right; the focused one wears a
+// sapphire-to-violet ring and aura.
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 24.0) return vec4(0.0);
+    if (d < -2.0 || d > 44.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
     vec2 n = edgeNormal(px, w.rect, w.rounding);
-    float fresnel = 0.45 + 0.55 * clamp(-n.y, 0.0, 1.0) + 0.2 * clamp(-n.x, 0.0, 1.0);
-    float side = glassSide(d, 4.0);
-    vec3 behind = side > 0.0 ? worldAt(px - n * 7.0).rgb : vec3(0.0);
-    float flare = focus ? windowFlare(w.i, 0.6) : 0.0;
-    float surge = clamp(abs(w.impact), 0.0, 1.0);
-    float rim = (1.0 - smoothstep(0.3, 1.2, abs(d - 0.5))) * fresnel * (focus ? 0.80 : 0.38) * (1.0 + 0.3 * flare + 0.3 * surge);
-    vec3 edge = focus ? mix(BLUE, vec3(0.84, 0.90, 1.0), 0.3 * clamp(-n.y, 0.0, 1.0)) : vec3(0.24, 0.27, 0.38);
-    float halo = focus ? (0.10 * exp(-max(d, 0.0) / 3.0) + 0.05 * exp(-max(d, 0.0) / 11.0)) * step(0.0, d) * fresnel * (0.8 + 0.4 * w.lift + 0.6 * flare) : 0.0;
-    vec3 col = behind * side * 0.85 + edge * rim + BLUE * halo;
-    float a = clamp(max(max(side * 0.85, rim), halo), 0.0, 1.0);
-    return vec4(col, a);
+    float flare = windowFlare(w.i, 0.7);
+    float lit = max(dot(n, LIGHT), 0.0), counter = max(-dot(n, LIGHT), 0.0);
+    lit = lit * lit * lit;
+    counter *= counter;
+
+    float side = glassSide(d, 6.0);
+    vec3 bent = vec3(0.0);
+    if (side > 0.0) {
+        bent = lin(vec3(worldAt(px - n * 16.0).r, worldAt(px - n * 10.0).g, worldAt(px - n * 4.0).b));
+        bent = max(bent + (bent - dot(bent, LUMA)) * 0.8, 0.0) * 1.4 + lin(STORM) * 0.3;
+    }
+    vec2 rel = (px - w.rect.xy) / max(w.rect.zw, vec2(1.0));
+    float diag = clamp(0.5 * (rel.x + rel.y), 0.0, 1.0);
+    vec3 tint = mix(lin(CYAN), lin(PINK), diag);
+    vec3 halo = mix(lin(BLUE), lin(VIOLET), diag);
+
+    // The rim splits the light like a prism, magenta outside and cyan
+    // within; catchlights sit where the light strikes it nearest the top
+    // left and, counter to it, the bottom right, sliding as the window moves.
+    float lip = line(d + 1.2, 0.8) * smoothstep(-2.0, -1.5, d);
+    vec2 strike = w.rect.xy + w.rect.zw * vec2(0.10, 0.06) * (0.4 + 1.2 * w.rect.x / resolution.x);
+    vec2 back = w.rect.xy + w.rect.zw * (1.0 - vec2(0.10, 0.06) * (0.4 + 1.2 * (1.0 - w.rect.x / resolution.x)));
+    float facing = max(dot(n, LIGHT), 0.0), away = max(-dot(n, LIGHT), 0.0);
+    float catchlight = facing * facing * (0.15 + 0.85 * exp(-length(px - strike) / 160.0));
+    float countercatch = away * away * (0.1 + 0.9 * exp(-length(px - back) / 140.0));
+    float rim = line(d - 0.5, 1.1 + 0.9 * max(catchlight, countercatch));
+    float spec = min(rim * (0.30 + 0.70 * catchlight + 0.55 * countercatch) + lip * (0.10 + 0.90 * catchlight), 1.0);
+    float prism = (0.25 + 0.75 * max(lit, counter)) * (focus ? 1.0 : 0.6);
+    float ring = focus ? line(d - 2.4, 1.1) * (0.85 + 0.15 * flare) : 0.0;
+    float aura = focus ? step(1.0, d) * (0.16 + 0.24 * flare + 0.08 * voice) * exp(-d / 8.0) * (1.0 - d / 44.0) : 0.0;
+
+    float a = side * 0.85;
+    vec3 col = (bent * 0.8 + tint * 0.05 * side) * a;
+    col = col * (1.0 - aura) + halo * aura;
+    a += aura * (1.0 - a);
+    col = col * (1.0 - ring) + halo * 1.15 * ring;
+    a += ring * (1.0 - a);
+    float split = line(d - 1.7, 0.9) * prism;
+    col = col * (1.0 - split) + lin(PINK) * split;
+    a += split * (1.0 - a);
+    vec3 shine = mix(mix(lin(PINK), lin(CYAN), lit) * 0.85, lin(PEARL), catchlight);
+    shine = mix(shine, lin(PINK) * 1.1, smoothstep(0.1, 0.6, countercatch)) * (focus ? 1.0 : 0.6);
+    col = col * (1.0 - spec) + shine * spec;
+    a += spec * (1.0 - a);
+    float inner = line(d + 0.4, 0.8) * prism * 0.8;
+    col = col * (1.0 - inner) + lin(CYAN) * inner;
+    a += inner * (1.0 - a);
+    float glint = line(d - 0.3, 1.8) * smoothstep(0.15, 0.6, catchlight) * (focus ? 1.0 : 0.55);
+    col = col * (1.0 - glint) + lin(PEARL) * 1.2 * glint;
+    a += glint * (1.0 - a);
+    return vec4(sqrt(max(col, 0.0) / max(a, 1e-4)) * a, a);
 }

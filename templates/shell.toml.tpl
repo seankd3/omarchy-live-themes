@@ -2,8 +2,10 @@
 # tools/theme-build.py. Chrome rests in line.control; accent/focus marks
 # hover, focus, and selection; alerts use the theme's alert role.
 
+# The bar, menu and launcher are the deepest glass (darker_background, near
+# solid), so a bright world behind them never reaches their text.
 [bar]
-background       = "{{ bar_bg }}"
+background       = "{{ glass_deep }}"
 background-alpha = 1.0
 text             = "{{ text_base }}"
 active           = "{{ alert }}"
@@ -75,7 +77,7 @@ border-width     = {{ line_width }}
 countdown        = "{{ focus }}"
 
 [launcher]
-background                = "{{ glass_base }}"
+background                = "{{ glass_deep }}"
 background-alpha          = 0.97
 text                      = "{{ text_base }}"
 border                    = "{{ line_control }}"
@@ -89,7 +91,7 @@ selected-border           = "{{ focus }}"
 selected-border-alpha     = 0.92
 
 [menu]
-background                = "{{ glass_base }}"
+background                = "{{ glass_deep }}"
 background-alpha          = 1.0
 text                      = "{{ text_base }}"
 border                    = "{{ line_control }}"

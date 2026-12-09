@@ -44,7 +44,7 @@ bright_magenta = "#d2b2ea"
 # (backdrop.frag, GLASS_CEILING), so muted text keeps about 6.5:1 over the
 # glass (a sample of the rain, 99th percentile) and the glass never holds a
 # head flat.
-glass = "0.2"
+glass = "0.22"
 frost = "1"
 
 # Reaches furthest (contract.glsl, REACH): the focus's nearness, exp(-d / 160).
@@ -62,3 +62,4 @@ label_tracking = "0.04"
 label_weight = "400"
 alert = "red"
 motion = "step"
+density = "tight"

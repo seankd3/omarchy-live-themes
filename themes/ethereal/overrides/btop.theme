@@ -1,0 +1,16 @@
+# The CPU graph climbs into the twilight: periwinkle, lilac, then orchid at
+# full load. tools/theme-build.py lays it on the glass and holds each color
+# to its contrast floor.
+theme[cpu_start]="#7d82d9"
+theme[cpu_mid]="#b394d4"
+theme[cpu_end]="#c89dc1"
+# Load climbs from the night sky through periwinkle and orchid to the peach
+# of starlight.
+theme[gradient_color_0]="#1d223f"
+theme[gradient_color_1]="#252e56"
+theme[gradient_color_2]="#3d4680"
+theme[gradient_color_3]="#5b63b0"
+theme[gradient_color_4]="#7d82d9"
+theme[gradient_color_5]="#a98fd6"
+theme[gradient_color_6]="#c89dc1"
+theme[gradient_color_7]="#ffcead"

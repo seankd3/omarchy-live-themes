@@ -40,10 +40,12 @@ bright_cyan = "#a2dcda"
 bright_blue = "#b0cde3"
 bright_magenta = "#cfbce0"
 
-# Translucent jade (film.lua): the wallpaper reads through it. The glass holds
-# muted text at 4.5:1, so muted and backdrop.frag's CEILING set how clear.
-glass = "0.50"
-frost = "3"
+# Polished jade: 66% of each pane stays, a translucent stone with a faint
+# tooth (grain) and a polished wash of light across its top (sheen).
+glass = "0.66"
+frost = "4"
+sheen = "0.4"
+grain = "0.15"
 
 # Reaches furthest (contract.glsl, REACH): the jade's inner glow, exp(-d / 120).
 reach = "620"

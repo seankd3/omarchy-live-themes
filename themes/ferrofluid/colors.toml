@@ -37,9 +37,13 @@ bright_cyan = "#a8ecfa"
 bright_blue = "#a6c9ff"
 bright_magenta = "#d8bfff"
 
-# Glossy obsidian glass with clear specular response from the magnetic tray.
-glass = "0.56"
+# Liquid metal glass: 60% of each pane is the magnetic tray behind, with a
+# glossy wash of light across its top (sheen) and its highlights split at the
+# rim (refract).
+glass = "0.4"
 frost = "3"
+sheen = "0.6"
+refract = "0.35"
 
 # Spikes rise within 140 px of a window.
 reach = "150"

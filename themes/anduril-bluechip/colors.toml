@@ -39,10 +39,10 @@ bright_cyan = "#6fc6ec"
 bright_blue = "#7aa5ff"
 bright_magenta = "#ababde"
 
-# Smoked glass (film.lua): the photograph reads through it in its own
-# colours, taken down under the glass's 4.5:1 hold for muted
-# (backdrop.frag, CEILING), so it can be clear.
-glass = "0.54"
+# Tactical slate: 78% of each pane stays, so the photograph behind is a low
+# glow under hard 2 px edges, and nothing behind the glass competes with the
+# readout.
+glass = "0.78"
 
 # Hyprland's own blur size (film.lua): enough that the photograph behind
 # the glass is an even wash.
@@ -56,7 +56,7 @@ reach = "240"
 radius = "0"
 control_shape = "match"
 line = "foreground"
-line_width = "1"
+line_width = "2"
 elevation = "flat"
 label_font = "mono"
 label_case = "upper"
@@ -64,3 +64,4 @@ label_tracking = "0.12"
 label_weight = "500"
 alert = "red"
 motion = "snap"
+density = "tight"
