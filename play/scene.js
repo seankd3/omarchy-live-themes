@@ -30,11 +30,11 @@ var Scene = (function () {
     return colors.background ? SHADES.map(n => colors[n] || colors.background) : [];
   }
 
-  // A quoted number colors.toml gives (glass, frost), its first line's, else
-  // `otherwise`.
+  // A quoted number the settings give (glass, frost), the last line's, as
+  // tools/materials.py reads them (a later line wins), else `otherwise`.
   function setting(text, name, otherwise) {
-    const m = new RegExp(`^\\s*${name}\\s*=\\s*"\\s*([^"\\s]*)\\s*"`, "m").exec(text);
-    const v = m && m[1] !== "" ? Number(m[1]) : NaN;
+    const all = [...text.matchAll(new RegExp(`^\\s*${name}\\s*=\\s*"\\s*([^"\\s]*)\\s*"`, "gm"))];
+    const v = all.length && all[all.length - 1][1] !== "" ? Number(all[all.length - 1][1]) : NaN;
     return Number.isNaN(v) ? otherwise : v;
   }
 
