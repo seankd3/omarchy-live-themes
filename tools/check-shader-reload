@@ -24,7 +24,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 first=${1:-jarvis} second=${2:-tron-legacy}
 for film in "$first" "$second"; do
-  [[ -f $here/themes/$film/backdrop.frag ]] || { echo "check-shader-reload: $film is not a film theme" >&2; exit 2; }
+  "$here/tools/film" "$here/themes/$film" >/dev/null || { echo "check-shader-reload: $film is not a film theme" >&2; exit 2; }
 done
 [[ $first != "$second" ]] || { echo "check-shader-reload: the films must differ, so the second loads new glass" >&2; exit 2; }
 make -s -C "$here/plugin"

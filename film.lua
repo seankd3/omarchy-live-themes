@@ -2,9 +2,10 @@
 -- of glass over the live backdrop, room round the windows and the film's glow.
 -- ~/.config/hypr/hyprland.lua calls it on every config load, just after
 -- Omarchy's defaults, where a theme's own hyprland.lua would run, so the
--- user's config and Omarchy's toggles still come after it. A theme with no
--- backdrop.frag is not a film, and gets nothing from it. A film theme then
--- holds no Lua, which `omarchy theme install` drops: its borders come from
+-- user's config and Omarchy's toggles still come after it. A film is a theme
+-- with a backdrop.frag, or whose colors.toml names a lens or a material (the
+-- plugin's filmShaders() reads the same); any other theme gets nothing from
+-- it. A film theme then holds no Lua, which `omarchy theme install` drops: its borders come from
 -- Omarchy's own template, and what differs by film is in its colors.toml,
 -- whose keys plugin/contract.glsl's header names.
 --
@@ -42,12 +43,6 @@ if loaded or #hl.get_monitors() == 0 then
   hl.plugin.load(plugin)
 end
 
-local shader = io.open(theme .. "/backdrop.frag")
-if not shader then
-  return
-end
-shader:close()
-
 local colors = {}
 local file = io.open(theme .. "/colors.toml")
 if file then
@@ -58,6 +53,14 @@ if file then
     end
   end
   file:close()
+end
+
+local shader = io.open(theme .. "/backdrop.frag")
+if shader then
+  shader:close()
+end
+if not (shader or (colors.lens or ""):match("^[a-z0-9-]+$") or colors.material) then
+  return
 end
 
 -- An accent "#rrggbb" as rgba with the given alpha, for the glow.
@@ -92,6 +95,16 @@ local ELEVATION = {
   glow = { enabled = true, range = 26, render_power = 3, color = glow("44"), color_inactive = glow("14") },
 }
 local elevation = ELEVATION[colors.elevation] or ELEVATION.flat
+-- Each shadow falls away from colors.toml's light_angle (degrees
+-- counterclockwise from the right, 135 the upper left without one, as the
+-- glass's sheen and rim take it), as far as the window stands off: 3 px on a
+-- bevel, 8 on a shadow. A glow is light, not shade, and stays centred.
+-- Hyprland draws each window's shadow over the windows under it, so one
+-- window casts on another the same way.
+local LIFT = { bevel = 3, shadow = 8 }
+local light = math.rad(tonumber(colors.light_angle) or 135)
+local lift = LIFT[colors.elevation] or 0
+elevation.offset = { -math.cos(light) * lift, math.sin(light) * lift }
 
 -- How its windows move, by colors.toml's motion (theme-build.py's presets
 -- for the apps, glide without one): a curve, and speeds in tenths of a second

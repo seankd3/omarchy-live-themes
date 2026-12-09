@@ -34,8 +34,8 @@ scale 1.25, Omarchy 4 (Quickshell shell, Hyprland 0.57.1 with Lua config).
 ## Shape
 
 A theme stays a theme directory. A film theme adds **`backdrop.frag`**, a
-fragment shader written against `plugin/contract.glsl`, which the **backdrop
-plugin** draws; the plugin itself belongs to the session, not the theme (see
+fragment shader written against `plugin/contract.glsl`, or names a **lens**
+(below) in its `colors.toml`, which the **backdrop plugin** draws; the plugin itself belongs to the session, not the theme (see
 "Loaded once a session").
 
 The plugin (`plugin/main.cpp`) is a Hyprland plugin. At the render stage after
@@ -110,17 +110,34 @@ another wallpaper (Super+Ctrl+Space) reaches the world and its frost at once.
 A stock theme's overlay ships no backgrounds of its own, so Omarchy's
 wallpapers for that theme show through it. A live theme may also pair any
 background image `<stem>.png` in `backgrounds/` (or in the user's
-`~/.config/omarchy/backgrounds/<theme>/`) with a sibling `<stem>.frag`: when
-that background is selected (via Super+Ctrl+Space or `omarchy background`),
-the plugin swaps in `<stem>.frag` seamlessly, falling back to `backdrop.frag`
-for any background without a sibling shader.
+`~/.config/omarchy/backgrounds/<theme>/`) with a sibling `<stem>.frag`.
+
+**Which shader.** For the selected background the plugin draws the first of
+(plugin/theme.hpp, `filmShaders()`; `tools/film` for the repo's tools):
+1. its sibling `<stem>.frag`;
+2. the lens `colors.toml` names, `lens = "<name>"`: `<name>` is
+   `[a-z0-9-]+`, read only from the engine's own `lenses/` beside the
+   plugin, never a path, so a theme cloned from anywhere gets a live world
+   with no shader of its own;
+3. the theme's `backdrop.frag`;
+4. the still lens, `lenses/still.frag`: the wallpaper as Omarchy draws it,
+   window shadows and a hairline frame, and nothing that moves on its own,
+   so a resting desktop draws no frames.
+
+A theme is a film when it has a `backdrop.frag` or its `colors.toml` names a
+`lens` or a `material`; any other theme gets nothing from the engine.
+Super+Ctrl+Space changes the background and the rule picks again. A lens
+reads the theme's `accent` and `background` for the colours it shares with
+the theme, so one lens serves any theme; the four in `lenses/` came from
+Gruvbox (`oil-brushstrokes`), Kanagawa (`woodblock-sea`), Nord
+(`arctic-atmosphere`) and Tokyo Night (`nocturnal-twilight`).
 
 **Loaded once a session.** `~/.config/hypr/hyprland.lua` runs the engine's
 `film.lua`, which loads the plugin beside it only while Hyprland starts (its
 first config loads come before it knows any screen) and keeps it loaded on
 every load after, so an install in a session takes effect at the next login
-and nothing unloads it while Hyprland runs; a theme without
-`backdrop.frag` leaves it idle (no draw, no frames asked for). Native code is never
+and nothing unloads it while Hyprland runs; a theme that is no film
+leaves it idle (no draw, no frames asked for). Native code is never
 swapped in a running Hyprland: on 2026-10-28 an unload, load and theme switch
 hung the desktop and it took a forced power-off. A new build takes effect at
 the next login, and is tried first in the hidden desktop.
@@ -148,6 +165,16 @@ a tight contact shadow, shadow a wide soft one, glow an aura of the accent),
 snap, spring, step), and `density` as the room round the windows (tight
 0.55, balanced 1, airy 1.25 of the screen's). A film theme holds no Lua.
 
+**One key light.** `colors.toml`'s `light_angle` is where the light comes
+from, in degrees counterclockwise from the right (90 overhead, 270 from
+below; 135, the upper left, without one). `film.lua` offsets every window's
+Hyprland shadow away from it, 3 px on a bevel and 8 px on a shadow (a glow
+stays centred), and Hyprland draws each window's shadow over the windows
+under it, so one window casts on another from the same light. The glass's
+specular faces it and its rim is brightest on the edge facing it
+(plugin/glass.glsl, `CINEMA_LIGHT`). A film's own world still draws its own
+light: contract 18 gives it no `light_angle`.
+
 **Layers of glass.** Each background shade in `colors.toml` is its own layer
 (plugin/glass.glsl, `CINEMA_GLASSES` and `CINEMA_FROSTS`). `background` and
 `lighter_background` are the film's `glass`. `dark_background`, where apps
@@ -168,9 +195,10 @@ flat without one) and any key of the theme's own overrides it: `tooth` (or
 `grain`), up to 7% of a pixel's light either way, in cells of `tooth_scale`
 px, drawn out across the light into streaks by `tooth_stretch` and toward a
 lattice of scanlines by `tooth_order`; `specular` (or `sheen`), up to 9%
-toward white, from a key light at `light` degrees, broad at `gloss` 0 and a
-tight streak at 1; `rim`, up to 6% over `rim_width` px inside the pane's
-rounded edge, a glint above 0 and a falloff below; and `refract`, on glass
+toward white, from the key light, broad at `gloss` 0 and a tight streak at
+1; `rim`, up to 6% over `rim_width` px inside the pane's rounded edge, a
+glint above 0 and a falloff below, full on the edge facing the key light and
+a quarter on the far edge; and `refract`, on glass
 only, the frost's red and blue read a texel or two apart outward from the
 pane's middle. A row sets no transmission: `glass` and `frost` stay the one
 authority. Each term runs before the hold below, so it never takes muted
@@ -238,7 +266,8 @@ PKGBUILD       the engine as one Arch package in /usr/lib/omarchy-cinema,
                pinned to the Hyprland it was built against
 osd/           FilmOsd.qml (each film's dictation popup builds on it), the
                stock themes' voxtype-osd.toml template
-themes/<slug>/ colors.toml, backdrop.frag, backgrounds/,
+lenses/        the worlds a theme names with `lens`, installed with the plugin
+themes/<slug>/ colors.toml, backdrop.frag or a lens, backgrounds/,
                voxtype-osd.toml and voxtype-osd-<slug>.qml, ...
 install        the developer's install: the engine into ~/.local/lib/omarchy-cinema
                (a new file, then renamed: Hyprland maps the old one), link each

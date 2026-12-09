@@ -1,34 +1,57 @@
 #!/bin/bash
 # Holds each film to the contract as the engine would draw it: its first line
-# names this checkout's contract, and its backdrop.frag compiles against
-# plugin/contract.glsl with the backdrop's main, and with the frame's when it
-# defines frame(), as the plugin links them (GLSL ES 3.0, glslangValidator).
-# Errors give the film's own line numbers.
+# names this checkout's contract, and it compiles against plugin/contract.glsl
+# with the backdrop's main, and with the frame's and the field's when it
+# defines frame() and stepField(), as the plugin links them (GLSL ES 3.0,
+# glslangValidator). A theme's films are its backgrounds' sibling .frag
+# files and the shader the engine draws for every other one (tools/film),
+# where a lens it names must be one of lenses/. A .frag given itself is
+# checked alone. Errors give the film's
+# own line numbers.
 #
-#   tools/check-film <theme-dir>...
+#   tools/check-film <theme-dir | shader.frag>...
 set -uo pipefail
 
-engine=$(cd "$(dirname "$0")/../plugin" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
+engine=$here/plugin
 version=$(sed -n '2s:^// omarchy-cinema contract \([1-9][0-9]*\)$:\1:p' "$engine/contract.glsl")
 failed=0
-for theme in "$@"; do
+shaders=()
+for arg in "$@"; do
+  if [[ -f $arg ]]; then
+    shaders+=("$arg")
+    continue
+  fi
   shopt -s nullglob
-  shaders=("$theme/backdrop.frag" "$theme"/backgrounds/*.frag)
+  shaders+=("$arg"/backgrounds/*.frag)
   shopt -u nullglob
-  for film in "${shaders[@]}"; do
-    written=$(sed -n '1s:^// omarchy-cinema contract \([1-9][0-9]*\)[[:space:]]*$:\1:p' "$film")
-    if [[ $written != "$version" ]]; then
-      echo "$film: its first line must be \"// omarchy-cinema contract $version\"" >&2
-      failed=1
-      continue
-    fi
-    mains=(main-backdrop)
-    grep -qE '\bvec4[[:space:]]+frame[[:space:]]*\(' "$film" && mains+=(main-frame)
-    grep -qE '\bvec4[[:space:]]+stepField[[:space:]]*\(' "$film" && mains+=(main-field)
-    for main in "${mains[@]}"; do
-      out=$(cat "$engine/contract.glsl" <(printf '\n#line 1\n') "$film" "$engine/dither.glsl" "$engine/$main.glsl" |
-        glslangValidator --stdin -S frag 2>&1) || { echo "$film, with $main.glsl:" >&2; grep -E 'ERROR|error' <<<"$out" >&2; failed=1; }
-    done
+  lens=$(sed -n 's/^[[:space:]]*lens[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$arg/colors.toml" 2>/dev/null | tail -n 1)
+  if ! film=$("$here/tools/film" "$arg"); then
+    echo "$arg: no backdrop.frag, lens or material, so no film" >&2
+    failed=1
+  elif [[ -n $lens && $film != "$here/lenses/$lens.frag" ]]; then
+    echo "$arg/colors.toml: lens \"$lens\" is not one of lenses/" >&2
+    failed=1
+  else
+    shaders+=("$film")
+  fi
+done
+declare -A checked
+for film in "${shaders[@]}"; do
+  [[ -f $film && -z ${checked[$film]:-} ]] || continue
+  checked[$film]=1
+  written=$(sed -n '1s:^// omarchy-cinema contract \([1-9][0-9]*\)[[:space:]]*$:\1:p' "$film")
+  if [[ $written != "$version" ]]; then
+    echo "$film: its first line must be \"// omarchy-cinema contract $version\"" >&2
+    failed=1
+    continue
+  fi
+  mains=(main-backdrop)
+  grep -qE '\bvec4[[:space:]]+frame[[:space:]]*\(' "$film" && mains+=(main-frame)
+  grep -qE '\bvec4[[:space:]]+stepField[[:space:]]*\(' "$film" && mains+=(main-field)
+  for main in "${mains[@]}"; do
+    out=$(cat "$engine/contract.glsl" <(printf '\n#line 1\n') "$film" "$engine/dither.glsl" "$engine/$main.glsl" |
+      glslangValidator --stdin -S frag 2>&1) || { echo "$film, with $main.glsl:" >&2; grep -E 'ERROR|error' <<<"$out" >&2; failed=1; }
   done
 done
 exit $failed

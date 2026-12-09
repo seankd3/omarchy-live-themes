@@ -61,3 +61,7 @@ label_weight = "500"
 alert = "red"
 motion = "glide"
 material = "smoked"
+
+# The key light, degrees counterclockwise from the right: the canopy's sun, high left.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "125"

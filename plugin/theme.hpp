@@ -93,15 +93,44 @@ inline void readGlyphs(const std::string& path) {
     cairo_surface_destroy(image);
 }
 
-inline std::string resolveShaderPath(const std::string& dir, const std::string& bgPath) {
-    if (!bgPath.empty()) {
-        std::error_code error;
-        auto            sibling = std::filesystem::path(bgPath);
-        sibling.replace_extension(".frag");
-        if (std::filesystem::is_regular_file(sibling, error))
-            return sibling.string();
-    }
-    return dir + "/backdrop.frag";
+// The lenses installed beside this plugin (plugin/Makefile's install).
+inline std::string lensesDir() {
+    Dl_info info{};
+    return dladdr(reinterpret_cast<void*>(&lensesDir), &info) && info.dli_fname ? (std::filesystem::path(info.dli_fname).parent_path() / "lenses").string() : "";
+}
+
+// A theme's shaders for a wallpaper with none of its own, in the order they
+// win (SPEC.md, "Which shader"): the lens colors.toml names, its own
+// backdrop.frag, and the still lens. A lens is a bare name inside the
+// installed lenses/, never a path, so a theme cloned from anywhere gets a
+// live world with no code of its own. A theme that names neither lens nor
+// material and has no backdrop.frag is no film, and has none.
+inline std::vector<std::string> filmShaders(const std::string& dir, const std::string& lens, bool material) {
+    static const std::regex NAME("[a-z0-9-]+");
+    std::error_code         error;
+    const bool              named = std::regex_match(lens, NAME);
+    if (!named && !material && !std::filesystem::is_regular_file(dir + "/backdrop.frag", error))
+        return {};
+    std::vector<std::string> films;
+    if (named)
+        films.push_back(lensesDir() + "/" + lens + ".frag");
+    films.push_back(dir + "/backdrop.frag");
+    films.push_back(lensesDir() + "/still.frag");
+    return films;
+}
+
+// The shader for a wallpaper: its sibling <stem>.frag, else the first of the
+// theme's films that is there; empty for no film.
+inline std::string resolveShaderPath(const std::vector<std::string>& films, const std::string& bgPath) {
+    if (films.empty())
+        return "";
+    std::error_code error;
+    auto            sibling = std::filesystem::path(bgPath);
+    sibling.replace_extension(".frag");
+    if (!bgPath.empty() && std::filesystem::is_regular_file(sibling, error))
+        return sibling.string();
+    const auto found = std::ranges::find_if(films, [&](const std::string& film) { return std::filesystem::is_regular_file(film, error); });
+    return found == films.end() ? films.back() : *found;
 }
 
 inline void loadShader(const std::string& dir, const std::string& shaderPath, bool force = false) {
@@ -186,11 +215,10 @@ inline void readWallpaper() {
                 Hyprgraphics::CImage::isImageFile(name))
                 path = name;
     }
-    const auto dir           = themeDir();
-    const auto wantedShader  = resolveShaderPath(dir, path);
+    const auto wantedShader  = resolveShaderPath(g->films, path);
     const bool shaderSwapped = wantedShader != g->shaderPath;
-    if (shaderSwapped && std::filesystem::is_regular_file(dir + "/backdrop.frag", error)) {
-        loadShader(dir, wantedShader);
+    if (shaderSwapped) {
+        loadShader(themeDir(), wantedShader);
         g->wallpaperSeen = std::format("{}:{}:{}", g->generation, path, mtime.time_since_epoch().count());
         settle();
     }
@@ -235,12 +263,7 @@ inline void readWallpaper() {
 }
 
 inline void readTheme() {
-    const auto      dir = themeDir();
-    std::error_code error;
-    const auto      bgPath = std::filesystem::canonical(stateDir() + "/current/background", error).string();
-    const bool      isFilm = std::filesystem::is_regular_file(dir + "/backdrop.frag", error);
-    loadShader(dir, isFilm ? resolveShaderPath(dir, bgPath) : dir + "/backdrop.frag", true);
-
+    const auto              dir = themeDir();
     static const std::regex PALETTE(R"re(^\s*([a-z_]+)\s*=\s*"#([0-9a-fA-F]{6})")re");
     static const std::regex SETTING(R"re(^\s*([a-z_]+)\s*=\s*"\s*([^"\s]*)\s*")re");
     std::istringstream      colors(readFile(dir + "/colors.toml"));
@@ -250,6 +273,8 @@ inline void readTheme() {
     g->restRateOverride.reset();
     // The material's row, then the theme's own keys over it, in either order.
     std::string_view                                 material = "flat";
+    std::string                                      lens;
+    bool                                             named = false;
     std::vector<std::pair<const SMaterialKey*, float>> own;
     for (std::string line; std::getline(colors, line);) {
         std::smatch match;
@@ -258,7 +283,10 @@ inline void readTheme() {
             const auto surface = std::ranges::find(MATERIAL_KEYS, key, &SMaterialKey::key);
             if (key == "glass")
                 g->glass = glassOf(match[2]);
+            else if (key == "lens")
+                lens = match[2];
             else if (key == "material") {
+                named = true;
                 if (const auto row = std::ranges::find(MATERIALS, match[2].str(), &std::pair<std::string_view, SMaterial>::first); row != MATERIALS.end())
                     material = row->first;
             } else if (surface != MATERIAL_KEYS.end()) {
@@ -284,6 +312,10 @@ inline void readTheme() {
     g->material = std::ranges::find(MATERIALS, material, &std::pair<std::string_view, SMaterial>::first)->second;
     for (const auto& [key, value] : own)
         g->material.*(key->field) = value;
+
+    std::error_code error;
+    g->films = filmShaders(dir, lens, named);
+    loadShader(dir, resolveShaderPath(g->films, std::filesystem::canonical(stateDir() + "/current/background", error).string()), true);
 
     readGlyphs(dir + "/glyphs.png");
     if (!g->source.empty())

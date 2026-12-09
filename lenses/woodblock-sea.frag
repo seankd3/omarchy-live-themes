@@ -1,23 +1,23 @@
 // omarchy-cinema contract 18
-// Kanagawa: the wallpaper Omarchy shows, a woodblock sea brought alive. The
-// print itself is never redrawn and never smeared: each point reads it at
-// full detail, only moved, by fields smooth enough that every ink line,
-// boat and rower travels whole. What kind of place a point is comes from the
-// print blurred broad: its Prussian-blue sea rolls in an orbital swell along
-// the way its own waves run (the slope of its light, read broad), its warm
-// parchment sky drifts slowly with the washi's fibre catching the light,
-// and its grey hollow and Fuji hold still. Spray motes lift off the bright
-// crests and a paper-gold sheen glides over the foam. The water is wet: a
-// dragged window pushes and swirls it in its wake, shedding foam and gold
-// leaf off its trailing corners, and the water springs back (stepField()); a
-// landed window sends a tidal swell rolling out across the sea, glinting
-// gold on the foam it crosses. Behind the glass the print stills and rolls
-// off under the 4.5:1 hold (specs/depth.md).
+// Woodblock Sea (lens, from Kanagawa): the wallpaper Omarchy shows, a
+// woodblock sea brought alive. The print itself is never redrawn and never
+// smeared: each point reads it at full detail, only moved, by fields smooth
+// enough that every ink line, boat and rower travels whole. What kind of
+// place a point is comes from the print blurred broad: its Prussian-blue sea
+// rolls in an orbital swell along the way its own waves run (the slope of its
+// light, read broad), its warm parchment sky drifts slowly with the washi's
+// fibre catching the light, and its grey hollow and Fuji hold still. Spray
+// motes lift off the bright crests and a paper-gold sheen glides over the
+// foam. The water is wet: a dragged window pushes and swirls it in its wake,
+// shedding foam and gold leaf off its trailing corners, and the water springs
+// back (stepField()); a landed window sends a tidal swell rolling out across
+// the sea, glinting gold on the foam it crosses. Behind the glass the print
+// stills and rolls off under the 4.5:1 hold (specs/depth.md).
 
 const vec3 ABYSS = vec3(0.035, 0.040, 0.066);
 const vec3 INDIGO = vec3(0.106, 0.141, 0.220);
 const vec3 SUMI = vec3(0.22, 0.25, 0.40);       // the shadow's indigo multiply
-const vec3 IVORY = vec3(0.863, 0.843, 0.729);   // #dcd7ba
+#define IVORY accent                            // the theme's accent: kanagawa's #dcd7ba
 const vec3 LEAF = vec3(0.902, 0.765, 0.518);    // #e6c384
 const vec3 SPRAY = vec3(0.96, 0.95, 0.90);
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);

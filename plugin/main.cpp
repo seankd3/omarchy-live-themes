@@ -37,6 +37,7 @@
 #include <GLES3/gl32.h>
 #include <cairo/cairo.h>
 #include <hyprgraphics/image/Image.hpp>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/file.h>
@@ -133,7 +134,7 @@ namespace {
         {"gloss", &SMaterial::gloss, 0, 1},
         {"rim", &SMaterial::rim, -1, 1},
         {"rim_width", &SMaterial::rimWidth, 1, 64},
-        {"light", &SMaterial::light, 0, 360},
+        {"light_angle", &SMaterial::light, 0, 360},
         {"refract", &SMaterial::refract, 0, 1},
     }};
     // The most windows a monitor's scene holds: the contract's Windows block
@@ -598,6 +599,9 @@ void main() {
         GLuint                                  wallpaper = 0;
         std::string                             wallpaperStamp, wallpaperSeen;
         std::string                             shaderPath, shaderStamp;
+        // The theme's shaders after a wallpaper's own, in the order they win
+        // (filmShaders()); none for a theme that is no film.
+        std::vector<std::string>                films;
         Clock::time_point                       wallpaperChecked;
     };
 
@@ -699,7 +703,7 @@ void main() {
             return g->gpu.backdrop.id != 0;
         g->compiled = g->generation;
         deleteProgram();
-        if (g->source.empty() || !link(g->gpu.backdrop, g->source + BACKDROP_MAIN, "the theme's backdrop.frag"))
+        if (g->source.empty() || !link(g->gpu.backdrop, g->source + BACKDROP_MAIN, std::filesystem::path(g->shaderPath).filename().c_str()))
             return false;
         const std::string_view frostSrc{FROST};
         const auto             frostBody = frostSrc.find('\n');

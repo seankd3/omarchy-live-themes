@@ -17,7 +17,12 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 slug=${1:?usage: tools/theme-repo <slug> <dir>} dir=${2:?usage: tools/theme-repo <slug> <dir>}
 src=themes/$slug
 commit=$(git -C "$here" rev-parse HEAD)
-git -C "$here" cat-file -e "$commit:$src/backdrop.frag" 2>/dev/null || { echo "$src is not a film at $commit" >&2; exit 1; }
+# Its film (tools/film): the lens its colors.toml names, which the engine
+# ships, else its own backdrop.frag.
+lens=$(git -C "$here" show "$commit:$src/colors.toml" 2>/dev/null | sed -n 's/^[[:space:]]*lens[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | tail -n 1)
+shader=${lens:+lenses/$lens.frag}
+shader=${shader:-$src/backdrop.frag}
+header=$(git -C "$here" show "$commit:$shader" 2>/dev/null) || { echo "$src is not a film at $commit" >&2; exit 1; }
 # Everything comes from the commit; this tool's own README must be it too.
 [[ -z $(git -C "$here" status --porcelain -- tools/theme-repo) ]] || { echo "tools/theme-repo has changes not committed; commit them first" >&2; exit 1; }
 # The repo takes the new tree whole, so it holds nothing else worth keeping.
@@ -36,9 +41,9 @@ python3 "$here/tools/theme-build.py" "$tree" >/dev/null
 git -C "$here" show "$commit:tools/folders.py" | python3 - "$tree" "$slug" >/dev/null
 git -C "$here" show "$commit:LICENSE" >"$tree/LICENSE"
 
-film=$(sed -n '2s:^// \([^:.]*\).*:\1:p' "$tree/backdrop.frag")
+film=$(sed -n '2s:^// \([^:.]*\).*:\1:p' <<<"$header")
 # The film's own header, less its name and its notes on this repo's specs.
-about=$(sed -n '2,/^$/{s:^// \{0,1\}::p}' "$tree/backdrop.frag" | tr '\n' ' ' | sed 's/^[^:]*: //; s/^./\U&/; s/ ([^)]*\.md[^)]*)//g; s/ *$//')
+about=$(sed -n '2,/^$/{s:^// \{0,1\}::p}' <<<"$header" | tr '\n' ' ' | sed 's/^[^:]*: //; s/^./\U&/; s/ ([^)]*\.md[^)]*)//g; s/ *$//')
 repo=https://github.com/seankd3/omarchy-live-themes
 cat >"$tree/README.md" <<EOF
 # ${film:-$slug}

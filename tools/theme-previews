@@ -137,15 +137,15 @@ if (($#)); then
   slugs=("$@")
 else
   slugs=()
-  for theme in "$here"/themes/*/backdrop.frag; do
-    slugs+=("$(basename "$(dirname "$theme")")")
+  for theme in "$here"/themes/*/; do
+    "$here/tools/film" "$theme" >/dev/null && slugs+=("$(basename "$theme")")
   done
 fi
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 for slug in "${slugs[@]}"; do
-  [[ -f $here/themes/$slug/backdrop.frag ]] || { echo "theme-previews: $slug is not a film theme" >&2; exit 1; }
+  "$here/tools/film" "$here/themes/$slug" >/dev/null || { echo "theme-previews: $slug is not a film theme" >&2; exit 1; }
   # 1920x1080 a point, the density of the stock previews' text. A film takes
   # about a minute with the new user's first login.
   mkdir "$out/$slug"

@@ -63,3 +63,10 @@ label_weight = "600"
 alert = "orange"
 motion = "glide"
 material = "smoked"
+
+# The world: lenses/oil-brushstrokes.frag over whatever wallpaper is shown.
+lens = "oil-brushstrokes"
+
+# The key light, degrees counterclockwise from the right: a low Vermeer sun, upper left.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "135"

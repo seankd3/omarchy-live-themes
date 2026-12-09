@@ -26,8 +26,9 @@ world keeps moving while you can see it, and holds still with *No animations*.
 
 ## Upgraded stock Omarchy themes (23)
 
-Every stock Omarchy theme gets its own live `backdrop.frag`, material tokens in
-`colors.toml`, custom folder silhouette, and themed dictation popup. `./install`
+Every stock Omarchy theme gets a live world, its own `backdrop.frag` or a lens
+from `lenses/` named in `colors.toml` (`lens = "oil-brushstrokes"`), material
+tokens in `colors.toml`, custom folder silhouette, and themed dictation popup. `./install`
 overlays them through `~/.config/omarchy/themes/` (keeping each stock theme's
 editor themes and skipping hardware-gated themes on non-matching machines), and
 `./install --uninstall` restores pure stock Omarchy cleanly.

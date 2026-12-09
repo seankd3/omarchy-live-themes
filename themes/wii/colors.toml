@@ -62,3 +62,7 @@ label_weight = "600"
 alert = "red"
 motion = "spring"
 density = "airy"
+
+# The key light, degrees counterclockwise from the right: the studio's softbox, overhead.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "90"

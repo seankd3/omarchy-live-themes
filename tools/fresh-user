@@ -85,7 +85,7 @@ fi
 
 "$here/tools/yield" --within >/dev/null || exec "$here/tools/yield" "$0" "$@"
 film=${1:-jarvis}
-[[ -f $here/themes/$film/backdrop.frag ]] || { echo "fresh-user: $film is not a film theme" >&2; exit 2; }
+"$here/tools/film" "$here/themes/$film" >/dev/null || { echo "fresh-user: $film is not a film theme" >&2; exit 2; }
 out=$(mktemp -d)
 # The desktop is small: this tests the paths, not the look.
 "$here/tools/hidden-desktop" --fresh --size 1280x800 --scale 1 --out "$out" "$here/tools/fresh-user" --inside "$film" "$out"

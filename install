@@ -193,13 +193,9 @@ if [[ -z $remove ]]; then
       continue
     fi
     # A film still being built stays out of Omarchy's theme list until it has
-    # everything a film theme has.
-    missing=""
-    for file in colors.toml backdrop.frag; do
-      [[ -f $theme/$file ]] || missing+=" $file"
-    done
-    if [[ -n $missing ]]; then
-      echo "skipped $slug: no$missing" >&2
+    # a colors.toml and a world (tools/film).
+    if [[ ! -f $theme/colors.toml ]] || ! "$here/tools/film" "$theme" >/dev/null; then
+      echo "skipped $slug: no colors.toml, or no backdrop.frag, lens or material" >&2
       continue
     fi
     python3 "$here/tools/theme-build.py" "$theme" >/dev/null
@@ -456,7 +452,8 @@ foot=~/.config/omarchy/hooks/theme-set.d/omarchy-cinema-foot
 theme=~/.local/state/omarchy/current/theme
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/omarchy-theme-set.lock"
 flock 9
-[[ -f $theme/backdrop.frag && -f $theme/foot.ini ]] || exit 0
+# A film: a backdrop.frag, or a lens or material in colors.toml (film.lua).
+[[ -f $theme/foot.ini ]] && { [[ -f $theme/backdrop.frag ]] || grep -qE '^[[:space:]]*(lens[[:space:]]*=[[:space:]]*"[a-z0-9-]+"|material[[:space:]]*=)' "$theme/colors.toml" 2>/dev/null; } || exit 0
 if [[ -f $theme/colors.toml ]] && awk -F '"' '/^[[:space:]]*glass[[:space:]]*=/ { g = $2 + 0 } END { exit (g >= 1 ? 0 : 1) }' "$theme/colors.toml"; then
   exit 0
 fi

@@ -1,24 +1,25 @@
 // omarchy-cinema contract 18
-// Gruvbox: the wallpaper Omarchy shows, repainted live in oil. Whatever
-// painting it is, each point reads which way the painting's own edges run
-// there (a structure tensor of its light) and lays thick bristled strokes
-// along them: round a figure's dress, down the reeds, flat across water,
-// curling with the clouds. The strokes smear the painting only along its
-// edges and only where it is broad, so faces and figures stay crisp. A low
-// golden sun from the top left rakes their impasto, catching cream and gold
-// on the ridges as it wanders. Foliage sways in gusts, water ripples and
-// glints, clouds drift, shafts of light carry dust. The paint is wet: a
-// dragged window stirs it into eddies off its trailing corners and the paint
-// springs back (stepField()); a landed window sends a breeze and a ripple of
-// sheen across the canvas. Behind the glass the painting stills and rolls
-// off under the 4.5:1 hold, in its own warm colours (specs/depth.md).
+// Oil Brushstrokes (lens, from Gruvbox): the wallpaper Omarchy shows,
+// repainted live in oil. Whatever painting it is, each point reads which way
+// the painting's own edges run there (a structure tensor of its light) and
+// lays thick bristled strokes along them: round a figure's dress, down the
+// reeds, flat across water, curling with the clouds. The strokes smear the
+// painting only along its edges and only where it is broad, so faces and
+// figures stay crisp. A low golden sun from the top left rakes their impasto,
+// catching cream and gold on the ridges as it wanders. Foliage sways in
+// gusts, water ripples and glints, clouds drift, shafts of light carry dust.
+// The paint is wet: a dragged window stirs it into eddies off its trailing
+// corners and the paint springs back (stepField()); a landed window sends a
+// breeze and a ripple of sheen across the canvas. Behind the glass the
+// painting stills and rolls off under the 4.5:1 hold, in its own warm colours
+// (specs/depth.md).
 
 const vec3 CREAM = vec3(0.922, 0.859, 0.698);   // #ebdbb2
-const vec3 GOLD = vec3(0.847, 0.651, 0.341);    // #d8a657
+#define GOLD accent                               // the theme's accent: gruvbox's #d8a657
 const vec3 SUNGOLD = vec3(0.980, 0.741, 0.184); // #fabd2f
 const vec3 ORANGE = vec3(0.906, 0.541, 0.306);  // #e78a4e
 const vec3 UMBER = vec3(0.24, 0.16, 0.10);
-const vec3 AMBER = mix(GOLD, ORANGE, 0.3);
+#define AMBER mix(GOLD, ORANGE, 0.3)
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 // The painting's light under the glass (sRGB luma): its own up to KNEE,
 // rolling off toward CEILING, under the most a pane of glass = 0.52 over

@@ -64,3 +64,10 @@ label_weight = "500"
 alert = "red"
 motion = "glide"
 material = "crystal"
+
+# The world: lenses/arctic-atmosphere.frag over whatever wallpaper is shown.
+lens = "arctic-atmosphere"
+
+# The key light, degrees counterclockwise from the right: a high eclipse, overhead.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "90"
