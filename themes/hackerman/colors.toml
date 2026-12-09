@@ -39,11 +39,12 @@ bright_cyan = "#d1fffe"
 bright_blue = "#c4d2ed"
 bright_magenta = "#cddbf4"
 
-# Clear glass (film.lua): the wallpaper behind folds under the glass's 4.5:1
-# limit in its own neon (backdrop.frag), so it reads through.
-glass = "0.52"
+# Phosphor terminal glass: 60% of each pane stays, with a faint scanline tooth
+# (grain), so the neon behind glows through bold 2 px lines.
+glass = "0.6"
 # Hyprland's usual frost: the wallpaper reads through as a soft glow.
-frost = "3"
+frost = "2"
+grain = "0.2"
 
 # Reaches furthest (contract.glsl, REACH): a moving window bending the
 # wallpaper behind it, 6 px by exp(-d / 90), under 0.05 px by 430 px.
@@ -53,7 +54,7 @@ reach = "450"
 radius = "0"
 control_shape = "match"
 line = "accent"
-line_width = "1"
+line_width = "2"
 elevation = "glow"
 label_font = "mono"
 label_case = "none"
@@ -61,3 +62,4 @@ label_tracking = "0.04"
 label_weight = "400"
 alert = "cyan"
 motion = "snap"
+density = "tight"

@@ -39,11 +39,11 @@ bright_cyan = "#9bf1e1"
 bright_blue = "#f8a788"
 bright_magenta = "#bebffd"
 
-# Clear espresso glass (film.lua): the picture behind shows in its own
-# colours, eased under what the glass holds for muted text at 4.5:1
-# (backdrop.frag, CEILING).
-glass = "0.52"
-frost = "3"
+# Espresso ceramic: 64% of each pane stays, with a glazed tooth (grain), so
+# the picture behind reads as warm crema light.
+glass = "0.64"
+frost = "4"
+grain = "0.35"
 
 # Reaches furthest (contract.glsl, REACH): the roasted glow, exp(-d / 120).
 reach = "600"
@@ -53,7 +53,7 @@ radius = "16"
 control_shape = "pill"
 line = "accent"
 line_width = "1"
-elevation = "glow"
+elevation = "bevel"
 label_font = "sans"
 label_case = "none"
 label_tracking = "0.01"

@@ -1,0 +1,67 @@
+mode = "dark"
+
+# Cosmic twilight: Ethereal's own cosmic, meadow and starlight photographs,
+# periwinkle and peach, seen through luminous frosted glass.
+accent = "#7d82d9"
+selection = "#252e56"
+# Brighter than Omarchy's stock #6d7db6, so muted text holds 4.5:1 on glass
+# that lets the picture glow through (backdrop.frag, CEILING).
+muted = "#98a4dc"
+
+background = "#060B1E"
+dark_background = "#040816"
+darker_background = "#030610"
+lighter_background = "#131a3a"
+
+foreground = "#ffcead"
+dark_foreground = "#6d7db6"
+light_foreground = "#c9b8a6"
+bright_foreground = "#ffcead"
+
+active_border_color = "#c2c4f0"
+active_tab_background = "#7d82d9"
+hyprland_active_border = "rgba(7d82d9ee) rgba(ffceadcc) 45deg"
+hyprland_inactive_border = "rgba(252e56aa)"
+
+red = "#ED5B5A"
+yellow = "#E9BB4F"
+orange = "#eb8b54"
+green = "#92a593"
+cyan = "#a3bfd1"
+blue = "#7d82d9"
+magenta = "#c89dc1"
+brown = "#75452a"
+
+bright_red = "#faaaa9"
+bright_yellow = "#f7dc9c"
+bright_green = "#c4cfc4"
+bright_cyan = "#dfeaf0"
+bright_blue = "#c2c4f0"
+bright_magenta = "#ead7e7"
+
+# Luminous frosted glass (film.lua): clear, with a wide frost, so the
+# wallpaper glows through the windows as soft light, never as detail, its
+# light eased just under where muted text holds 4.5:1 (backdrop.frag,
+# CEILING).
+glass = "0.5"
+frost = "4"
+
+# Reaches furthest (contract.glsl, REACH): a moving window stirring the
+# wallpaper behind it, 7 px by exp(-d / 120), under 0.05 px by 590 px.
+reach = "600"
+
+# Material tokens (tools/theme-build.py)
+radius = "14"
+control_shape = "pill"
+line = "accent"
+line_width = "1"
+elevation = "glow"
+label_font = "sans"
+label_case = "none"
+label_tracking = "0.02"
+label_weight = "500"
+alert = "red"
+motion = "glide"
+material = "crystal"
+sheen = "0.45"
+density = "airy"

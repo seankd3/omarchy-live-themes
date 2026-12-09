@@ -1,0 +1,555 @@
+#!/usr/bin/env -S uv run -q --script
+# /// script
+# dependencies = ["moderngl", "numpy", "pillow", "quickjs"]
+# ///
+"""Holds each film to what a person sees on a real desktop that is never on
+screen: tools/hidden-desktop --fresh (a new Omarchy user's, in a sandbox with
+no route to your session, theme or Hyprland), Hyprland drawing the film
+through the plugin at 2880x1800 and 1.25, the screen read back with grim.
+
+    tools/qa-desktop [slug ...] [--all] [--out DIR] [--reuse]
+
+The first film is applied before the login, as Omarchy's installer applies
+one; each other film is switched to in the running session, as a person
+switches. For each film:
+
+  1 config    hyprctl configerrors is empty.
+  2 layout    gaps_out, gaps_in, rounding and border_size are film.lua's for
+              the film's density, radius and line_width, and the two tiled
+              windows really stand that far from the screen's edge and apart.
+  3 tiles     the empty desktop after two windows open and close differs
+              from it before them by ambient motion only: no straight edge
+              of 160 px or more in the difference (a stale tile or strip).
+              grim's every capture is repainted whole (Hyprland 0.57.1,
+              ScreenshareFrame::share), so this sees what survives a full
+              repaint, the film's own persistent state; a tile only damage
+              tracking leaves needs frameclock's presented frames.
+  4 halo      a floating terminal adds no clipped white (R, G and B >= 253)
+              round itself; its frame runs unbroken down its sides from the
+              top corner (no cut below a titlebar).
+  5 legible   the bar's and the menu's text against their glass over the
+              palette's dark shades and over the brightest world under the
+              bar and in the gap between tiled windows (WCAG, >= 4.5:1), and
+              the bar's text as captured.
+  6 shader    tools/check-film passes; one backdrop draw at 1920x1080 and
+              2880x1800 (tools/preview.py's scene, the rest and drag moments,
+              GPU query, median) is within 2.0 ms at 2880x1800.
+  7 sheet     DIR/qa-sheet.png: each film's empty, tiled, floating and menu
+              captures with its verdicts; DIR/results.json; a table on stdout.
+
+Exits 1 on any failure. --reuse analyses DIR's captures again without a
+desktop or the GPU. It runs in tools/yield, as every GPU tool does: while
+someone is at the screen it waits in yield's queue (exit 75), and DIR fills
+when it runs.
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOOR = str(ROOT / "tools/yield")
+SIZE, SCALE = (2880, 1800), 1.25
+DENSITY = {"tight": 0.55, "balanced": 1.0, "airy": 1.25}
+CONTRAST = 4.5
+GPU_BUDGET_MS = 2.0
+
+
+def sh(*args, check=False, **kw):
+    return subprocess.run(args, check=check, text=True, capture_output=True, **kw)
+
+
+def colors(slug):
+    """colors.toml's quoted string values, read as film.lua reads them."""
+    out = {}
+    for line in (ROOT / "themes" / slug / "colors.toml").read_text().splitlines():
+        m = re.match(r'^\s*([\w]+)\s*=\s*"(.*?)"', line)
+        if m:
+            out[m[1]] = m[2]
+    return out
+
+
+# Inside the hidden desktop: system python3, standard library only (the
+# sandbox's home is a new user's, with no uv cache and no network).
+
+def inside(out, slugs):
+    def hypr(*args):
+        return sh("hyprctl", *args).stdout
+
+    def hj(*args):
+        return json.loads(hypr("-j", *args) or "null")
+
+    def lua(code):
+        hypr("eval", code)
+
+    def clients(cls=None):
+        return [c for c in hj("clients") if cls is None or c["class"] == cls]
+
+    def launch(cmd):
+        lua(f"hl.exec_cmd([[{cmd}]])")
+
+    def wait_for(cls, n=1, timeout=15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if len(clients(cls)) >= n:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def settle(cls_list, timeout=6.0):
+        """Until every listed window holds its place and size for 0.3 s."""
+        last, end = None, time.time() + timeout
+        while time.time() < end:
+            now = sorted((c["class"], tuple(c["at"]), tuple(c["size"])) for c in clients() if c["class"] in cls_list)
+            if now == last:
+                return
+            last = now
+            time.sleep(0.3)
+
+    def close_all():
+        for c in clients():
+            try:
+                os.kill(c["pid"], signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        end = time.time() + 8
+        while clients() and time.time() < end:
+            time.sleep(0.1)
+
+    def quiet():
+        sh("omarchy-shell", "-q", "notifications", "dismissAll")
+        hypr("dismissnotify")
+
+    def grab(path):
+        quiet()
+        time.sleep(0.15)
+        sh("grim", str(path), check=True)
+
+    def option(name):
+        o = hj("getoption", name) or {}
+        for key in ("int", "float", "css", "custom", "str"):
+            if key in o:
+                v = o[key]
+                if isinstance(v, str):
+                    nums = re.findall(r"-?\d+(?:\.\d+)?", v)
+                    return float(nums[0]) if nums else v
+                return v
+        return o
+
+    term = "foot --app-id={cls} sh -c 'ls -la --color=always /usr/share/omarchy/bin | head -60; exec sleep 1d'"
+    for k, slug in enumerate(slugs):
+        caps = out / "caps" / slug
+        caps.mkdir(parents=True, exist_ok=True)
+        facts = {"slug": slug, "applied": "at login" if k == 0 else "switched in session"}
+        close_all()
+        if k:
+            r = subprocess.run(["omarchy-theme-set", slug], env=dict(os.environ, OMARCHY_THEME_WAIT="1"),
+                               capture_output=True, text=True)
+            facts["theme_set"] = r.returncode
+        time.sleep(2.5)
+        facts["plugin"] = "Plugin backdrop " in hypr("plugin", "list")
+        facts["configerrors"] = hypr("configerrors").strip()
+        facts["options"] = {n: option(n) for n in ("general:gaps_out", "general:gaps_in", "decoration:rounding", "general:border_size")}
+        facts["monitors"] = [{k2: m[k2] for k2 in ("x", "y", "width", "height", "scale", "reserved")} for m in hj("monitors")]
+        facts["layers"] = hj("layers")
+        ws = hj("activeworkspace")["id"]
+        lua(f"o.workspace_mode({{ workspace = '{ws}', mode = 'dwindle' }})")
+        grab(caps / "empty-before.png")
+
+        # Two tiled terminals, then the menu over them.
+        launch(term.format(cls="qa-a"))
+        wait_for("qa-a")
+        launch(term.format(cls="qa-b"))
+        wait_for("qa-b")
+        settle(["qa-a", "qa-b"])
+        time.sleep(0.8)
+        facts["tiled"] = [{"class": c["class"], "at": c["at"], "size": c["size"]} for c in clients() if c["class"] in ("qa-a", "qa-b")]
+        grab(caps / "tiled.png")
+        sh("omarchy-shell", "shell", "toggle", "omarchy.menu", '{"menu":"root"}')
+        time.sleep(1.0)
+        sh("grim", str(caps / "menu.png"))
+        facts["menu_open"] = any(l["namespace"] == "omarchy-menu" for mon in hj("layers").values()
+                                 for lvl in mon["levels"].values() for l in lvl)
+        sh("omarchy-shell", "shell", "toggle", "omarchy.menu", '{"menu":"root"}')
+        time.sleep(0.6)
+
+        # Closed again: the desktop as the windows left it.
+        close_all()
+        time.sleep(1.5)
+        grab(caps / "empty-after.png")
+
+        # One floating terminal, as Omarchy floats its own (875x600, centred).
+        launch(term.format(cls="org.omarchy.terminal"))
+        wait_for("org.omarchy.terminal")
+        settle(["org.omarchy.terminal"])
+        time.sleep(0.8)
+        f = clients("org.omarchy.terminal")
+        facts["floating"] = {"at": f[0]["at"], "size": f[0]["size"], "floating": f[0]["floating"]} if f else None
+        grab(caps / "floating.png")
+        close_all()
+        (caps / "facts.json").write_text(json.dumps(facts, indent=1))
+        print(f"qa-desktop: {slug} captured", flush=True)
+
+
+# Outside: the checks, the GPU and the sheet.
+
+def luminance(rgb):
+    import numpy as np
+    c = np.asarray(rgb, dtype=np.float64) / 255.0
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return c[..., 0] * 0.2126 + c[..., 1] * 0.7152 + c[..., 2] * 0.0722
+
+
+def ratio(a, b):
+    import numpy as np
+    la, lb = luminance(a), luminance(b)
+    return (np.maximum(la, lb) + 0.05) / (np.minimum(la, lb) + 0.05)
+
+
+def hexrgb(h):
+    h = h.lstrip("#")
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def box_blur(a, r):
+    import numpy as np
+    if r < 1:
+        return a
+    k = 2 * r + 1
+    p = np.pad(a, ((r, r), (r, r), (0, 0)), mode="edge").astype(np.float64)
+    c = p.cumsum(0).cumsum(1)
+    c = np.pad(c, ((1, 0), (1, 0), (0, 0)))
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+
+
+def erode(mask, n):
+    m = mask.copy()
+    for _ in range(n):
+        m[1:, :] &= m[:-1, :]
+        m[:-1, :] &= m[1:, :]
+        m[:, 1:] &= m[:, :-1]
+        m[:, :-1] &= m[:, 1:]
+    return m
+
+
+def load(path):
+    import numpy as np
+    from PIL import Image
+    return np.asarray(Image.open(path).convert("RGB")).astype(np.int16)
+
+
+def check(slug, out, gpu):
+    import numpy as np
+    caps = out / "caps" / slug
+    pal = colors(slug)
+    shell = tomllib.loads((ROOT / "themes" / slug / "shell.toml").read_text())
+    res = {"slug": slug, "checks": {}}
+    C = res["checks"]
+
+    def put(name, ok, detail):
+        C[name] = {"ok": bool(ok), "detail": detail}
+
+    cf = sh(str(ROOT / "tools/check-film"), str(ROOT / "themes" / slug))
+    shader_detail = "check-film ok" if cf.returncode == 0 else "check-film: " + cf.stderr.strip().splitlines()[0][:90]
+    g = gpu.get(slug)
+    if g:
+        shader_detail += f"; {g['1920x1080']:.2f} ms @1080p, {g['2880x1800']:.2f} ms @2880"
+    put("6 shader", cf.returncode == 0 and (g is None or g["2880x1800"] <= GPU_BUDGET_MS), shader_detail)
+
+    facts_path = caps / "facts.json"
+    if not facts_path.exists():
+        for n in ("1 config", "2 layout", "3 tiles", "4 halo", "5 legible"):
+            put(n, False, "no capture (the desktop did not reach this film)")
+        return res
+    F = json.loads(facts_path.read_text())
+    res["applied"] = F["applied"]
+    put("1 config", F["plugin"] and not F["configerrors"],
+        ("plugin not loaded; " if not F["plugin"] else "") + (F["configerrors"][:120] or "no config errors"))
+
+    # 2. film.lua's room and material against Hyprland's own values and the
+    # windows' real places.
+    mons = F["monitors"]
+    short = min(min(m["width"], m["height"]) / m["scale"] for m in mons)
+    density = DENSITY.get(pal.get("density"), 1.0)
+    gaps = int(short * 64 / 1440 * density + 0.5)
+    want = {"general:gaps_out": gaps, "general:gaps_in": gaps // 2,
+            "decoration:rounding": int(float(pal.get("radius", 0))), "general:border_size": int(float(pal.get("line_width", 1)))}
+    got = F["options"]
+    bad = [f"{k.split(':')[1]} {got.get(k)} != {v}" for k, v in want.items() if not isinstance(got.get(k), (int, float)) or round(got[k]) != v]
+    m0 = mons[0]
+    tiles = sorted(F.get("tiled") or [], key=lambda c: c["at"][0])
+    measured = ""
+    if len(tiles) == 2:
+        a, b = tiles
+        top = m0["reserved"][1] if m0.get("reserved") else 0
+        edge = a["at"][0] - m0["x"]
+        between = b["at"][0] - (a["at"][0] + a["size"][0])
+        lead = a["at"][1] - m0["y"] - top
+        measured = f"; measured edge {edge}, between {between}, below bar {lead}"
+        bw = want["general:border_size"]
+        ok_edge, ok_between = gaps + bw, 2 * (gaps // 2) + 2 * bw
+        if abs(edge - ok_edge) > 2 or abs(between - ok_between) > 2 or abs(lead - ok_edge) > 2:
+            bad.append(f"windows stand {edge}/{between}/{lead} px from edge/apart/bar, want {ok_edge}/{ok_between}/{ok_edge}")
+    else:
+        bad.append("the two tiled windows did not open")
+    put("2 layout", not bad, (", ".join(bad) if bad else f"gaps {gaps}/{gaps // 2}, rounding {want['decoration:rounding']}, border {want['general:border_size']}") + measured)
+
+    s = SCALE
+    before, after = load(caps / "empty-before.png"), load(caps / "empty-after.png")
+    tiled, floating = load(caps / "tiled.png"), load(caps / "floating.png")
+    H, W, _ = before.shape
+
+    # 3. Stale rectangles. Every grim capture starts a capture session whose
+    # first frame Hyprland repaints whole (ScreenshareFrame::share), so what
+    # can show here is what survives a full repaint: an imprint in the film's
+    # own persistent state. The empty desktop before the windows and after
+    # them differ by ambient motion, in soft blobs; a stale tile differs by a
+    # straight edge. A straight edge is a run of at least 160 px along one row
+    # (or column) where the difference steps sharply across it.
+    diff = box_blur(np.abs(after - before).max(axis=2)[..., None].astype(float), 1)[..., 0]
+    run_px = 160
+    def runs(step):
+        hit = step > 18
+        best = 0
+        cur = np.zeros(hit.shape[0], int)
+        for k in range(hit.shape[1]):
+            cur = np.where(hit[:, k], cur + 1, 0)
+            best = max(best, int(cur.max()))
+        return best
+    h_run = runs(np.abs(np.diff(diff, axis=0)))
+    v_run = runs(np.abs(np.diff(diff, axis=1)).T)
+    mask = erode(diff > 28, 3)
+    drift = float(np.abs(after - before).mean())
+    detail = f"straight edges {h_run}/{v_run} px (max {run_px}); drift {drift:.1f}"
+    if mask.any():
+        ys, xs = np.nonzero(mask)
+        detail += f"; changed box {xs.min()},{ys.min()} {xs.max() - xs.min() + 1}x{ys.max() - ys.min() + 1}"
+    put("3 tiles", max(h_run, v_run) < run_px, detail)
+    res["stale_mask"] = mask
+
+    # 4. The floating window's halo and frame.
+    fl = F.get("floating")
+    if fl:
+        x0, y0 = int(round(fl["at"][0] * s)), int(round(fl["at"][1] * s))
+        x1, y1 = x0 + int(round(fl["size"][0] * s)), y0 + int(round(fl["size"][1] * s))
+        R = int(48 * s)
+        ring = np.zeros((H, W), bool)
+        ring[max(0, y0 - R):min(H, y1 + R), max(0, x0 - R):min(W, x1 + R)] = True
+        ring[y0:y1, x0:x1] = False
+        clip = lambda img: (img >= 253).all(axis=2)
+        added = int((clip(floating) & ring).sum()) - int((clip(before) & ring).sum())
+        hfrac = max(0, added) / ring.sum()
+        peak = int(floating[ring].max(axis=1).max()) if ring.any() else 0
+        # The frame along each side: the floating capture less the empty one
+        # in a strip just outside the window, as a row profile.
+        rad = float(pal.get("radius", 0)) * s
+        band = int(18 * s)
+        prof = []
+        for xa, xb in ((max(0, x0 - band), max(0, x0 - int(2 * s))), (min(W, x1 + int(2 * s)), min(W, x1 + band))):
+            if xb - xa > 2:
+                d = luminance(floating[:, xa:xb]) - luminance(before[:, xa:xb])
+                prof.append(d.mean(axis=1) * 255)
+        cut, base = 0.0, 0.0
+        if prof:
+            p = np.mean(prof, axis=0)
+            steps = np.abs(np.diff(p))
+            t0, t1 = int(y0 + rad + 4 * s), int(y0 + 72 * s)
+            b0, b1 = int(y0 + 90 * s), int(y1 - rad - 8 * s)
+            if t1 > t0 and b1 > b0:
+                cut = float(steps[t0:t1].max())
+                base = float(np.percentile(steps[b0:b1], 95))
+        cut_bad = cut > max(6.0, 4 * base)
+        put("4 halo", hfrac < 0.002 and not cut_bad,
+            f"+{hfrac * 100:.2f}% clipped white in ring (peak {peak}); top-side step {cut:.1f} vs {base:.1f} lower" +
+            (" CUT" if cut_bad else ""))
+    else:
+        put("4 halo", False, "the floating terminal did not open")
+
+    # 5. Legibility: text on its glass over the palette's dark shades and the
+    # brightest world under the bar and between the windows, then the bar as
+    # captured.
+    glass = float(pal.get("glass", 0.85))
+    worst = []
+
+    def over(text, bg, alpha, world, where):
+        comp = glass * alpha * np.array(hexrgb(bg), float) + (1 - glass * alpha) * world
+        r = ratio(np.array(hexrgb(text), float), comp)
+        v = float(np.percentile(r, 0.5)) if np.ndim(r) else float(r)
+        worst.append((v, where))
+
+    shades = [pal[k] for k in ("background", "dark_background", "darker_background") if k in pal]
+    for part in ("bar", "menu"):
+        sec = shell.get(part, {})
+        for sh_ in shades:
+            over(sec["text"], sec["background"], float(sec.get("background-alpha", 1)), np.array(hexrgb(sh_), float), f"{part} on {sh_}")
+    bar = next((l for mon in F["layers"].values() for lvl in mon["levels"].values() for l in lvl if l["namespace"] == "omarchy-bar"), None)
+    bh = int(round((bar["h"] if bar else 28) * s))
+    under = box_blur(before[bh:bh + int(28 * s)], 6).reshape(-1, 3)
+    over(shell["bar"]["text"], shell["bar"]["background"], float(shell["bar"].get("background-alpha", 1)), under, "bar over world")
+    if len(tiles) == 2:
+        a, b = tiles
+        gx0, gx1 = int((a["at"][0] + a["size"][0]) * s) + 2, int(b["at"][0] * s) - 2
+        gy0, gy1 = int(a["at"][1] * s), int((a["at"][1] + a["size"][1]) * s)
+        if gx1 - gx0 > 2:
+            gap = box_blur(tiled[gy0:gy1, gx0:gx1], 6).reshape(-1, 3)
+            over(shell["menu"]["text"], shell["menu"]["background"], float(shell["menu"].get("background-alpha", 1)), gap, "menu over gap")
+    strip = before[: bh]
+    cols = strip.std(axis=0).max(axis=1) < 3.0
+    measured = None
+    if cols.sum() > 20:
+        bgpix = strip[:, cols].reshape(-1, 3).astype(float)
+        measured = float(np.percentile(ratio(np.array(hexrgb(shell["bar"]["text"]), float), bgpix), 0.5))
+        worst.append((measured, "bar as captured"))
+    lo = min(worst)
+    put("5 legible", lo[0] >= CONTRAST, f"worst {lo[0]:.2f}:1 ({lo[1]})" + (f"; bar captured {measured:.2f}:1" if measured else ""))
+    return res
+
+
+def ordered(res):
+    res["checks"] = dict(sorted(res["checks"].items()))
+    return res
+
+
+def gpu_times(slugs):
+    """One backdrop draw's GPU time per film, at 1920x1080 and 2880x1800,
+    the worse of the rest and drag moments, as tools/gpu-bench times it."""
+    import importlib.util
+    import moderngl
+    spec = importlib.util.spec_from_file_location("preview", ROOT / "tools/preview.py")
+    P = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(P)
+    ctx = moderngl.create_standalone_context(backend="egl", require=330)
+    out = {}
+    for slug in slugs:
+        out[slug] = {}
+        for (w, h), scale in (((1920, 1080), 1.0), ((2880, 1800), 1.25)):
+            P.PIXELS, P.LOGICAL = (w, h), (round(w / scale), round(h / scale))
+            fb = ctx.framebuffer(color_attachments=[ctx.texture((w, h), 4)])
+            worst = 0.0
+            for moment in ("rest", "drag"):
+                _, windows, focused, answers = next(m for m in P.storyboard() if m[0] == moment)
+                draw = P.scene(ctx, ROOT / "themes" / slug, 12.0, windows, focused, **answers)
+                fb.use()
+                ts = []
+                for _ in range(5):
+                    draw()
+                    q = ctx.query(time=True)
+                    with q:
+                        for _ in range(40):
+                            draw()
+                    ts.append(q.elapsed / 40 / 1e6)
+                worst = max(worst, sorted(ts)[2])
+            out[slug][f"{w}x{h}"] = worst
+            fb.release()
+    return out
+
+
+def sheet(results, out):
+    from PIL import Image, ImageDraw, ImageFont
+    import numpy as np
+    font = lambda size, bold=False: ImageFont.truetype(
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/liberation/LiberationSans-Regular.ttf", size)
+    shots = ["empty-before", "tiled", "floating", "menu", "empty-after"]
+    tw, th = 576, 360
+    label_w, pad, head = 300, 12, 70
+    rows = []
+    for r in results:
+        caps = out / "caps" / r["slug"]
+        tiles_ = []
+        for name in shots:
+            p = caps / f"{name}.png"
+            im = Image.open(p).convert("RGB").resize((tw, th), Image.LANCZOS) if p.exists() else Image.new("RGB", (tw, th), (40, 40, 40))
+            if name == "empty-after" and not r["checks"]["3 tiles"]["ok"] and r.get("stale_mask") is not None:
+                m = Image.fromarray((r["stale_mask"] * 255).astype("uint8")).resize((tw, th))
+                red = Image.new("RGB", (tw, th), (255, 0, 64))
+                im = Image.composite(red, im, m.point(lambda v: 200 if v else 0))
+            tiles_.append(im)
+        rows.append(tiles_)
+    W = label_w + len(shots) * (tw + pad) + pad
+    rh = th + 150
+    S = Image.new("RGB", (W, head + len(results) * rh), (18, 18, 22))
+    d = ImageDraw.Draw(S)
+    total = sum(1 for r in results for c in r["checks"].values() if not c["ok"])
+    d.text((pad, 18), f"qa-desktop  {len(results)} films  {'ALL PASS' if not total else f'{total} FAILURES'}", font=font(32, True),
+           fill=(120, 230, 140) if not total else (255, 90, 90))
+    for i, name in enumerate(shots):
+        d.text((label_w + pad + i * (tw + pad), head - 26), name, font=font(20), fill=(170, 170, 180))
+    for k, (r, tiles_) in enumerate(zip(results, rows)):
+        y = head + k * rh
+        ok = all(c["ok"] for c in r["checks"].values())
+        d.rectangle([pad, y + 4, label_w - pad, y + 40], fill=(40, 140, 70) if ok else (170, 40, 40))
+        d.text((pad + 8, y + 8), r["slug"], font=font(24, True), fill=(255, 255, 255))
+        d.text((pad + 8, y + 46), r.get("applied", ""), font=font(17), fill=(170, 170, 180))
+        for i, im in enumerate(tiles_):
+            S.paste(im, (label_w + pad + i * (tw + pad), y))
+        cy = y + th + 8
+        for j, (name, c) in enumerate(r["checks"].items()):
+            col = (120, 230, 140) if c["ok"] else (255, 90, 90)
+            x = label_w + pad + (j % 2) * ((W - label_w) // 2)
+            yy = cy + (j // 2) * 32
+            d.text((x, yy), ("PASS " if c["ok"] else "FAIL ") + name, font=font(19, True), fill=col)
+            d.text((x + 150, yy), c["detail"][:105], font=font(18), fill=(215, 215, 220))
+    S.save(out / "qa-sheet.png")
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--inside"]:
+        inside(Path(args[1]), args[2:])
+        return 0
+    out = Path(args[args.index("--out") + 1]) if "--out" in args else Path("/tmp/qa-desktop-out")
+    reuse = "--reuse" in args
+    slugs = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] != "--out")]
+    if "--all" in args or not slugs:
+        slugs = sorted(p.parent.name for p in (ROOT / "themes").glob("*/backdrop.frag"))
+    for slug in slugs:
+        if not (ROOT / "themes" / slug / "backdrop.frag").exists():
+            print(f"qa-desktop: {slug} is not a film theme", file=sys.stderr)
+            return 2
+    if not reuse:
+        within = subprocess.run([DOOR, "--within"], stdout=subprocess.PIPE, text=True)
+        if within.returncode:
+            os.execv(DOOR, [DOOR, sys.executable, *sys.orig_argv[1:]])
+        fits = subprocess.run([DOOR, "--within", "%dx%d" % SIZE]).returncode
+        if fits:
+            return fits
+    out.mkdir(parents=True, exist_ok=True)
+    gpu_file = out / "gpu.json"
+    if not reuse:
+        gpu = gpu_times(slugs)
+        gpu_file.write_text(json.dumps(gpu, indent=1))
+        for slug in slugs:
+            subprocess.run(["rm", "-rf", str(out / "caps" / slug)])
+        (out / "desktop").mkdir(exist_ok=True)
+        st = subprocess.run([str(ROOT / "tools/hidden-desktop"), "--fresh", "--size", "%dx%d" % SIZE, "--scale", str(SCALE),
+                             "--theme", slugs[0], "--out", str(out / "desktop"),
+                             "python3", str(ROOT / "tools/qa-desktop"), "--inside", str(out), *slugs]).returncode
+        if st == 75:
+            return 75
+        if st:
+            print(f"qa-desktop: the hidden desktop ended with {st}; {out}/desktop/desktop.log and hypr.*/ say why", file=sys.stderr)
+    gpu = json.loads(gpu_file.read_text()) if gpu_file.exists() else {}
+    results = [ordered(check(slug, out, gpu)) for slug in slugs]
+    sheet(results, out)
+    names = list(results[0]["checks"])
+    print(f"{'film':<20}" + "".join(f"{n.split()[1]:<10}" for n in names))
+    for r in results:
+        print(f"{r['slug']:<20}" + "".join(f"{'PASS' if r['checks'][n]['ok'] else 'FAIL':<10}" for n in names))
+    print()
+    for r in results:
+        for n, c in r["checks"].items():
+            if not c["ok"]:
+                print(f"FAIL {r['slug']:<18} {n:<10} {c['detail']}")
+    for r in results:
+        r.pop("stale_mask", None)
+    (out / "results.json").write_text(json.dumps(results, indent=1))
+    print(f"\n{out / 'qa-sheet.png'}")
+    return 1 if any(not c["ok"] for r in results for c in r["checks"].values()) else 0
+
+
+sys.exit(main())

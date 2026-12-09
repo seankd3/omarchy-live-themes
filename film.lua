@@ -79,10 +79,37 @@ local solid = (tonumber(colors.glass) or 0.85) >= 1
 local opaque = toggle_on("window-opaque") or solid
 local no_anim = toggle_on("no-animations")
 local corners_set = toggle_on("corners-rounded") or toggle_on("corners-sharp")
-local elev = colors.elevation or "glow"
-local shadow_color = elev == "glow" and glow("40") or (elev == "flat" and "rgba(12161c22)" or "rgba(12161c36)")
-local shadow_inactive = elev == "glow" and glow("10") or "rgba(12161c16)"
 local theme_radius = tonumber(colors.radius)
+
+-- How a film's windows stand off its world, by colors.toml's elevation (as
+-- tools/theme-build.py reads it, flat without one): flat sits on it with no
+-- shadow, bevel on a tight contact shadow, shadow on a wide soft one, and glow
+-- in an aura of the film's accent.
+local ELEVATION = {
+  flat = { enabled = false },
+  bevel = { enabled = true, range = 10, render_power = 4, color = "rgba(080a0f55)", color_inactive = "rgba(080a0f26)" },
+  shadow = { enabled = true, range = 32, render_power = 3, color = "rgba(080a0f44)", color_inactive = "rgba(080a0f1e)" },
+  glow = { enabled = true, range = 26, render_power = 3, color = glow("44"), color_inactive = glow("14") },
+}
+local elevation = ELEVATION[colors.elevation] or ELEVATION.flat
+
+-- How its windows move, by colors.toml's motion (theme-build.py's presets
+-- for the apps, glide without one): a curve, and speeds in tenths of a second
+-- for moving, opening and closing windows, the shell's layers and switching
+-- workspaces. glide eases long, snap lands fast, spring overshoots and
+-- settles, and step cuts: its workspaces switch at once.
+local MOTION = {
+  glide = { curve = { { 0.22, 1 }, { 0.36, 1 } }, windows = 3.6, open = 3.8, close = 1.6, pop = "popin 90%", layers = 3.2, workspaces = 4.0 },
+  snap = { curve = { { 0.12, 0.95 }, { 0.2, 1 } }, windows = 1.8, open = 2.0, close = 0.9, pop = "popin 94%", layers = 1.8, workspaces = 2.2 },
+  spring = { curve = { { 0.34, 1.36 }, { 0.64, 1 } }, windows = 4.2, open = 4.4, close = 1.4, pop = "popin 80%", layers = 3.4, workspaces = 4.6 },
+  step = { curve = { { 0.9, 0 }, { 0.1, 1 } }, windows = 1.4, open = 1.2, close = 0.8, pop = "popin 97%", layers = 1.2 },
+}
+local motion = MOTION[colors.motion] or MOTION.glide
+
+-- How much room the film leaves round its windows, by colors.toml's density:
+-- tight for the industrial and tactical films, airy for the showcase ones.
+local DENSITY = { tight = 0.55, balanced = 1.0, airy = 1.25 }
+local density = DENSITY[colors.density] or DENSITY.balanced
 
 if solid then
   -- An opaque film (glass = "1") keeps every window solid over the live
@@ -103,14 +130,14 @@ end
 -- Room around and between the windows for the backdrop's light to play in,
 -- in proportion to the screen: 64 px for each 1440 of the smallest screen's
 -- shorter side, the side a column of windows runs out of (64 at 2304x1440,
--- 48 at 1920x1080, 34 at 1366x768).
+-- 48 at 1920x1080, 34 at 1366x768), times the film's density.
 local function room()
   local short
   for _, m in ipairs(hl.get_monitors()) do
     local side = math.min(m.width, m.height) / m.scale
     short = math.min(short or side, side)
   end
-  return math.floor((short or 1440) * 64 / 1440 + 0.5)
+  return math.floor((short or 1440) * 64 / 1440 * density + 0.5)
 end
 local gaps = room()
 -- Which gaps are still film.lua's: none of the config after it has set them.
@@ -142,15 +169,29 @@ hl.on("monitor.layout_changed", function()
   end
 end)
 
+-- Borders are colors.toml's line_width, rounding its radius unless a Corners
+-- toggle is on, the shadow its elevation, and the motion its motion: all
+-- before the user's config and Omarchy's toggles, which set their own after.
 hl.config({
-  -- Shadow follows the theme's elevation (glow vs bevel/shadow/flat), and
-  -- rounding follows colors.toml's radius unless a Corners toggle is active.
+  general = { border_size = tonumber(colors.line_width) },
   decoration = {
     rounding = (not corners_set and theme_radius) and theme_radius or nil,
-    shadow = not no_anim and { enabled = true, range = 22, render_power = 3, color = shadow_color, color_inactive = shadow_inactive } or nil,
+    shadow = not no_anim and elevation or nil,
   },
   render = { use_shader_blur_blend = not opaque and not no_anim },
 })
+if not no_anim then
+  hl.curve("cinema", { type = "bezier", points = motion.curve })
+  hl.animation({ leaf = "windows", enabled = true, speed = motion.windows, bezier = "cinema" })
+  hl.animation({ leaf = "windowsIn", enabled = true, speed = motion.open, bezier = "cinema", style = motion.pop })
+  hl.animation({ leaf = "windowsOut", enabled = true, speed = motion.close, bezier = "linear", style = motion.pop })
+  hl.animation({ leaf = "border", enabled = true, speed = motion.windows, bezier = "cinema" })
+  hl.animation({ leaf = "layers", enabled = true, speed = motion.layers, bezier = "cinema" })
+  hl.animation({ leaf = "layersIn", enabled = true, speed = motion.layers, bezier = "cinema", style = "fade" })
+  if motion.workspaces then
+    hl.animation({ leaf = "workspaces", enabled = true, speed = motion.workspaces, bezier = "cinema", style = "slide" })
+  end
+end
 -- A light frost: text on the glass is opaque, so nothing behind it competes,
 -- and the backdrop's lines should read through (the heavier 8 x 3 frost
 -- smeared Tron's grid to black). Omarchy's glass toggles load after the theme

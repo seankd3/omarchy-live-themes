@@ -39,23 +39,25 @@ bright_cyan = "#8fbab2"
 bright_blue = "#93aee2"
 bright_magenta = "#a996c8"
 
-# Sumi glass (film.lua): the whole print reads through, its paper white
-# eased just under where muted text holds 4.5:1 (backdrop.frag, CEILING).
-glass = "0.52"
+# Sumi washi: 64% of each sheet stays, with the fibre of the paper (grain), so
+# the print reads through as a wash of ink and indigo.
+glass = "0.64"
 frost = "3"
+grain = "0.35"
 
 # Reaches furthest (contract.glsl, REACH): the paper-gold crest, exp(-d / 90).
 reach = "560"
 
 # Material tokens (tools/theme-build.py)
-radius = "6"
+radius = "2"
 control_shape = "match"
 line = "accent"
 line_width = "1"
-elevation = "flat"
+elevation = "shadow"
 label_font = "sans"
 label_case = "none"
 label_tracking = "0.04"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+material = "lacquer"

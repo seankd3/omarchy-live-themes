@@ -41,11 +41,11 @@ bright_cyan = "#337ef0"
 bright_blue = "#4d7bf5"
 bright_magenta = "#a85cf2"
 
-# Clear daylight glass (film.lua): the wallpaper reads through it, frosted
-# only lightly so petals and silk stay crisp. The backdrop lifts what is under
-# a window just enough that muted ink never needs holding.
-glass = "0.55"
+# Pressed-petal paper: 68% of each sheet stays, with the fibre of a botanical
+# paper (grain), so petals and silk read through soft.
+glass = "0.68"
 frost = "2"
+grain = "0.25"
 
 # Reaches furthest (contract.glsl, REACH): a slab's caustic, up to 110 px
 # beside it as it lags a moving slab, and its 60 px bend of the plane.

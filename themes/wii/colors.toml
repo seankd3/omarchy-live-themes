@@ -42,6 +42,9 @@ bright_magenta = "#7c4ab8"
 # Solid opaque porcelain windows over the brushed Wii silver-gray studio
 # backdrop, matching the real Wii System Menu (film.lua, plugin/main.cpp).
 glass = "1"
+# Glazed porcelain: a clearcoat lobe from the key light and a rolled
+# 12 px bevel glint round each pane (plugin/main.cpp, MATERIALS).
+material = "porcelain"
 
 # Reaches furthest (contract.glsl, REACH): its lift's light, exp(-d / 120).
 reach = "600"
@@ -58,3 +61,4 @@ label_tracking = "0.02"
 label_weight = "600"
 alert = "red"
 motion = "spring"
+density = "airy"

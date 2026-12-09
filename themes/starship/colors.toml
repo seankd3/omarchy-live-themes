@@ -44,6 +44,8 @@ bright_magenta = "#ffb3c1"
 glass = "0.5"
 # Hyprland's usual frost: the plume and the sky read through as light.
 frost = "3"
+grain = "0.2"
+sheen = "0.3"
 
 # Reaches furthest (contract.glsl, REACH): the focused window's amber,
 # exp(-d / 22) at 0.68 (glowReach 180 px).

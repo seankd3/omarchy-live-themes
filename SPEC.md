@@ -80,6 +80,14 @@ answer or the agents' text changes, and what clients redraw (a cursor, a
 clock) gets the world as it was, the world at half size and its frost kept
 (specs/smoothness.md, "The world keeps moving").
 
+**A field settles, then sleeps.** A film's persistent field (`stepField()`)
+steps on the world's own clock, so a frame drawn for a client's damage shows
+the field its surroundings show, never a newer one in a rectangle. It runs at
+full rate for 11.6 s after the desktop's last change, long enough for the
+slowest field the films keep to lose all but 1/255 of a window's imprint, and
+then stands still with the world: a field never keeps a resting desktop
+drawing, and never freezes halfway.
+
 **Theme switch.** `omarchy-theme-set` swaps `current/theme` and reloads
 Hyprland. The plugin reads `backdrop.frag` and `colors.toml` from
 `current/theme` on load and on every config reload, and compiles the program
@@ -132,19 +140,42 @@ touched. The patched shader is loaded with Hyprland's `reloadShaders`, only
 when it changes; Hyprland's own returns when the theme has no backdrop or the
 plugin unloads, and a Hyprland whose shader no longer has the expected shape
 gets solid windows and a notice. Glassy mode's 0.75 fade on Files is replaced
-by the same glass. The session's `film.lua` sets glow, glass and frost from
-the film's `colors.toml`: a film theme holds no Lua.
+by the same glass. The session's `film.lua` sets glass and frost from the
+film's `colors.toml`, and how its windows stand and move: `line_width` as the
+border, `radius` as the rounding, `elevation` as the shadow (flat none, bevel
+a tight contact shadow, shadow a wide soft one, glow an aura of the accent),
+`motion` as the curve and speeds of windows, layers and workspaces (glide,
+snap, spring, step), and `density` as the room round the windows (tight
+0.55, balanced 1, airy 1.25 of the screen's). A film theme holds no Lua.
 
 **Layers of glass.** Each background shade in `colors.toml` is its own layer
 (plugin/glass.glsl, `CINEMA_GLASSES` and `CINEMA_FROSTS`). `background` and
 `lighter_background` are the film's `glass`. `dark_background`, where apps
 put sidebars (T3 Code's, Files'), is 35% of the way from it to opaque, and
-`darker_background` is 50% of the way. Both dark shades sit over a frost
+`darker_background`, the shell's menu and launcher, is 72% of the way. Both dark shades sit over a frost
 twice as wide, made one level below the other in Hyprland's blur texture.
 So a sidebar reads as a thicker pane of frosted glass, even where its shade
 is only a level or two from the background's. The step adds no setting: a
 film gets the layers from the shades it already names, and a shade it does
 not name is the background's layer.
+
+**The pane's surface.** A pane has a material of its own, in the window's
+own coordinates so it moves with it, laid on its ground pixels (the theme's
+background shades) and never on its ink, whether the pane is glass or
+opaque. `colors.toml`'s `material` picks a row (plugin/main.cpp,
+`MATERIALS`: paper, porcelain, metal, phosphor, smoked, crystal, lacquer;
+flat without one) and any key of the theme's own overrides it: `tooth` (or
+`grain`), up to 7% of a pixel's light either way, in cells of `tooth_scale`
+px, drawn out across the light into streaks by `tooth_stretch` and toward a
+lattice of scanlines by `tooth_order`; `specular` (or `sheen`), up to 9%
+toward white, from a key light at `light` degrees, broad at `gloss` 0 and a
+tight streak at 1; `rim`, up to 6% over `rim_width` px inside the pane's
+rounded edge, a glint above 0 and a falloff below; and `refract`, on glass
+only, the frost's red and blue read a texel or two apart outward from the
+pane's middle. A row sets no transmission: `glass` and `frost` stay the one
+authority. Each term runs before the hold below, so it never takes muted
+text under 4.5:1, and each is compiled in only when it is used; an opaque
+film with no surface keeps Hyprland's own shader.
 
 The same step holds the glass to the palette, so a film draws its world at
 full strength behind it: where a pixel composited over Hyprland's frost

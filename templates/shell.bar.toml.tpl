@@ -1,5 +1,5 @@
 # Generated from colors.toml by tools/theme-build.py.
-background       = "{{ bar_bg }}"
+background       = "{{ glass_deep }}"
 background-alpha = 1.0
 text             = "{{ text_base }}"
 active           = "{{ alert }}"

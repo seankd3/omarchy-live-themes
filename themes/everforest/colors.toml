@@ -39,23 +39,25 @@ bright_cyan = "#97cfa5"
 bright_blue = "#93c9c1"
 bright_magenta = "#e0abc4"
 
-# Slate-moss glass (film.lua): half clear, so the ridge and the mist read
-# through it, the photo under it eased just under the 4.5:1 hold.
-glass = "0.50"
-frost = "3"
+# Damp mossy slate: 58% of each pane stays, over a wide frost with a fine
+# tooth (grain), so the ridge and the mist read through as soft light.
+glass = "0.58"
+frost = "4"
+grain = "0.3"
 
 # Reaches furthest (contract.glsl, REACH): the canopy's lift, exp(-d / 110).
 reach = "600"
 
 # Material tokens (tools/theme-build.py)
-radius = "12"
+radius = "10"
 control_shape = "pill"
 line = "foreground"
 line_width = "1"
-elevation = "bevel"
+elevation = "shadow"
 label_font = "sans"
 label_case = "none"
 label_tracking = "0.01"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+material = "smoked"

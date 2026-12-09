@@ -39,18 +39,20 @@ bright_cyan = "#a4daff"
 bright_blue = "#8db0ff"
 bright_magenta = "#c7a9ff"
 
-# Clear indigo glass: half of a window's background is the wallpaper through
-# the frost (film.lua). The world drawn for the frost folds its light under
-# the ceiling that holds muted text at 4.5:1, so the glass never greys it.
-glass = "0.48"
+# Wet neon acrylic: about half of a window's background is the wallpaper
+# through the frost, with a wet wash of light across its top (sheen) and the
+# neon split at its rim (refract). The glass holds muted text at 4.5:1.
+glass = "0.46"
 frost = "3"
+sheen = "0.65"
+refract = "0.45"
 
 # Reaches furthest (contract.glsl, REACH): the focused window's aura,
 # exp(-d / 26) at 0.75 (glowReach 214 px).
 reach = "250"
 
 # Material tokens (tools/theme-build.py)
-radius = "6"
+radius = "12"
 control_shape = "match"
 line = "accent"
 line_width = "1"
@@ -61,3 +63,4 @@ label_tracking = "0.03"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+material = "crystal"

@@ -39,11 +39,11 @@ bright_cyan = "#d6b672"
 bright_blue = "#adb77b"
 bright_magenta = "#d19e72"
 
-# Smoked glass (film.lua): the painting reads through it, the haze drifts
-# behind, never over the text. The glass holds muted text at 4.5:1, so muted
-# and backdrop.frag's CEILING set how clear.
-glass = "0.52"
-frost = "3"
+# Smoked swamp glass: 66% of each pane stays, over a wide frost with a fine
+# tooth (grain), so the painting is a dim haze behind the text.
+glass = "0.66"
+frost = "4"
+grain = "0.4"
 
 # Reaches furthest (contract.glsl, REACH): the haze a window holds, exp(-d / 110).
 reach = "560"

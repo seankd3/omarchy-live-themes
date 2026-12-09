@@ -1,367 +1,444 @@
 // omarchy-cinema contract 18
-// Nord: looking down into a slab of clear Nordic lake ice, twenty
-// centimetres thick over black water, on an aurora night. The ice absorbs
-// red first (Beer-Lambert), so what lies deep in it reads teal and indigo.
-// Pressure cracks hang in it at three depths, each a hairline with its plane
-// falling away into the ice, pale where the aurora reaches it and catching a
-// thin glint only where the light grazes one of its facets. Strings of air
-// bubbles stand frozen where they rose. The aurora's light comes through the
-// rippled top of the ice and gathers below in slow silky folds (caustics).
-// The depths slide apart as the workspace moves. Windows rest on the ice like
-// warm glass weights: each slowly melts a clear dark pool beneath it, rimmed
-// with frost glints; a dragged one etches a trail of crystal that refreezes;
-// a dropped one rings the cracks with an acoustic wave (stepField()).
+// Nord: the wallpaper Omarchy shows, seen through a living arctic lens. The
+// photograph itself is never redrawn and never smeared: every crag, ring,
+// star and blind stays the pixel it was. What lives is the air in front of
+// it, read from the picture's own light. Where it is luminous sky, slow
+// translucent mist veils drift in two layers and cold shafts slant down from
+// the upper left; deep darks (a black moon, black sand, a shadowed room)
+// hold pitch obsidian, and the bright air hugging them breathes. Its own
+// stars and ring dust twinkle where they are, and a few catch ice-cyan
+// glints. Low, level, mid-light bands read as water and ripple, damped with
+// distance. The air is real (stepField()): a dragged window swirls and
+// parts the mist into eddies off its trailing corners, a landed one sends a
+// calm ice-cyan frost wave out that bends the mist and lights the edges it
+// crosses. Behind the glass the scene stills and rolls off under the 4.5:1
+// hold, in polar ice (specs/depth.md).
 
-const vec3 ABYSS   = vec3(0.075, 0.094, 0.133); // #131822
-const vec3 STEEL   = vec3(0.298, 0.337, 0.416); // #4c566a
+const vec3 LUMA    = vec3(0.2126, 0.7152, 0.0722);
+const vec3 POLAR   = vec3(0.180, 0.204, 0.251); // #2e3440
+const vec3 ARCTIC  = vec3(0.051, 0.067, 0.102); // #0d111a
 const vec3 GLACIER = vec3(0.369, 0.506, 0.675); // #5e81ac
 const vec3 FROST   = vec3(0.533, 0.753, 0.816); // #88c0d0
-const vec3 TEAL    = vec3(0.561, 0.737, 0.733); // #8fbcbb
-const vec3 SNOW    = vec3(0.847, 0.871, 0.914); // #d8dee9
-const vec3 LUMA    = vec3(0.2126, 0.7152, 0.0722);
-// Aurora light as it is emitted: Nord's green #a3be8c, cyan #88c0d0 and
-// violet #b48ead, saturated as emitted light is.
-const vec3 GREEN_LIGHT  = vec3(0.36, 0.84, 0.56);
-const vec3 CYAN_LIGHT   = vec3(0.34, 0.76, 0.86);
-const vec3 VIOLET_LIGHT = vec3(0.62, 0.44, 0.80);
-// How much of each channel one slab thickness absorbs.
-const vec3 SIGMA   = vec3(2.3, 0.95, 0.60);
+const vec3 MINT    = vec3(0.561, 0.737, 0.733); // #8fbcbb
+const vec3 VIOLET  = vec3(0.706, 0.557, 0.678); // #b48ead
+const vec3 SNOW    = vec3(0.925, 0.937, 0.957); // #eceff4
+const vec3 CYAN_L  = vec3(0.30, 0.74, 0.94);
+const vec3 VIOLET_L = vec3(0.62, 0.38, 0.86);
+const vec3 MIST    = vec3(0.80, 0.87, 0.93);
+// The cold light comes from the upper left, as in the black moon's sky.
+const vec2 LIGHT   = vec2(-0.42, -0.91);
 
+// The scene's light under the glass (sRGB luma): its own up to KNEE,
+// rolling off toward CEILING, so muted #aeb7c9 holds 4.5:1 over 0.44 of it.
 const float CEILING = 0.36;
 const float KNEE    = 0.20;
-// The three depths of cracks, near to far, as fractions of the slab, and how
-// far each slides with the workspace.
-const vec3 DEPTH = vec3(0.12, 0.42, 0.80);
-const vec3 SLIDE = vec3(0.30, 0.17, 0.07);
-
-vec3 underIce(vec3 c) {
+vec3 underGlass(vec3 c) {
     float luma = dot(c, LUMA), over = max(luma - KNEE, 0.0);
     float held = luma - over + (CEILING - KNEE) * (1.0 - exp(-over / (CEILING - KNEE)));
     float fold = 1.0 - held / max(luma, 1e-4);
-    return mix(c * (1.0 - fold), GLACIER * (held / dot(GLACIER, LUMA)), 0.7 * fold);
+    vec3 ice = mix(GLACIER, FROST, 0.4);
+    return mix(c * (1.0 - fold), ice * (held / dot(ice, LUMA)), 0.25 * fold);
 }
 
-vec3 through(float z) {
-    return exp(-SIGMA * z);
+bool hasPhoto() {
+    return wallpaperSize.x > 0.0 && wallpaperSize.y > 0.0;
 }
 
-const mat2 TURN = mat2(0.80, -0.60, 0.60, 0.80);
-
-float fbm(vec2 p, int octaves) {
-    float s = 0.0, a = 0.5;
-    for (int k = 0; k < 4; k++) {
-        if (k >= octaves) break;
-        s += a * noise(p);
-        p = TURN * p * 2.03 + 1.7;
-        a *= 0.5;
-    }
-    return s;
+// With no wallpaper: deep Nordic slate, a polar night lifting to dusk over
+// the horizon.
+vec3 slate(vec2 px) {
+    vec2 uv = px / resolution;
+    float n = noise(px * 0.0016 + orbit(60.0, 0.4)) * 0.6 + noise(px * 0.004 + 3.7) * 0.4;
+    float lift = clamp(0.25 + 0.6 * uv.y - 0.25 * abs(uv.x - 0.5) + (n - 0.5) * 0.25, 0.0, 1.0);
+    return mix(ARCTIC, POLAR * 1.15, lift * lift);
 }
 
-// Where the aurora's light reaches the ice at all: broad slow drifts.
-float auroraReach(vec2 q) {
-    float n = fbm(q * 0.42 + orbit(240.0, 0.30) + 3.1, 2);
-    return smoothstep(0.24, 0.66, n);
+// The photograph at px as wallpaperAt() places it, at mip `lod`.
+vec3 photoLod(vec2 px, float lod) {
+    if (!hasPhoto()) return slate(px);
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    vec2 drawn = wallpaperSize * scale;
+    vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
+    return textureLod(wallpaper, clamp(uv, vec2(0.001), vec2(0.999)), lod).rgb;
 }
 
-// The rippled top of the ice over q: how it bends the light passing down.
-vec2 ripple(vec2 q) {
-    return vec2(fbm(q * 0.8 + orbit(120.0, 0.45), 3), fbm(q * 0.8 + vec2(5.2, 1.3) - orbit(180.0, 0.35), 3));
+// The photograph at px at its sharpest: as wallpaperAt() reads it, its mip
+// level biased a third of a level finer, so the grain and the stars stay crisp
+// where the screen draws it smaller than its pixels.
+vec3 photoAt(vec2 px) {
+    if (!hasPhoto()) return slate(px);
+    float scale = max(resolution.x / wallpaperSize.x, resolution.y / wallpaperSize.y);
+    vec2 drawn = wallpaperSize * scale;
+    vec2 uv = (px + (drawn - resolution) * 0.5) / drawn;
+    return texture(wallpaper, clamp(uv, vec2(0.001), vec2(0.999)), -0.3).rgb;
 }
 
-// The aurora's light gathered at depth z, bent by ripple w: slow folds, and each fold into fine strands either side of its
-// brightest (interference, `silk` of them showing), green at its heart, cyan
-// above, violet below, waxing and waning along its length; softer and bluer
-// the deeper it reaches.
-vec3 caustic(vec2 q, vec2 w, float z, float silk) {
-    float fold = fbm(q * 1.15 + w * 2.2 - z * 3.0, 3) - 0.47;
-    float soft = 0.016 + 0.030 * z;
-    float envelope = exp(-abs(fold) / (soft * 6.0));
-    float strands = 0.5 + 0.5 * cos(fold / soft * 3.4 + cycle(60.0) * TAU);
-    strands *= strands * strands;
-    float along = smoothstep(0.15, 0.85, noise(q * 2.0 + w * 1.5 + orbit(60.0, 0.4)));
-    vec3 hue = mix(VIOLET_LIGHT * 0.6, GREEN_LIGHT, smoothstep(-3.0 * soft, 0.0, fold));
-    hue = mix(mix(hue, CYAN_LIGHT, smoothstep(0.0, 5.0 * soft, fold)), vec3(dot(hue, LUMA)), 0.15);
-    vec3 c = hue * envelope * (1.0 - silk + silk * (0.35 + 1.1 * strands)) * (0.15 + 0.85 * along * along);
-    return c + mix(CYAN_LIGHT, GREEN_LIGHT, 0.5) * smoothstep(-0.12, 0.10, fold) * 0.10;
+// Where the photograph is read for px: zoomed 2% so it can lean, breathing
+// half a percent every 30 s, leaning away from the focused window.
+vec2 recessed(vec2 px) {
+    vec2 c = resolution * 0.5;
+    float zoom = 1.02 + 0.005 * sin(cycle(30.0) * TAU);
+    vec2 lean = (c - focused.xy - focused.zw * 0.5) * 0.01 * focusAlpha;
+    return c + (px - c) / zoom + lean;
 }
 
-// A stratum's cracks at q, in cells of `cell`, a `density` of them holding
-// one: a long pressure crack along one of two directions the ice was pushed,
-// straight but for one kink, tapering at its ends, its plane falling away to
-// one side into the ice and scored across by hackle marks. Returns (plane,
-// hairline, glint). `aa` is a drawn pixel in q's units, `blur` how much the
-// ice between softens it.
-vec3 cracks(vec2 q, float cell, float density, float seed, float aa, float blur, vec3 halfway) {
-    vec3 sum = vec3(0.0);
-    vec2 base = floor(q / cell);
-    float soft = aa * blur;
-    for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-            vec2 id = base + vec2(float(i), float(j)) + seed;
-            float h = hash(id);
-            if (h > density) continue;
-            vec2 r = vec2(hash(id + 3.7), hash(id + 9.1));
-            vec2 c = (id - seed + 0.2 + 0.6 * r) * cell;
-            float family = h / density;
-            float angle = (family < 0.5 ? 0.38 : family < 0.85 ? -0.62 : 1.25) + (hash(id + 5.3) - 0.5) * 0.55;
-            vec2 dir = vec2(cos(angle), sin(angle));
-            vec2 d = q - c;
-            float u = dot(d, dir);
-            float reach = cell * (0.35 + 0.75 * r.x * r.x);
-            if (abs(u) > reach) continue;
-            float t = u / reach;
-            float taper = 1.0 - t * t;
-            // One kink: past it the crack turns a few degrees.
-            float kink = (r.y - 0.5) * reach;
-            float v = dot(d, vec2(-dir.y, dir.x)) - max(u - kink, 0.0) * (hash(id + 2.9) - 0.5) * 0.30
-                    - cell * 0.0035 * (noise(vec2(u / cell * 60.0, h * 31.0)) - 0.5);
-            float side = hash(id + 1.3) < 0.5 ? -1.0 : 1.0;
-            float x = v * side;
-            float widest = cell * (0.03 + 0.16 * hash(id + 7.7)) * taper;
-            if (x < -soft * 4.0 || x > widest + soft * 3.0) continue;
-            float width = widest * (0.35 + 0.65 * noise(vec2(u / cell * 2.5, h * 20.0)));
-            float hackle = 0.65 * noise(vec2(u / cell * 55.0, x / max(width, aa) * 1.2 + h * 9.0))
-                         + 0.35 * noise(vec2(u / cell * 150.0, x / max(width, aa) * 2.5 + h * 3.0));
-            float plane = x > 0.0 ? (0.35 + 0.65 * exp(-x / (width * 0.25 + soft))) * (1.0 - smoothstep(width * 0.55, width + soft, x)) : 0.0;
-            plane *= (0.30 + 0.70 * hackle * hackle) * taper;
-            float line = exp(-abs(v) / soft) * sqrt(taper) / blur;
-            // The plane's facets lean by the hackle; where one faces the
-            // halfway vector between the light and the eye, it glints.
-            vec2 out_ = vec2(-dir.y, dir.x) * side;
-            vec3 n = normalize(vec3(-out_, 0.3 + 2.2 * hackle * hash(id + 8.3) + 0.6 * hash(id + 4.1)));
-            float glint = pow(max(dot(n, halfway), 0.0), 40.0) * (line + 0.25 * plane);
-            sum = max(sum, vec3(plane, line, glint));
-        }
-    }
-    return sum;
-}
-
-// A stratum's frozen bubble trails at q: lanes `lane` wide, a few holding a
-// short string of milky air discs, smaller where they rose later.
-float bubbles(vec2 q, float lane, float seed, float aa) {
-    q = vec2(q.x + q.y * 0.18, q.y);
-    float l = floor(q.x / lane);
-    float stretch = lane * 11.0;
-    float block = floor(q.y / stretch);
-    vec2 id = vec2(l, block) + seed;
-    if (hash(id) > 0.075) return 0.0;
-    float from = hash(id + 2.1) * 0.5, to = from + 0.2 + 0.35 * hash(id + 4.4);
-    float along = q.y / stretch - block;
-    if (along < from || along > to) return 0.0;
-    float step_ = lane * (0.30 + 0.35 * hash(id + 6.6));
-    float k = floor(q.y / step_);
-    float s = hash(vec2(k, l) + seed + 0.5);
-    if (s < 0.2) return 0.0;
-    float rise = (along - from) / (to - from);
-    float radius = lane * (0.08 + 0.16 * s) * (1.0 - 0.65 * rise);
-    vec2 at = vec2((l + 0.5) * lane + lane * 0.10 * sin(k * 1.7 + l), (k + 0.25 + 0.5 * hash(vec2(l, k) + seed + 8.8)) * step_);
-    vec2 o = (q - at) * vec2(1.0, 1.35);
-    float d = length(o);
-    if (d > radius + aa * 2.0) return 0.0;
-    float body = 1.0 - smoothstep(radius - aa, radius + aa, d);
-    float milk = 0.45 + 0.55 * smoothstep(radius * 0.3, radius, d);
-    float spot = exp(-length(o + radius * vec2(0.30, 0.35)) / max(aa * 0.7, radius * 0.16));
-    return body * milk + spot;
-}
-
-// The field, at a quarter of the screen, a step of 1/120 s: .r how melted
-// the ice is (warm windows resting on it melt a pool that refreezes once
-// they leave), .g the scratches a window dragged or resized across it cuts
-// (its corners and edges score lines along its path, which heal over
-// seconds), .b and .a the height and speed of an acoustic wave a dropped
-// window sets ringing through the slab.
+// The polar air (RGBA16F at 1/4 res): rg how fast it moves (px a second),
+// ba how far the mist has been pushed (px), drifting back.
 vec4 stepField(vec2 px) {
-    vec4 here = fieldAt(px);
-    vec4 e = fieldOffset(px, vec2(1.0, 0.0)), w_ = fieldOffset(px, vec2(-1.0, 0.0));
-    vec4 n = fieldOffset(px, vec2(0.0, -1.0)), s = fieldOffset(px, vec2(0.0, 1.0));
-    float melt = mix(here.r, (e.r + w_.r + n.r + s.r) * 0.25, 0.08);
-    float etch = here.g * 0.996;
-    float h = here.b;
-    float v = (here.a + 0.24 * (e.b + w_.b + n.b + s.b - 4.0 * h)) * 0.984;
+    vec2 texel = resolution / max(fieldSize, vec2(1.0));
+    vec4 cur = fieldAt(px);
+    vec4 from = fieldOffset(px, -cur.rg * dt / texel);
+    vec4 around = 0.25 * (fieldOffset(px, vec2(1.0, 0.0)) + fieldOffset(px, vec2(-1.0, 0.0))
+                        + fieldOffset(px, vec2(0.0, 1.0)) + fieldOffset(px, vec2(0.0, -1.0)));
+    vec4 st = mix(from, around, 0.12);
+    vec2 v = st.rg * (1.0 - dt / 0.9);
+    vec2 push = st.ba;
 
-    float warm = 0.0;
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
-        float d = edgeDistance(w);
-        if (d > 60.0) continue;
-        warm = max(warm, (1.0 - smoothstep(-10.0, 3.0, d)) * w.alpha * (0.75 + 0.25 * w.lift));
-        vec2 motion = w.velocity + w.sizeVelocity * 0.5;
-        float speed = length(motion);
-        if (speed > 30.0 && abs(d) < 14.0) {
-            // Grit under the edge cuts along the motion: lanes across it, a
-            // few of them scored, so the trail is lines, not a smear.
-            float across = dot(px - w.rect.xy, vec2(-motion.y, motion.x) / speed);
-            float grit = smoothstep(0.80, 0.96, noise(vec2(across * 0.07, float(i) * 3.1)));
-            etch = max(etch, min(speed / 900.0, 1.0) * w.alpha * (1.0 - smoothstep(4.0, 14.0, abs(d))) * min(grit, 1.0));
+        float speed = length(w.velocity);
+        vec2 c = w.rect.xy + w.rect.zw * 0.5;
+        if (speed > 20.0 && w.d > -4.0) {
+            // The air it drags behind it, along where it was in the last 0.25 s.
+            vec2 ab = -w.velocity * 0.25;
+            float t = clamp(dot(px - c, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+            float dd = max(rectDistance(px - ab * t, w.rect, w.rounding), 0.0);
+            float drag = exp(-dd / 40.0) * (1.0 - 0.6 * t) * w.alpha;
+            v += (w.velocity * 0.5 - v) * min(drag * dt * 8.0, 1.0);
+            // Counter-rotating frost-vapour eddies off its two trailing corners.
+            vec2 dir = w.velocity / speed;
+            for (int k = 0; k < 4; k++) {
+                vec2 corner = w.rect.xy + w.rect.zw * vec2(float(k & 1), float(k >> 1));
+                vec2 out_ = corner - c;
+                float trailing = max(-dot(normalize(out_), dir), 0.0);
+                vec2 r = px - corner;
+                float dist = length(r);
+                float spin = sign(dir.x * out_.y - dir.y * out_.x);
+                vec2 swirl = vec2(-r.y, r.x) / max(dist, 1.0) * spin * min(speed, 1600.0) * 0.6;
+                v += swirl * trailing * exp(-dist / 80.0) * smoothstep(0.0, 18.0, dist) * dt * 7.0 * w.alpha;
+            }
         }
-        if (abs(w.impact) > 0.02) v += abs(w.impact) * w.alpha * 0.06 * exp(-abs(d - 2.0) / 6.0);
+        // A resizing window's moving edges push the mist before them.
+        if (dot(abs(w.sizeVelocity), vec2(1.0)) > 20.0 && w.d > -4.0) {
+            vec2 n = edgeNormal(px, w.rect, w.rounding);
+            vec2 moving = w.sizeVelocity * step(0.5, n);
+            v += n * dot(n, moving) * exp(-max(w.d, 0.0) / 30.0) * dt * 6.0;
+        }
     }
-    melt += (warm - melt) * (warm > melt ? 0.008 : 0.003);
-    h = clamp((h + v) * 0.996, -1.5, 1.5);
-    return vec4(clamp(melt, 0.0, 1.0), min(etch, 1.0), h, clamp(v, -1.5, 1.5));
+    // A landing window breathes the air out; a closing one draws it in.
+    for (int k = impulseCount - 1; k >= 0; k--) {
+        vec4 e = impulses[k];
+        if (e.z > 0.4) break;
+        int kind = impulseKinds[k];
+        if (kind != LAND && kind != CLOSE && kind != OPEN) continue;
+        float d = max(impulseDistance(px, k), 0.0);
+        vec4 r = impulseRect(k);
+        vec2 n = normalize(px - r.xy - r.zw * 0.5 + 1e-3);
+        float pulse = exp(-e.z * 10.0) * e.w;
+        float sgn = kind == CLOSE ? -0.6 : (kind == OPEN ? 0.5 : 1.0);
+        v += n * sgn * 4200.0 * pulse * exp(-d / 120.0) * dt;
+    }
+    push += v * dt * 0.35;
+    push *= 1.0 - dt / 1.4;
+    v /= max(1.0, length(v) / 1600.0);
+    push /= max(1.0, length(push) / 40.0);
+    return vec4(v, push);
 }
 
-// The desktop's answers: light, and in .a how hard a landing rings the
-// cracks where its wave passes.
-vec4 answers(vec2 px) {
-    vec4 out_ = vec4(0.0);
+// The air at px, its quarter-res texels smoothed into each other.
+vec4 fieldSmooth(vec2 px) {
+    if (fieldSize.x <= 0.0) return vec4(0.0);
+    vec4 f = fieldAt(px);
+    if (dot(abs(f), vec4(1.0)) < 0.02) return f;
+    return 0.25 * (fieldOffset(px, vec2(0.7, 0.7)) + fieldOffset(px, vec2(-0.7, 0.7))
+                 + fieldOffset(px, vec2(0.7, -0.7)) + fieldOffset(px, vec2(-0.7, -0.7)));
+}
+
+// A mist veil at p: long silky wisps stretched level, warped by a slower
+// field so they curl as they drift, 0 to 1.
+float veil(vec2 p, float drift, float seed) {
+    vec2 q = p * vec2(0.0009, 0.0026) + vec2(drift, seed);
+    vec2 warp = vec2(noise(q * 0.6 + orbit(60.0, 0.5) + seed), noise(q * 0.6 - orbit(60.0, 0.5) + 4.1 + seed)) - 0.5;
+    q += warp * 1.4;
+    float n = noise(q) * 0.62 + noise(q * 2.3 + 1.7) * 0.28 + noise(q * 5.1 + 3.3) * 0.10;
+    return smoothstep(0.42, 0.82, n);
+}
+
+// Backlit ice-haze shafts falling from the upper left: how bright at px.
+float shafts(vec2 px) {
+    vec2 src = vec2(-resolution.x * 0.15, -resolution.y * 0.3) + orbit(120.0, resolution.x * 0.04);
+    vec2 dir = normalize(vec2(1.0, 0.55));
+    vec2 p = px - src;
+    float a = dot(p, vec2(-dir.y, dir.x)) / resolution.x;
+    float s = noise(vec2(a * 11.0, 0.0) + orbit(120.0, 0.8)) * 0.7 + noise(vec2(a * 29.0, 5.0) - orbit(60.0, 0.5)) * 0.3;
+    float along = max(dot(p, dir), 0.0) / resolution.x;
+    return smoothstep(0.5, 0.9, s) * exp(-along * 0.9);
+}
+
+// What happened lately, answered at px: light, and the frost wave's front
+// (ring strength) and its outward direction.
+vec3 answers(vec2 px, out float wave, out vec2 waveDir) {
+    vec3 light = vec3(0.0);
+    wave = 0.0;
+    waveDir = vec2(0.0);
     for (int k = impulseCount - 1; k >= 0; k--) {
         vec4 e = impulses[k];
         int kind = impulseKinds[k];
         float age = e.z;
-        if (age > 1.4) break;
+        if (age > 2.6) break;
         if (kind == CLOSE) {
-            out_.rgb += GLACIER * glowLine(closingFront(px, e), 1.2) * 0.40 * swell(age, 0.1, 1.1);
+            if (age < 1.4) light += FROST * glowLine(closingFront(px, e), 1.5) * 0.45 * swell(age, 0.1, 1.2);
             continue;
         }
         float d = impulseDistance(px, k);
         if (d < 0.0) continue;
         if (kind == LAND) {
-            float fade = (1.0 - smoothstep(0.0, 1.2, age)) * e.w;
-            out_.a += exp(-abs(d - age * 280.0) / 28.0) * fade;
-            out_.rgb += mix(SNOW, FROST, 0.6) * exp(-d / (10.0 + age * 60.0)) * 0.12 * fade;
+            // A calm frost wave at 560 px a second, its harmonic trailing at
+            // two thirds the speed.
+            float fade = (1.0 - smoothstep(0.4, 2.6, age)) * e.w;
+            float f1 = (d - age * 560.0) / (34.0 + age * 46.0);
+            float f2 = (d - age * 373.0) / (28.0 + age * 36.0);
+            float ring = exp(-f1 * f1) + 0.45 * exp(-f2 * f2);
+            wave += ring * fade;
+            vec4 r = impulseRect(k);
+            waveDir += normalize(px - r.xy - r.zw * 0.5 + 1e-3) * ring * fade;
+            light += FROST * exp(-d / (14.0 + age * 36.0)) * 0.2 * (1.0 - smoothstep(0.0, 1.0, age)) * e.w;
+        } else if (age > 1.4) {
+            continue;
         } else if (kind == OPEN) {
-            out_.rgb += FROST * glowLine(openingFront(d, min(age, 0.7)), 1.2) * 0.50 * swell(age, 0.1, 0.7);
+            light += mix(FROST, SNOW, 0.4) * glowLine(openingFront(d, min(age, 0.7)), 1.5) * 0.6 * swell(age, 0.1, 0.7);
         } else if (kind == FOCUS) {
-            out_.rgb += mix(FROST, TEAL, 0.4) * 0.40 * focusWarmth(d, e);
+            light += FROST * 0.45 * focusWarmth(d, e);
         }
     }
-    return out_;
+    return light;
+}
+
+// The photograph seen through the living air at px, with nothing in front
+// of it: its colour, and how stirred the air is there.
+vec3 scene(vec2 px, float calm, float wave, vec2 waveDir, out float stirred) {
+    vec4 f = fieldSmooth(px);
+    stirred = smoothstep(1.0, 16.0, length(f.ba)) + smoothstep(60.0, 700.0, length(f.rg));
+    // The photograph never moves with the air: only the mist does.
+    vec2 q0 = recessed(px);
+
+    if (spread > 0.0) {
+        float lod = log2(max(spread * max(wallpaperSize.x / resolution.x, wallpaperSize.y / resolution.y), 1.0));
+        return photoLod(q0, lod);
+    }
+    if (calm <= 0.0) return photoAt(q0);
+
+    // What kind of place this is, from the photograph read broad: the
+    // luminous air, the deep darks, which way its edges run.
+    const float H = 6.0;
+    vec3 cr = photoLod(q0 + vec2(H, 0.0), 3.0), cl = photoLod(q0 - vec2(H, 0.0), 3.0);
+    vec3 cd = photoLod(q0 + vec2(0.0, H), 3.0), cu = photoLod(q0 - vec2(0.0, H), 3.0);
+    vec3 blur = 0.25 * (cr + cl + cd + cu);
+    vec2 g = vec2(dot(cr - cl, LUMA), dot(cd - cu, LUMA));
+    vec3 broad = photoLod(q0, 6.0);
+    float by = dot(broad, LUMA);
+    float bsat = max(broad.r, max(broad.g, broad.b)) - min(broad.r, min(broad.g, broad.b));
+    float v = px.y / resolution.y;
+
+    // Water: low, mid-light, cool, and level read broad (a mountain's
+    // foot slopes, a shore's bands run flat), or smooth.
+    float water = smoothstep(0.7, 0.82, v) * smoothstep(0.22, 0.3, dot(blur, LUMA)) * (1.0 - smoothstep(0.12, 0.22, bsat));
+    if (water > 0.01) {
+        const float B = 40.0;
+        vec2 gb = vec2(dot(photoLod(q0 + vec2(B, 0.0), 5.0) - photoLod(q0 - vec2(B, 0.0), 5.0), LUMA),
+                       dot(photoLod(q0 + vec2(0.0, B), 5.0) - photoLod(q0 - vec2(0.0, B), 5.0), LUMA));
+        float strong = smoothstep(0.01, 0.04, length(gb));
+        water *= mix(1.0, smoothstep(1.2, 3.0, abs(gb.y) / max(abs(gb.x), 1e-3)), strong);
+    }
+    vec2 q = q0;
+    if (water > 0.01) {
+        // Perspective: the nearer (lower) the water, the longer and wider
+        // its ripples.
+        float near = smoothstep(0.6, 1.0, v);
+        float k = mix(0.32, 0.12, near);
+        float amp = mix(0.4, 1.3, near) * water * calm;
+        q.x += amp * sin(q0.y * k - cycle(5.0) * TAU + noise(q0 * vec2(0.008, 0.04)) * 6.0);
+        q.y += amp * 0.35 * sin(q0.y * k * 1.7 + q0.x * 0.012 - cycle(4.0) * TAU);
+    }
+
+    vec3 c0 = photoAt(q);
+    float l0 = dot(c0, LUMA);
+    float lb = dot(blur, LUMA);
+    vec3 col = c0;
+
+    // Obsidian: the deep darks are held as they are, mist and all.
+    float obsidian = 1.0 - smoothstep(0.08, 0.17, min(l0, lb + 0.04));
+    // The luminous air the mist lives in, upper and middle.
+    float air = smoothstep(0.22, 0.46, mix(lb, by, 0.5)) * (1.0 - smoothstep(0.62, 0.92, v)) * (1.0 - obsidian);
+    // The bright air hugging a broad dark mass: the moon's halo, a lit
+    // ridge line, the glow inside a dark window frame.
+    float halo = (1.0 - smoothstep(0.12, 0.42, by)) * smoothstep(0.26, 0.46, lb) * (1.0 - obsidian);
+
+    // Mist, two veils drifting right at different speeds for depth, swirled
+    // and parted by the air the windows stir, bent by the frost wave.
+    // Frost vapour: where the air runs fast, the near veil streams silky
+    // and bright along it.
+    float running = smoothstep(80.0, 700.0, length(f.rg)) * (1.0 - obsidian);
+    float mist = 0.0, vapour = 0.0, shaft = 0.0;
+    if (air > 0.004 || running > 0.004) {
+        vec2 mp = px - f.ba * 3.0 - waveDir * 14.0;
+        float far = veil(mp * 0.7, cycle(120.0) * 2.0, 0.0);
+        float nearV = veil(mp + vec2(0.0, 40.0 * sin(cycle(60.0) * TAU)), cycle(60.0) * 2.0, 11.0);
+        float parted = 1.0 - 0.75 * smoothstep(0.2, 1.0, stirred);
+        mist = (0.55 * far + 0.45 * nearV) * air * parted;
+        vapour = running * (0.35 + 0.65 * nearV) * (0.2 + 0.8 * air);
+        shaft = shafts(px) * air;
+    }
+    // Ice haze breathes over the halo every 12 s.
+    float breath = 0.5 + 0.5 * sin(cycle(12.0) * TAU);
+
+    vec3 lit = vec3(0.0);
+    lit += MIST * mist * 0.16 + mix(MIST, FROST, 0.35) * vapour * 0.32;
+    lit += mix(MIST, FROST, 0.3) * shaft * 0.07;
+    lit += mix(FROST, SNOW, 0.5) * halo * (0.025 + 0.05 * breath);
+    // Mist veils lift the darks under them a little more than the lights.
+    col = mix(col, MIST * max(lb, 0.3) * 1.1, mist * 0.18);
+
+    // The photograph's own fine lights (stars, ring dust, foam): each
+    // twinkles where it is, its pixels unmoved.
+    // Only points far brighter than all round them (not the grain, not
+    // the snow) count, and a third of them twinkle at a time.
+    vec3 fine = c0 - blur;
+    float spark = smoothstep(0.14, 0.32, dot(fine, LUMA)) * smoothstep(0.45, 0.7, l0);
+    vec2 cell = floor(q / 4.0);
+    float seed = hash(cell);
+    float tw = smoothstep(0.4, 1.0, sin(cycle(4.0) * TAU * (0.5 + seed) + seed * 40.0)) - 0.2;
+    col += max(fine, 0.0) * spark * (0.5 * tw + 0.25 * stirred + 1.2 * wave);
+
+    // Ice-crystal glints: rare four-point stars on the brightest fine lights,
+    // cyan to snow.
+    vec2 gp = q / 46.0;
+    vec2 gc = floor(gp);
+    float gs = hash(gc + 17.0);
+    vec2 gd = (fract(gp) - 0.5) * 46.0;
+    float pulse = max(sin(cycle(4.0) * TAU + gs * 50.0), 0.0);
+    float star = exp(-abs(gd.x) * 0.9) * exp(-abs(gd.y) * 0.18) + exp(-abs(gd.y) * 0.9) * exp(-abs(gd.x) * 0.18);
+    float glint = step(0.9, gs) * star * pulse * pulse * spark;
+    lit += mix(FROST, SNOW, fract(gs * 13.0)) * glint * (0.5 + 1.5 * wave);
+
+    // Water: glints dancing on bright ripples, cold.
+    vec2 wp = q * vec2(0.2, 0.55) + vec2(cycle(6.0) * 12.0, 0.0);
+    vec2 wc = floor(wp);
+    float ws = hash(wc);
+    float wt = max(sin(cycle(2.0) * TAU + ws * 40.0), 0.0);
+    float wg = step(0.82, ws) * exp(-length(fract(wp) - 0.5) * 7.0) * wt * wt;
+    lit += mix(FROST, SNOW, 0.5) * wg * water * smoothstep(0.0, 0.1, l0 - lb + 0.04) * 0.5;
+
+    // The frost wave catches the edges it crosses.
+    lit += mix(FROST, SNOW, 0.35) * wave * (0.06 * air + 0.5 * spark * dot(max(fine, 0.0), LUMA) + 0.05);
+
+    return col + lit * calm;
 }
 
 vec4 backdrop(vec2 px) {
+    // One pass over the windows: the glass px is behind, their cool glacial
+    // shadows cast away from the light, and the frost vapour a moving window
+    // trails.
     Seen seen = UNSEEN;
-    float shadow = 0.0, focusRounding = 0.0, footprint = 0.0;
+    float shadow = 0.0, focusRounding = 0.0;
+    vec3 light = vec3(0.0);
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
-        shadow = max(shadow, windowShadow(px, w, vec2(0.25, 1.0), 6.0 + 12.0 * w.lift, 14.0 + 16.0 * w.lift));
+        shadow = max(shadow, windowShadow(px, w, -LIGHT, 12.0 + 22.0 * w.lift, 20.0 + 26.0 * w.lift));
         if (w.i == focusedIndex) focusRounding = w.rounding;
-        footprint = max(footprint, (1.0 - smoothstep(-10.0, 3.0, edgeDistance(w))) * w.alpha);
+        float speed = length(w.velocity);
+        if (speed > 40.0 && w.d > 0.0) {
+            float s = wakeStrength(w, 1400.0);
+            vec2 c = w.rect.xy + w.rect.zw * 0.5;
+            vec2 ab = -w.velocity * 0.3;
+            float t = clamp(dot(px - c, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
+            float dd = max(rectDistance(px - ab * t, w.rect, w.rounding), 0.0);
+            light += mix(SNOW, FROST, t) * exp(-dd / 16.0) * (1.0 - t) * 0.12 * s;
+        }
     }
     float inside = 1.0 - smoothstep(-1.0, 1.0, seen.nearest);
-    float pixel = max(spread, 1.0);
-    float aa = pixel / resolution.y;
-    float fine = 1.0 / pixel;
-    vec2 p = px / resolution.y;
-    vec2 slide = parallax / resolution.y;
-    vec4 answer = impulseCount > 0 ? answers(px) : vec4(0.0);
+    float calm = 1.0 - inside;
 
-    // The field, or what it would hold with none: pools under the windows,
-    // no scratches, no wave.
-    bool live = fieldSize.x > 0.0;
-    vec4 sim = live ? fieldAt(px) : vec4(footprint, 0.0, 0.0, 0.0);
-    vec4 dx = live ? fieldOffset(px, vec2(1.0, 0.0)) - fieldOffset(px, vec2(-1.0, 0.0)) : vec4(0.0);
-    vec4 dy = live ? fieldOffset(px, vec2(0.0, 1.0)) - fieldOffset(px, vec2(0.0, -1.0)) : vec4(0.0);
-    vec2 ring = vec2(dx.b, dy.b);
-    float shore = live ? length(vec2(dx.r, dy.r)) : footprint * (1.0 - footprint) * 0.6;
-    float melt = sim.r, clear = 1.0 - 0.75 * melt;
-    float wave = min(abs(sim.b) * 1.5 + length(ring) * 3.0 + answer.a, 1.5);
-    vec2 bent = ring * 0.006;
+    float wave;
+    vec2 waveDir;
+    vec3 answered = answers(px, wave, waveDir);
+    float stirred;
+    vec3 col = scene(px, calm, wave, waveDir, stirred);
 
-    // The light: a grazing aurora whose bearing turns slowly, so the two
-    // families of cracks glint in turn.
-    float bearing = cycle(120.0) * TAU;
-    vec3 halfway = normalize(vec3(cos(bearing) * 0.94, sin(bearing) * 0.94, 0.34) + vec3(0.0, 0.0, 1.0));
-
-    vec3 qFar = vec3(p - slide * SLIDE.z + bent * 0.4, DEPTH.z);
-    vec3 qMid = vec3(p - slide * SLIDE.y + bent * 0.7, DEPTH.y);
-    vec3 qNear = vec3(p - slide * SLIDE.x + bent, DEPTH.x);
-    float reach = auroraReach(qMid.xy) * (0.55 + 0.45 * smoothstep(1.9, 0.2, length(qMid.xy - vec2(0.35, -0.15))));
-
-    // Black water beneath, then the volume of ice scattering what reaches it,
-    // and the aurora's folds gathered at two depths.
-    float broad = noise(p * 0.9 + 4.0);
-    vec3 col = mix(ABYSS * 0.45, ABYSS * 0.85, broad);
-    col += through(0.55) * (GLACIER * 0.22 + FROST * 0.08) * reach * reach * clear;
-    vec2 w = ripple(qMid.xy);
-    vec3 farLight = caustic(qFar.xy, w, qFar.z, 0.0) * reach;
-    vec3 midLight = caustic(qMid.xy, w, qMid.z, 0.45) * reach;
-    col += farLight * through(qFar.z) * 1.0 * mix(1.0, 0.7, melt);
-    col += midLight * through(qMid.z) * 0.85 * clear;
-
-    // The cracks, far to near, each lit by the light that reaches its depth,
-    // the slab's own glow, and a wave ringing through.
-    vec3 ambient = mix(STEEL, GLACIER, 0.6) * (0.20 + 0.45 * reach) + SNOW * 0.06;
-    vec3 lightAt = ambient + mix(midLight, vec3(dot(midLight, LUMA)), 0.3) * 1.1 + mix(FROST, SNOW, 0.4) * wave * 1.6;
-    vec3 sheen = mix(SNOW, FROST, 0.30);
-    vec3 cf = cracks(qFar.xy, 0.34, 0.50, 11.0, aa, 3.0, halfway);
-    vec3 cm = cracks(qMid.xy, 0.52, 0.48, 37.0, aa, 1.6, halfway);
-    vec3 cn = cracks(qNear.xy, 0.80, 0.46, 73.0, aa, 1.0, halfway);
-    col = col * (1.0 - 0.15 * cf.x) + sheen * lightAt * through(qFar.z) * (cf.x * 0.8 + cf.y * 1.0 * fine) * clear;
-    col = col * (1.0 - 0.25 * cm.x) + sheen * lightAt * through(qMid.z) * (cm.x * 1.1 + cm.y * 1.5 * fine) * clear;
-    col = col * (1.0 - 0.30 * cn.x) + sheen * lightAt * through(qNear.z) * (cn.x * 1.4 + cn.y * 2.2 * fine) * clear;
-    float glints = (cf.z * 0.25 + cm.z * 0.55 + cn.z) * fine * fine;
-    col += SNOW * glints * (3.0 + 4.0 * wave) * clear;
-
-    // The bubbles, at two depths, fading where the frost blurs them.
-    if (spread < 2.5) {
-        float shown = (1.0 - smoothstep(0.8, 2.5, spread)) * clear;
-        float bm = bubbles(qMid.xy, 0.030, 5.0, aa);
-        float bn = bubbles(qNear.xy, 0.044, 19.0, aa);
-        col += sheen * (ambient + 0.3) * (through(qMid.z) * bm * 0.22 + through(qNear.z) * bn * 0.32) * shown;
-    }
-
-    vec3 light = answer.rgb * mix(1.0, 0.6, inside);
-    // Scratches the windows cut glow with the cyan light they let in, and
-    // the pool's rim, where the melt meets the ice, crystallizes into frost.
-    float etch = sim.g;
-    light += mix(FROST, SNOW, 0.3) * smoothstep(0.05, 0.8, etch) * 0.16;
-    float rimFrost = smoothstep(0.04, 0.16, shore) * (1.0 - inside);
-    if (spread < 2.0 && rimFrost + etch > 0.03) {
-        vec2 cell = floor(px / 4.0);
-        float seed = hash(cell + 17.0);
-        vec2 at = (cell + 0.25 + 0.5 * vec2(hash(cell + 3.1), hash(cell + 7.7))) * 4.0;
-        vec2 o = abs(px - at);
-        float spark = exp(-dot(o, o) / 0.45) + 0.3 * exp(-(o.x * 4.0 + o.y) / 1.3) + 0.3 * exp(-(o.x + o.y * 4.0) / 1.3);
-        float twinkle = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(cycle(4.0) * TAU + seed * 60.0), 4.0);
-        float lit = step(0.86, seed) * twinkle * (1.0 - smoothstep(0.8, 2.0, spread));
-        light += mix(SNOW, FROST, seed) * spark * lit * (rimFrost * 0.8 + smoothstep(0.3, 0.9, etch) * 0.7);
-    }
-    light += mix(FROST, SNOW, 0.3) * min(abs(sim.b), 1.0) * 0.08 * (1.0 - inside);
-
-    // Over the slab: the windows' shadows, a polished top catching a little
-    // of the sky, and the dark falling off toward the corners.
-    vec2 vig = px / resolution - 0.5;
-    col *= (1.0 - 0.45 * shadow) * (1.0 - 0.35 * dot(vig, vig));
-    float polish = exp(-pow(dot(p - slide * 0.35, normalize(vec2(1.0, 0.55))) - 0.85, 2.0) * 5.0);
-    col += mix(GLACIER, SNOW, 0.3) * polish * 0.015 * (1.0 - melt);
-
+    vec2 c = px / resolution - 0.5;
+    col *= mix(vec3(1.0), vec3(0.50, 0.58, 0.72), shadow) * (1.0 - 0.12 * dot(c, c));
     if (focusAlpha > 0.0) {
         float fd = rectDistance(px, focused, focusRounding);
         float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.6) : 0.0;
-        light += mix(FROST, TEAL, 0.4) * exp(-max(fd, 0.0) / 18.0) * step(0.0, fd) * (0.16 + 0.35 * flare + 0.12 * voice) * focusAlpha;
+        float out_ = step(0.0, fd);
+        light += mix(FROST, MINT, 0.3) * exp(-max(fd, 0.0) / 22.0) * out_ * (0.16 + 0.4 * flare + 0.12 * voice) * focusAlpha;
     }
+    light += answered * mix(1.0, 0.6, inside);
+    float below;
+    if (reserved.x > 0.5 && atBar(px, below)) light += FROST * glowLine(abs(below), 1.0, vec2(0.15, 4.0)) * 0.05;
+
     if (seen.over >= 0) {
         Window o = window(px, seen.over);
-        light += SNOW * 0.025 * glassStreak(px, o.rect) * o.alpha;
+        light += SNOW * 0.04 * glassStreak(px, o.rect) * o.alpha;
     }
-    float below;
-    if (reserved.x > 0.5 && atBar(px, below)) light += FROST * exp(-abs(below) / 1.2) * 0.03;
 
     col += (1.0 - col) * (1.0 - exp(-light));
-    return vec4(mix(col, underIce(col), spread > 0.0 ? 1.0 : inside), 1.0);
+    return vec4(mix(col, underGlass(col), spread > 0.0 ? 1.0 : inside), 1.0);
 }
 
+// How bright the ice bevel's catchlight is `d` px from a window's edge: a
+// fine rim just outside and a lip just inside, both brightest facing the
+// light.
+float bevel(float d, float lit, bool focus) {
+    float rim = clamp(1.0 - abs(d - 0.5) / 1.0, 0.0, 1.0);
+    float lip = clamp(1.0 - abs(d + 1.2) / 0.8, 0.0, 1.0);
+    return min(rim * (0.35 + 0.55 * lit) * (focus ? 1.0 : 0.6) + lip * (0.15 + 0.85 * lit), 1.0);
+}
+
+// Each window's edge: carved polar ice. Its thin side shows the scene bent
+// through and, on the focused one, split cyan and violet; a frost-white
+// catchlight along the edges facing the light, cyan breaking out past it
+// and violet folding in under it, and on the focused one a frost ring.
 vec4 frame(vec2 px, Window w) {
     float d = edgeDistance(w);
-    if (d < -2.0 || d > 24.0) return vec4(0.0);
+    if (d < -2.0 || d > 32.0) return vec4(0.0);
     bool focus = w.i == focusedIndex;
     vec2 n = edgeNormal(px, w.rect, w.rounding);
-    float side = glassSide(d, 4.0);
-    vec3 behind = side > 0.0 ? worldAt(px - n * 9.0).rgb : vec3(0.0);
-    vec3 cooled = mix(behind, vec3(dot(behind, LUMA)) * vec3(0.85, 0.98, 1.12), 0.5) * 1.3;
+    float flare = windowFlare(w.i, 0.6);
     float surge = clamp(abs(w.impact), 0.0, 1.0);
-    float top = clamp(-n.y, 0.0, 1.0);
-    float rim = (1.0 - smoothstep(0.35, 1.2, abs(d - 0.5))) * (focus ? 0.85 : 0.45) * (0.9 + 0.2 * w.lift + 0.3 * surge);
-    float glint = (1.0 - smoothstep(0.2, 1.0, abs(d + 1.0))) * top * exp(-(px.x - w.rect.x) / max(w.rect.z * 0.35, 1.0)) * 0.5;
-    float glow = (focus ? 0.12 * exp(-max(d, 0.0) / 5.0) + 0.05 * exp(-max(d, 0.0) / 14.0) : 0.0) + surge * 0.20 * exp(-max(d, 0.0) / 7.0);
-    glow *= step(0.0, d);
-    vec3 tint = focus ? mix(FROST, TEAL, 0.5 + 0.5 * sin(around(px, w.rect) * TAU + cycle(30.0) * TAU)) : STEEL * 1.3;
-    vec3 col = cooled * side * 0.8 + mix(tint, SNOW, surge * 0.4) * rim + SNOW * glint + FROST * glow;
-    float a = clamp(max(max(side * 0.8, rim), max(glint, glow)), 0.0, 1.0);
-    return vec4(col, a);
+    float lit = max(dot(n, LIGHT), 0.0);
+    lit *= lit;
+
+    float side = glassSide(d, 6.0);
+    vec3 bent = vec3(0.0);
+    if (side > 0.0) {
+        float split = focus ? 1.0 : 0.35;
+        bent = vec3(worldAt(px - n * (7.0 + 8.0 * split)).r, worldAt(px - n * 10.0).g, worldAt(px - n * (13.0 - 5.0 * split)).b);
+        bent = clamp(bent + (bent - dot(bent, LUMA)) * 0.5 * split, 0.0, 1.0) * 1.2;
+        bent = mix(bent, SNOW, 0.08 + 0.22 * lit);
+    }
+
+    float fan = (focus ? 0.12 + 0.28 * lit * focusAlpha : 0.05) * (1.0 + 0.5 * surge);
+    float core = bevel(d, lit, focus);
+    float inner = max(bevel(d + fan, lit, focus) - core, 0.0), outer = max(bevel(d - fan, lit, focus) - core, 0.0);
+    float spec = min((core + inner + outer) * (1.0 + 0.6 * surge), 1.0);
+
+    float run = 0.5 + 0.5 * sin(around(px, w.rect) * TAU * 2.0 - cycle(20.0) * TAU);
+    vec3 iris = mix(mix(FROST, CYAN_L, run), VIOLET, 0.25 * (1.0 - run) * (1.0 - lit));
+    float ring = focus ? clamp(1.0 - abs(d - 2.6) / 1.1, 0.0, 1.0) * (0.70 + 0.30 * flare) * focusAlpha : 0.0;
+    float aura = focus ? step(1.5, d) * (0.18 + 0.30 * flare + 0.2 * surge) * exp(-(d - 1.5) / 7.0) * focusAlpha : surge * 0.25 * exp(-max(d, 0.0) / 8.0);
+
+    float a = side * 0.85;
+    vec3 col = bent * a;
+    col = col * (1.0 - aura) + iris * aura;
+    a = a + aura * (1.0 - a);
+    col = col * (1.0 - ring) + iris * ring;
+    a = a + ring * (1.0 - a);
+    vec3 shine = mix(mix(FROST, SNOW, 0.5), SNOW, lit);
+    col = col * (1.0 - spec) + (shine * core + CYAN_L * outer + VIOLET_L * inner) * (spec / max(core + inner + outer, 1e-4));
+    a = a + spec * (1.0 - a);
+    return vec4(min(col, vec3(a)), a);
 }

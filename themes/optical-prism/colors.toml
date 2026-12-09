@@ -38,9 +38,12 @@ bright_cyan = "#a6f0ff"
 bright_blue = "#9ec4ff"
 bright_magenta = "#dab8ff"
 
-# Crystal-clear optical glass so refracted spectrum caustics glow through panes.
-glass = "0.48"
+# Optical glass: 60% of each pane is the caustics behind, with a wash of light
+# across its top (sheen) and the spectrum split again at its rim (refract).
+glass = "0.4"
 frost = "3"
+sheen = "0.7"
+refract = "0.75"
 
 # Reach of the window drag wakes.
 reach = "138"
@@ -57,3 +60,4 @@ label_tracking = "0.14"
 label_weight = "400"
 alert = "orange"
 motion = "glide"
+density = "airy"

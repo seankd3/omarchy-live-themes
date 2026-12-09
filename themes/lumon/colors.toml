@@ -41,11 +41,11 @@ bright_cyan = "#d1eef8"
 bright_blue = "#f2fcff"
 bright_magenta = "#b1d8ee"
 
-# The terminal's glass: the Severance wallpaper reads through it, its light
-# eased under the glass's 4.5:1 limit in its own colours (backdrop.frag), and
-# a light frost keeps its fine lines and lettering from smearing.
-glass = "0.5"
+# Clinical frosted cubicle glass: 72% of each pane stays, with a faint tooth
+# (grain), so the Severance wallpaper is a pale presence behind 2 px lines.
+glass = "0.72"
 frost = "2"
+grain = "0.25"
 
 # Reaches furthest (contract.glsl, REACH): a moving window bending the
 # wallpaper behind it, 6 px by exp(-d / 90), under 0.05 px by 430 px.
@@ -55,7 +55,7 @@ reach = "450"
 radius = "4"
 control_shape = "match"
 line = "foreground"
-line_width = "1"
+line_width = "2"
 elevation = "bevel"
 label_font = "sans"
 label_case = "upper"

@@ -40,12 +40,12 @@ bright_cyan = "#d7827e"
 bright_blue = "#56949f"
 bright_magenta = "#907aa9"
 
-# Parchment glass (film.lua): clear enough that the dawn artwork's shapes
-# and plants read through, frosted just enough that they stay soft. The film
-# lifts the artwork's darks under each pane so muted ink keeps 4.5:1 on every
-# shade without the hold.
-glass = "0.52"
+# Dawn linen: 60% of each pane stays, with the weave of the cloth (grain), so
+# the artwork's shapes and plants read through soft. The film lifts the
+# artwork's darks under each pane so muted ink keeps 4.5:1.
+glass = "0.6"
 frost = "3"
+grain = "0.2"
 
 # Reaches furthest (contract.glsl, REACH): a lifted pane's petal light,
 # exp(-d / 130), and the petal trail behind a dragged pane.
@@ -63,3 +63,4 @@ label_tracking = "0.01"
 label_weight = "500"
 alert = "red"
 motion = "spring"
+density = "airy"

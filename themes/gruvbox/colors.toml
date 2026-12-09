@@ -39,17 +39,19 @@ bright_cyan = "#9cc295"
 bright_blue = "#93bdb3"
 bright_magenta = "#dc9caf"
 
-# Warm smoked glass (film.lua): the painting behind rolls off under the
-# glass's 4.5:1 limit in its own colours (backdrop.frag), so it can be clear.
-glass = "0.52"
-frost = "3"
+# Heavy smoked museum glass: 70% of each pane stays, over a wide frost and a
+# fine tooth (grain), so the painting behind reads as warm light and colour,
+# never detail.
+glass = "0.7"
+frost = "5"
+grain = "0.45"
 
 # Reaches furthest (contract.glsl, REACH): the dust a dragged window stirs,
 # exp(-d / 30), and its amber, exp(-d / 24) at 0.72 (glowReach 250 px).
 reach = "250"
 
 # Material tokens (tools/theme-build.py)
-radius = "3"
+radius = "4"
 control_shape = "match"
 line = "foreground"
 line_width = "1"
@@ -60,3 +62,4 @@ label_tracking = "0.08"
 label_weight = "600"
 alert = "orange"
 motion = "glide"
+material = "smoked"

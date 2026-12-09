@@ -39,10 +39,13 @@ bright_cyan = "#b0b0b0"
 bright_blue = "#8d8d8d"
 bright_magenta = "#9b9b9b"
 
-# Clear smoked obsidian: the pictures behind are near black already, so
-# their relief and the rims read through it. The white dots and lit edges
-# fold under backdrop.frag's CEILING, so the glass never holds them to grey.
-glass = "0.5"
+# Void matte: 94% of each pane stays, so a window is a slab of black with only
+# the rims and white dots of the world behind faint through it.
+glass = "0.94"
+# Metal's chamfer glint with no tooth, so only the rim of a
+# pane catches light (plugin/main.cpp, MATERIALS).
+material = "metal"
+tooth = "0"
 
 # The lightest frost (film.lua): the dots and caustic lines stay razor thin
 # behind it.
@@ -64,3 +67,4 @@ label_tracking = "0.18"
 label_weight = "300"
 alert = "foreground"
 motion = "snap"
+density = "tight"

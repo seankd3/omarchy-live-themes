@@ -41,6 +41,7 @@ bright_magenta = "#cba6ff"
 # A little under half of each window's background stays (film.lua), so the
 # AT field and Unit-01's violet read through the windows.
 glass = "0.42"
+frost = "2"
 
 # Reaches furthest (contract.glsl, REACH): the hold, gone by 450 px; moving
 # windows are met apart.
@@ -50,7 +51,7 @@ reach = "450"
 radius = "0"
 control_shape = "match"
 line = "accent"
-line_width = "1"
+line_width = "2"
 elevation = "flat"
 label_font = "sans"
 label_case = "upper"
@@ -58,3 +59,4 @@ label_tracking = "0.08"
 label_weight = "700"
 alert = "red"
 motion = "step"
+density = "tight"

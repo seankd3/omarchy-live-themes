@@ -37,8 +37,10 @@ bright_cyan = "#d2fcff"
 bright_blue = "#66d4ff"
 bright_magenta = "#dcbcff"
 
-# Clearer glass than the others, so the Grid reads through (film.lua).
-glass = "0.4"
+# The clearest glass of the films after the rain, so the Grid reads through,
+# with a cold wash of light across each pane's top (sheen).
+glass = "0.36"
+sheen = "0.45"
 
 # Reaches furthest (contract.glsl, REACH): its pooled light, exp(-d / 90).
 reach = "800"
@@ -55,3 +57,4 @@ label_tracking = "0.12"
 label_weight = "400"
 alert = "orange"
 motion = "snap"
+density = "tight"
