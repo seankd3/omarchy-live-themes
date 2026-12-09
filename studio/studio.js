@@ -7,6 +7,8 @@
 // colors.toml leaves to its material comes from the server, colors.toml's
 // own keys win over it here.
 
+import { APPS, INKS, inks, paintApp, paintBar } from "./apps.js";
+
 const $ = id => document.getElementById(id);
 const BAR = 26, BAND = 48;
 const FOCUS_EASE = 0.32, VELOCITY_EASE = 0.08, IMPULSE_LIFE = 3, FADE = 0.2;
@@ -512,7 +514,7 @@ async function loadWallpaper(name) {
 
 let coarse = null;
 const apps = new Map();
-let barTex = null, barKey = "";
+let bar = { key: "", tex: null };
 let size = [1, 1], scale = 1, tiled = true;
 let windows = [], order = [], focusedId = null;
 let focus = { from: null, moved: -1e9, alphaFrom: 0, source: null };
@@ -529,6 +531,19 @@ const border = () => setting("line_width", "1") === "2" ? 2 : 1;
 // the density.
 const layoutGap = (s = size) => Math.max(6, Math.round(Math.min(...s) * 64 / 1440 * (DENSITY[setting("density", "balanced")] ?? 1)));
 
+// Omarchy's own preview of a theme: four windows two by two under the bar,
+// the top row the taller, or four stacked when the desk is narrow.
+function tile(s = size, gap = layoutGap(s)) {
+  const [w, h] = s, top = BAR + gap, full = Math.max(4, h - top - gap);
+  if (Scene.isNarrow(s)) {
+    const each = Math.max(1, Math.floor((full - 3 * gap) / 4));
+    return [0, 1, 2, 3].map(i => [gap, top + i * (each + gap), Math.max(1, w - 2 * gap), i < 3 ? each : full - 3 * (each + gap)]);
+  }
+  const left = Math.round((w - 3 * gap) / 2), right = w - 3 * gap - left, x2 = 2 * gap + left;
+  const upper = Math.round((full - gap) * 0.57), lower = full - gap - upper, y2 = top + upper + gap;
+  return [[gap, top, left, upper], [x2, top, right, upper], [gap, y2, left, lower], [x2, y2, right, lower]];
+}
+
 function clampRect([x, y, rw, rh], s = size, pad = 0) {
   const w = Math.min(Math.max(1, Math.round(rw)), Math.max(1, s[0] - 2 * pad));
   const h = Math.min(Math.max(1, Math.round(rh)), Math.max(1, s[1] - BAR - 2 * pad));
@@ -541,8 +556,10 @@ function impulse(w, kind, strength) {
   impulses.push({ at: [x + ww / 2, y + hh / 2], start: now(), strength, kind, id: w.id });
   if (impulses.length > 32) impulses.shift();
 }
-function openWindow(rect, name) {
-  const w = { id: nextId++, rect, alpha: 0, lift: 0, velocity: [0, 0], moving: false, at: rect.slice(0, 2), opened: now(), closed: null, title: name };
+// A window of the next app in turn: Neovim, btop, a terminal, Files.
+function openWindow(rect) {
+  const w = { id: nextId, rect, alpha: 0, lift: 0, velocity: [0, 0], moving: false, at: rect.slice(0, 2), opened: now(), closed: null, app: APPS[(nextId - 1) % APPS.length] };
+  nextId++;
   windows.push(w);
   order.push(w.id);
   impulse(w, Scene.OPEN, 1);
@@ -565,7 +582,7 @@ function focusOn(w) {
 }
 function retile() {
   if (!tiled) return;
-  Scene.layout(size, BAR, layoutGap()).forEach((r, i) => {
+  tile().forEach((r, i) => {
     const w = windows[i];
     if (!w) return;
     w.rect = r;
@@ -586,7 +603,7 @@ function arrange() {
   canvas.height = Math.round(next[1] * scale);
   size = next;
   if (first) {
-    Scene.layout(size, BAR, layoutGap()).forEach((r, i) => openWindow(r, ["Terminal", "Files", "T3 Code"][i]));
+    tile().forEach(r => openWindow(r));
     focusOn(windows[0]);
     impulses = [];
     tiled = true;
@@ -624,6 +641,7 @@ function step(t, dt) {
   }
   windows = windows.filter(w => !w.closed || w.alpha > 0);
   order = order.filter(id => byId(id));
+  for (const [id, a] of apps) if (!byId(id)) { gl.deleteTexture(a.tex); apps.delete(id); }
   impulses = impulses.filter(e => t - e.start <= IMPULSE_LIFE);
   voice += ((speaking ? 0.55 + 0.35 * Math.sin(t * 9) * Math.sin(t * 2.3) : 0) - voice) * Math.min(1, dt * 12);
   if (voice < 0.002) voice = 0;
@@ -685,65 +703,36 @@ function targets(target) {
   return coarse;
 }
 
-function appTex(w) {
+// The text size every app shares: 10 px on a desk 1080 px wide.
+const appFont = () => clamp(Math.round(size[0] / 108), 9, 13);
+// What an app's or the bar's pixels are drawn from; a texture is redrawn
+// only when it changes.
+const look = () => INKS.map(k => setting(k, "")).join(" ");
+
+function appTex(w, ink, key) {
   const [pw, ph] = [Math.max(1, Math.round(w.rect[2] * scale)), Math.max(1, Math.round(w.rect[3] * scale))];
-  const key = `${w.id} ${pw} ${ph}`;
-  if (apps.has(key)) return apps.get(key);
-  for (const [k, t] of apps) if (k.startsWith(w.id + " ")) { gl.deleteTexture(t); apps.delete(k); }
+  key = `${pw} ${ph} ${appFont()} ${key}`;
+  const was = apps.get(w.id);
+  if (was && was.key === key) return was.tex;
+  if (was) gl.deleteTexture(was.tex);
   const c = new OffscreenCanvas(pw, ph), x = c.getContext("2d");
-  const css = n => setting(n, "#ffffff");
-  x.fillStyle = css("background");
-  x.fillRect(0, 0, pw, ph);
   x.scale(scale, scale);
-  const side = w.rect[2] >= 180 ? Math.round(w.rect[2] / 4) : 0;
-  if (side) {
-    x.fillStyle = setting("dark_background", css("background"));
-    x.fillRect(0, 0, side, w.rect[3]);
-  }
-  x.fillStyle = css("foreground");
-  x.font = "600 13px ui-monospace, monospace";
-  x.fillText(w.title, side + 18, 26);
-  x.fillText("×", w.rect[2] - 24, 26);
-  x.fillStyle = css("accent");
-  x.fillRect(side + 18, 36, 48, 4);
-  for (let row = 0; row < 6; row++) {
-    const y = 54 + row * 28;
-    if (y + 18 > w.rect[3]) break;
-    if (side > 40) {
-      x.fillStyle = row % 2 ? css("muted") : css("foreground");
-      x.fillRect(14, y, Math.max(8, side - 28 - 12 * (row % 3)), 8);
-    }
-    x.fillStyle = row % 3 === 2 ? css("muted") : css("foreground");
-    x.fillRect(side + 18, y, Math.max(16, (w.rect[2] - side) * (0.74 - 0.08 * (row % 3)) - 18), 8);
-  }
-  const t = makeTexture(pw, ph, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
-  apps.set(key, t);
-  return t;
+  paintApp(w.app, x, pw / scale, ph / scale, scale, ink, appFont());
+  const tex = makeTexture(pw, ph, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  apps.set(w.id, { key, tex });
+  return tex;
 }
 
-function barTexture() {
-  const minute = new Date().toTimeString().slice(0, 5);
-  const key = `${size} ${scale} ${minute} ${setting("background")} ${setting("foreground")} ${setting("mode")}`;
-  if (key === barKey) return barTex;
-  if (barTex) gl.deleteTexture(barTex);
+function barTexture(ink, key) {
+  const date = new Date();
+  key = `${size} ${scale} ${date.toTimeString().slice(0, 5)} ${key}`;
+  if (key === bar.key) return bar.tex;
+  if (bar.tex) gl.deleteTexture(bar.tex);
   const c = new OffscreenCanvas(Math.round(size[0] * scale), Math.round(BAR * scale)), x = c.getContext("2d");
-  x.fillStyle = setting("mode") === "light" && setting("dark_background") ? setting("dark_background") : setting("background", "#000");
-  x.fillRect(0, 0, c.width, c.height);
   x.scale(scale, scale);
-  x.fillStyle = setting("foreground", "#fff");
-  x.font = "12px ui-monospace, monospace";
-  x.textAlign = "center";
-  x.fillText(minute, size[0] / 2, 17);
-  x.textAlign = "left";
-  x.fillText("1  2  3", 14, 17);
-  barTex = makeTexture(c.width, c.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
-  barKey = key;
-  return barTex;
-}
-function invalidateAppTextures() {
-  for (const t of apps.values()) gl.deleteTexture(t);
-  apps.clear();
-  barKey = "";
+  paintBar(x, size[0], BAR, scale, ink, date);
+  bar = { key, tex: makeTexture(c.width, c.height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c) };
+  return bar.tex;
 }
 
 const SETTERS = {
@@ -844,12 +833,13 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const accent = palette().accent || [1, 1, 1];
   const rounding = radius(), width = border();
+  const key = look(), ink = inks(k => setting(k));
   order.map(byId).forEach((w, i) => {
     const r = w.rect, k = w.closed ? 1 - 0.1 * (1 - w.alpha) : 0.85 + 0.15 * Math.min(1, w.alpha);
     const box = [r[0] + r[2] * (1 - k) / 2, r[1] + r[3] * (1 - k) / 2, r[2] * k, r[3] * k];
     const lit = w.id === focusedId;
     shadowOf(box, lit, w.alpha);
-    glassBox(appTex(w), box, 0.999 * w.alpha, rounding);
+    glassBox(appTex(w, ink, key), box, 0.999 * w.alpha, rounding);
     gl.useProgram(ringProg.p);
     setUniforms(ringProg, {
       resolution: size, area: [box[0] - width - 1, box[1] - width - 1, box[2] + 2 * width + 2, box[3] + 2 * width + 2],
@@ -862,7 +852,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
       drawQuad();
     }
   });
-  glassBox(barTexture(), [0, 0, size[0], BAR], 0.999, 0);
+  glassBox(barTexture(ink, key), [0, 0, size[0], BAR], 0.999, 0);
 }
 
 let frameAsked = false, lastTime = 0;
@@ -916,7 +906,6 @@ function edit(key, value) {
   else state.raw[key] = String(value);
   settle();
   markDirty(true);
-  if (rgb01(value) || HEX.test(state.inherited[key] || "")) invalidateAppTextures();
   if (key === "density") retile();
   const resolving = value === null || key === "material";
   schedulePreview(resolving ? 0 : 90);
@@ -1630,7 +1619,6 @@ async function loadTheme(slug) {
     img.src = `/themes/${encodeURIComponent(slug)}/glyphs.png`;
   }) : null;
   settle();
-  invalidateAppTextures();
   retile();
   $("themeSelect").value = slug;
   markDirty(false);
@@ -1764,7 +1752,6 @@ $("deriveShadesBtn").addEventListener("click", () => {
   Object.assign(state.raw, derived);
   settle();
   markDirty(true);
-  invalidateAppTextures();
   renderPalette();
   syncAll();
   schedulePreview(0);
@@ -1799,7 +1786,6 @@ $("resetBtn").addEventListener("click", async () => {
   state.scenes = { ...state.originalScenes };
   settle();
   markDirty(false);
-  invalidateAppTextures();
   renderPalette();
   state.scene = "";
   await runPreview();
@@ -1858,22 +1844,31 @@ let drag = null;
 const capture = (node, id) => { try { node.setPointerCapture?.(id); } catch {} };
 const canvasAt = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 const hit = ([x, y]) => order.map(byId).reverse().find(w => !w.closed && x >= w.rect[0] && x < w.rect[0] + w.rect[2] && y >= w.rect[1] && y < w.rect[1] + w.rect[3]);
+// A window's corners: its top right closes it, its bottom right resizes it.
+const corner = (w, [x, y]) => x > w.rect[0] + w.rect[2] - 30 && y < w.rect[1] + 30 ? "close"
+  : x > w.rect[0] + w.rect[2] - 16 && y > w.rect[1] + w.rect[3] - 16 ? "resize" : "";
 canvas.addEventListener("pointerdown", e => {
   if (state.emptyView) return;
   const p = canvasAt(e), w = hit(p);
   if (!w) return;
-  if (p[0] > w.rect[0] + w.rect[2] - 30 && p[1] < w.rect[1] + 30) return closeWindow(w);
+  const at = corner(w, p);
+  if (at === "close") return closeWindow(w);
   focusOn(w);
-  drag = { w, from: p, rect: w.rect.slice(), moved: false };
+  drag = { w, from: p, rect: w.rect.slice(), moved: false, resize: at === "resize" };
   capture(canvas, e.pointerId);
 });
 canvas.addEventListener("pointermove", e => {
-  if (!drag) return;
-  const p = canvasAt(e), dx = p[0] - drag.from[0], dy = p[1] - drag.from[1];
+  const p = canvasAt(e);
+  if (!drag) {
+    const w = !state.emptyView && hit(p), at = w ? corner(w, p) : "";
+    canvas.style.cursor = at === "close" ? "pointer" : at === "resize" ? "nwse-resize" : "";
+    return;
+  }
+  const dx = p[0] - drag.from[0], dy = p[1] - drag.from[1], [x, y, w, h] = drag.rect;
   if (!drag.moved && Math.hypot(dx, dy) < 3) return;
   drag.moved = true;
   tiled = false;
-  drag.w.rect = clampRect([drag.rect[0] + dx, drag.rect[1] + dy, drag.rect[2], drag.rect[3]], size, 0);
+  drag.w.rect = drag.resize ? clampRect([x, y, Math.max(200, w + dx), Math.max(140, h + dy)], size, 0) : clampRect([x + dx, y + dy, w, h], size, 0);
 });
 canvas.addEventListener("pointerup", () => { drag = null; });
 canvas.addEventListener("pointercancel", () => { drag = null; });
@@ -1894,7 +1889,7 @@ $("openWinBtn").addEventListener("click", () => {
   const w = Math.round(size[0] * 0.38), h = Math.round(size[1] * 0.44);
   const x = size[0] * 0.18 + (n * 37) % Math.max(1, size[0] * 0.42);
   const y = BAR + 36 + (n * 29) % Math.max(1, size[1] * 0.3);
-  openWindow(clampRect([x, y, w, h], size, gap), "Window " + nextId);
+  openWindow(clampRect([x, y, w, h], size, gap));
 });
 $("speakBtn").addEventListener("pointerdown", e => { capture($("speakBtn"), e.pointerId); speaking = true; $("speakBtn").classList.add("active"); });
 for (const ev of ["pointerup", "pointercancel"]) $("speakBtn").addEventListener(ev, () => { speaking = false; $("speakBtn").classList.remove("active"); });

@@ -14,8 +14,8 @@ its own so no material of the real user's is read or written:
 
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
 dark, and holds the page to what it draws: the five lens and film themes
-move on their own, a setting dragged changes the glass, and it saves the
-four views a reviewer reads.
+move on their own, a setting dragged changes the glass, an ink edited
+redraws the apps, and it saves the four views a reviewer reads.
 
     tools/check-studio [--shots DIR]
 """
@@ -338,6 +338,19 @@ def shots(studio, out, home):
             time.sleep(2.5)
             effect, drift = edited(browser, "document.querySelector('#lightPresets .chip[data-deg=\"315\"]').click()")
             check(effect >= max(0.003, 2 * drift), f"{slug}: the key light at 315° moves {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
+
+        # The apps are painted from the palette: an ink edited redraws them,
+        # and + Window opens another.
+        browser.open(f"{studio.url}/?theme=wii&tab=palette")
+        time.sleep(2.5)
+        effect, drift = edited(browser, """(() => {
+          const picker = document.querySelector('[data-key="blue"] input[type=color]');
+          picker.value = '#ff00ff';
+          picker.dispatchEvent(new Event('input'));
+        })()""")
+        check(effect >= max(0.003, 2 * drift), f"wii: blue edited redraws the apps, {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
+        effect, drift = edited(browser, "document.getElementById('openWinBtn').click()")
+        check(effect >= max(0.02, 2 * drift), f"wii: + Window opens another app over {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
 
         # The four views.
         views = [
