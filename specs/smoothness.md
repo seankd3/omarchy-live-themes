@@ -141,14 +141,15 @@ drawn whole.
 
 It replaced a clock that ran only while the desktop changed and eased to a
 stop 2.6 s after (contract 7 to 15): a window streaming text made the film
-move, stop and move again. On AC power the world always runs at the display's
-full rate. On battery, once no monitor's scene has changed for 250 ms and no
-impulse or voice is alive, a display above 60 Hz paces redraws to whole
-vblanks down to 60 Hz (2 vblanks on a 120 Hz panel) via a timer armed a
-quarter vblank after the skipped vblank; only plugin-asked frames advance
-`time`, so client damage between paced frames shows the world as it was and
-steps stay even, and any scene change, impulse or voice wakes immediately to
-full rate.
+move, stop and move again. The governor (SPEC.md) says how often: Live,
+every frame; once no monitor's scene has changed for 250 ms and no impulse,
+voice or cross-fade is alive, a world that moves of its own is Paced to
+60 Hz on AC (it ran at the display's full rate until 2026-12, a whole 120 Hz
+or 240 Hz of frames for slow ambient motion) and 6 Hz on battery, in whole
+vblanks via a timer armed a quarter vblank after the skipped vblank; only
+plugin-asked frames advance `time`, so client damage between paced frames
+shows the world as it was and steps stay even, and any scene change, impulse
+or voice wakes immediately to full rate.
 
 ## Measuring
 

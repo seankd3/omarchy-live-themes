@@ -25,12 +25,12 @@ for arg in "$@"; do
   shopt -s nullglob
   shaders+=("$arg"/backgrounds/*.frag)
   shopt -u nullglob
-  lens=$(sed -n 's/^[[:space:]]*lens[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$arg/colors.toml" 2>/dev/null | tail -n 1)
+  lens=$("$here/tools/materials.py" "$arg" | jq -r '.settings.lens // ""')
   if ! film=$("$here/tools/film" "$arg"); then
     echo "$arg: no backdrop.frag, lens or material, so no film" >&2
     failed=1
   elif [[ -n $lens && $film != "$here/lenses/$lens.frag" ]]; then
-    echo "$arg/colors.toml: lens \"$lens\" is not one of lenses/" >&2
+    echo "$arg: lens \"$lens\" is not one of lenses/" >&2
     failed=1
   else
     shaders+=("$film")

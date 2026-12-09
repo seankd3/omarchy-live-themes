@@ -43,7 +43,7 @@ bright_magenta = "#9b9b9b"
 # the rims and white dots of the world behind faint through it.
 glass = "0.94"
 # Metal's chamfer glint with no tooth, so only the rim of a
-# pane catches light (plugin/main.cpp, MATERIALS).
+# pane catches light (materials/metal.toml).
 material = "metal"
 tooth = "0"
 

@@ -96,6 +96,26 @@ and only that, keeps what you changed since, and puts back the Voxtype settings
 it changed. An overlaid stock theme refreshes back to its stock self; a
 standalone showcase theme gives way to stock Tokyo Night.
 
+## Materials
+
+A theme's physical look is data. `material = "lacquer"` in `colors.toml`
+picks one of the engine's `materials/*.toml` (paper, porcelain, metal,
+phosphor, smoked, crystal, lacquer, liquid-glass, frosted, etched). Each is a
+file of `colors.toml`'s own keys: glass, frost, elevation and motion, plus the
+pane's surface (`tooth`, `specular`, `gloss`, `rim`, `refract`, `emission`).
+Make your own in `~/.config/omarchy/materials/<name>.toml`. A theme can ship a
+`material.toml` with `base = "liquid-glass"` and its own changes, and
+`colors.toml` always has the last word. No C++ or Lua is needed
+([SPEC.md](SPEC.md), "Materials").
+
+Switching between live themes compiles none of Hyprland's shaders. The glass
+reads the theme from one uniform block and cross-fades to the new look in
+280 ms. Each monitor draws only as much as it must: Off under a fullscreen
+window, Still when nothing moves, Paced for slow ambient motion (60 Hz on AC,
+6 Hz on battery), Live while you drag. A GPU watchdog steps a film that is
+too heavy down to smaller, then slower, then still, so no shader can wedge
+the desktop. `hyprctl cinema` shows what each monitor is doing.
+
 ## Make your own theme or add app support
 
 Creating a new theme or wiring an open-source app into Omarchy Live Themes takes

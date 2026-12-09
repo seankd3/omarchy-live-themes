@@ -16,9 +16,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools lua5.4
       - run: tools/check-film themes/*/
       - run: python3 tools/theme-build.py --check themes/*/
+      - run: tools/check-materials
       - run: glslangValidator -S frag plugin/frost.glsl
   # The frost keeps a moving light's glow with it (tools/frost-check), drawn
   # by Mesa's software renderer.

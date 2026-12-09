@@ -1,16 +1,76 @@
-// The glass, in Hyprland's window shader after the theme's CINEMA_ constants
-// and dither.glsl (main.cpp, glassShaderSource(); tools/preview.py;
-// play/play.js). CINEMA_BACKGROUNDS are colors.toml's background,
-// lighter_background, dark_background and darker_background, in that order (a
-// shade it does not name is its background), and each is a layer of glass:
-// lighter_background as clear as the background's, CINEMA_GLASS; the dark
-// shades apps put sidebars and recessed panes in thicker, nearer opaque and
-// over a frost twice as wide (CINEMA_FROST_DEEP_LEVEL), so a sidebar reads as
-// its own pane of glass however near its shade is to the background's. The
-// darkest, which the shell's menu and launcher are drawn in, is near solid, so
-// a bright seam behind a menu never reaches its text.
-const float CINEMA_GLASSES[4] = float[](CINEMA_GLASS, CINEMA_GLASS, mix(CINEMA_GLASS, 1.0, 0.35), mix(CINEMA_GLASS, 1.0, 0.72));
-const int   CINEMA_FROSTS[4]  = int[](CINEMA_FROST_LEVEL, CINEMA_FROST_LEVEL, CINEMA_FROST_DEEP_LEVEL, CINEMA_FROST_DEEP_LEVEL);
+// The glass, in Hyprland's window shader after dither.glsl (main.cpp,
+// glassShaderSource(); tools/preview.py; play/play.js). Its theme comes from
+// one of two places. The live glass defines CINEMA_THEME_UBO and reads the
+// CinemaTheme block main.cpp fills (SThemeBlock, uploadTheme()), so one
+// compiled shader serves every film and a theme switch rewrites a few
+// hundred bytes; the previews give the theme as constants (CINEMA_BACKGROUNDS,
+// CINEMA_GLASS, CINEMA_BACKGROUND, CINEMA_MUTED, CINEMA_BILINEAR_FROST), one
+// palette and no surface. Either way the levels of Hyprland's blur texture
+// the frosts are in are constants, CINEMA_FROST_LEVEL and
+// CINEMA_FROST_DEEP_LEVEL.
+//
+// The background shades are colors.toml's background, lighter_background,
+// dark_background and darker_background, in that order (a shade it does not
+// name is its background), and each is a layer of glass: lighter_background
+// as clear as the background's, CINEMA_GLASS; the dark shades apps put
+// sidebars and recessed panes in thicker, nearer opaque and over a frost
+// twice as wide (CINEMA_FROST_DEEP_LEVEL), so a sidebar reads as its own pane
+// of glass however near its shade is to the background's. The darkest, which
+// the shell's menu and launcher are drawn in, is near solid, so a bright seam
+// behind a menu never reaches its text.
+//
+// While a theme switch cross-fades (SPEC.md, "Zero-hitch theme switch") the
+// glass matches two palettes, the theme's shades [0, 4) and the ones before
+// it [4, 8), so a window its app has not yet redrawn stays glass; a layer is
+// its shade's index, and its palette is the index's high bit.
+#ifdef CINEMA_THEME_UBO
+layout(std140) uniform CinemaTheme {
+    vec4 shades[8]; // rgb
+    vec4 holds[2];  // each palette's side, limit and grey (cinemaLimit())
+    vec4 tooth;     // tooth, tooth_scale, tooth_stretch, tooth_order
+    vec4 shine;     // specular, gloss, rim, rim_width
+    vec4 key;       // the key light's direction (xy), refract, emission
+    vec4 ink;       // accent (rgb), glass
+    vec4 modes;     // palettes matched (1 or 2), the frost read bilinear (1)
+} cinemaTheme;
+#define CINEMA_PALETTES      int(cinemaTheme.modes.x)
+#define CINEMA_BILINEAR      (cinemaTheme.modes.y > 0.5)
+#define CINEMA_GLASS         cinemaTheme.ink.a
+#define CINEMA_ACCENT        cinemaTheme.ink.rgb
+#define CINEMA_TOOTH         cinemaTheme.tooth.x
+#define CINEMA_TOOTH_SCALE   cinemaTheme.tooth.y
+#define CINEMA_TOOTH_STRETCH cinemaTheme.tooth.z
+#define CINEMA_TOOTH_ORDER   cinemaTheme.tooth.w
+#define CINEMA_SPECULAR      cinemaTheme.shine.x
+#define CINEMA_GLOSS         cinemaTheme.shine.y
+#define CINEMA_RIM           cinemaTheme.shine.z
+#define CINEMA_RIM_WIDTH     cinemaTheme.shine.w
+#define CINEMA_LIGHT         cinemaTheme.key.xy
+#define CINEMA_REFRACT       cinemaTheme.key.z
+#define CINEMA_EMISSION      cinemaTheme.key.w
+vec3 cinemaShadeColor(int i) {
+    return cinemaTheme.shades[i].rgb;
+}
+vec3 cinemaHoldOf(int palette) {
+    return cinemaTheme.holds[palette].xyz;
+}
+#else
+const int CINEMA_PALETTES = 1;
+#ifdef CINEMA_BILINEAR_FROST
+const bool CINEMA_BILINEAR = true;
+#else
+const bool CINEMA_BILINEAR = false;
+#endif
+vec3 cinemaShadeColor(int i) {
+    return CINEMA_BACKGROUNDS[i & 3];
+}
+#endif
+float cinemaGlassOf(int layer) {
+    return layer < 2 ? CINEMA_GLASS : mix(CINEMA_GLASS, 1.0, layer == 2 ? 0.35 : 0.72);
+}
+int cinemaFrostOf(int layer) {
+    return layer < 2 ? CINEMA_FROST_LEVEL : CINEMA_FROST_DEEP_LEVEL;
+}
 vec3 cinemaLinear(vec3 c) {
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
 }
@@ -21,9 +81,18 @@ vec3 cinemaEncode(vec3 l) {
 float cinemaLuminance(vec3 c) {
     return dot(cinemaLinear(c), vec3(0.2126, 0.7152, 0.0722));
 }
+#ifndef CINEMA_THEME_UBO
+// The previews' one palette's hold, from its muted and background.
+vec3 cinemaHoldOf(int palette) {
+    float m     = cinemaLuminance(CINEMA_MUTED), side = sign(m - cinemaLuminance(CINEMA_BACKGROUND));
+    float limit = side > 0.0 ? (m + 0.05) / 4.5 - 0.05 : 4.5 * (m + 0.05) - 0.05;
+    return vec3(side, limit, cinemaEncode(vec3(max(limit, 0.0))).r);
+}
+#endif
 // The theme's background shade nearest a colour, and how far off it is
 // (`off`, its largest channel's difference); of equal ones the first, so a
-// shade the theme does not name is the background's layer.
+// shade the theme does not name is the background's layer, and a shade both
+// palettes share is the theme's.
 float cinemaDistance(vec3 a, vec3 b) {
     vec3 e = abs(a - b);
     return max(max(e.r, e.g), e.b);
@@ -35,10 +104,10 @@ const float CINEMA_SHADE_EDGE = 2.5 / 255.0;
 const int CINEMA_RECHECK = -2;
 int cinemaShade(vec3 rgb, out float off) {
     int nearest = 0;
-    off = cinemaDistance(rgb, CINEMA_BACKGROUNDS[0]);
+    off = cinemaDistance(rgb, cinemaShadeColor(0));
     if (off < CINEMA_SAME_SHADE) return nearest;
-    for (int i = 1; i < 4; i++) {
-        float d = cinemaDistance(rgb, CINEMA_BACKGROUNDS[i]);
+    for (int i = 1; i < 4 * CINEMA_PALETTES; i++) {
+        float d = cinemaDistance(rgb, cinemaShadeColor(i));
         if (d < off) {
             nearest = i;
             off     = d;
@@ -51,15 +120,10 @@ int cinemaShade(vec3 rgb, out float off) {
 // light toward `safe` (its background shade drawn solid), dimming in its own
 // hue on a dark theme, until it meets 4.5:1 on a whole level. Where that
 // shade, drawn solid, is itself short of 4.5:1, it goes as far as the shade:
-// the pane never reads worse than the theme drawn solid.
-vec4 cinemaLimit(vec4 c, vec3 safe) {
-#ifdef CINEMA_GREY
-    float side  = CINEMA_SIDE, limit = CINEMA_LIMIT, grey = CINEMA_GREY;
-#else
-    float m     = cinemaLuminance(CINEMA_MUTED), side = sign(m - cinemaLuminance(CINEMA_BACKGROUND));
-    float limit = side > 0.0 ? (m + 0.05) / 4.5 - 0.05 : 4.5 * (m + 0.05) - 0.05;
-    float grey  = cinemaEncode(vec3(max(limit, 0.0))).r;
-#endif
+// the pane never reads worse than the theme drawn solid. `hold` is the
+// palette's (cinemaHoldOf()): the muted text the pixel's app draws.
+vec4 cinemaLimit(vec4 c, vec3 safe, vec3 hold) {
+    float side = hold.x, limit = hold.y, grey = hold.z;
     // A pixel with every channel on the safe side of the grey that is
     // exactly at the limit is within it: most of any pane stops here.
     float edge = side > 0.0 ? max(max(c.r, c.g), c.b) : min(min(c.r, c.g), c.b);
@@ -74,12 +138,15 @@ vec4 cinemaLimit(vec4 c, vec3 safe) {
     held       = cinemaEncode(held) * 255.0;
     return vec4((side > 0.0 ? floor(held) : ceil(held)) / 255.0, c.a);
 }
-// The pane's own surface (SPEC.md, "The pane's surface"): colors.toml's
-// material, as main.cpp defines only the terms above 0. It is laid on ground
-// pixels alone, the theme's background shades, never on ink, so text and
-// controls keep their exact levels, and each term is bounded (tooth 7%,
-// specular 9%, rim 6%) and comes before cinemaLimit().
-#ifdef CINEMA_SURFACE
+// The pane's own surface (SPEC.md, "The pane's surface"), the live glass's
+// alone: the material's terms, each run only when it is above 0. It is laid
+// on ground pixels alone, the theme's background shades, never on ink, so
+// text and controls keep their exact levels, and each term is bounded (tooth
+// 7%, specular 9%, rim 6%, emission 5%) and comes before cinemaLimit().
+#ifdef CINEMA_THEME_UBO
+bool cinemaSurfaced() {
+    return CINEMA_TOOTH > 0.0 || CINEMA_SPECULAR > 0.0 || CINEMA_RIM != 0.0 || CINEMA_EMISSION > 0.0;
+}
 // A stable hash (PCG), the same on every GPU, 0 to 1.
 uint cinemaPcg(uint v) {
     uint s = v * 747796405u + 2891336453u;
@@ -89,7 +156,6 @@ uint cinemaPcg(uint v) {
 float cinemaHash(ivec2 p) {
     return float(cinemaPcg(uint(p.x) ^ cinemaPcg(uint(p.y)))) * (1.0 / 4294967295.0);
 }
-#ifdef CINEMA_TOOTH
 // The microsurface at a pixel of the window's buffer, -0.5 to 0.5: value
 // noise in cells of tooth_scale px (1 film grain, 3 paper fibre, 6 pitted
 // stone), drawn out across the light into streaks by tooth_stretch (brushed
@@ -103,8 +169,6 @@ float cinemaTooth(vec2 px) {
     float n = mix(mix(cinemaHash(c), cinemaHash(c + ivec2(1, 0)), f.x), mix(cinemaHash(c + ivec2(0, 1)), cinemaHash(c + ivec2(1, 1)), f.x), f.y);
     return mix(n, step(0.5, fract(px.y / (2.0 * CINEMA_TOOTH_SCALE))), CINEMA_TOOTH_ORDER) - 0.5;
 }
-#endif
-#ifdef CINEMA_RIM
 // How far inside the pane's edge a pixel is, in px: the rounded box Hyprland
 // clips the window with (rounding.glsl), or the buffer's edge without one.
 float cinemaInside() {
@@ -126,25 +190,27 @@ float cinemaFacing() {
     vec2 n = q.x > 0.0 && q.y > 0.0 ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     return 0.5 + 0.5 * dot(n * sign(p), CINEMA_LIGHT);
 }
-#endif
 // `c` premultiplied, a ground pixel as composited.
 vec4 cinemaSurface(vec4 c) {
-#ifdef CINEMA_TOOTH
-    c.rgb *= 1.0 + cinemaTooth(v_texcoord * vec2(textureSize(tex, 0))) * CINEMA_TOOTH * 0.14;
-#endif
-#ifdef CINEMA_SPECULAR
-    // The key light reflected across the pane, brightest at the side facing
-    // it: a broad softbox at gloss 0, a tight clearcoat streak at gloss 1.
-    float facing = clamp(0.5 + dot(v_texcoord - 0.5, CINEMA_LIGHT), 0.0, 1.0);
-    c.rgb       += (c.a - c.rgb) * pow(facing, mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.09;
-#endif
-#ifdef CINEMA_RIM
-    // The pane's edge over rim_width px: a chamfer's glint toward white above
-    // 0, a varnish's falloff into shadow below, full on the side facing the
-    // key light and a quarter on the far side.
-    float band = (1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside())) * CINEMA_RIM * 0.06 * mix(0.25, 1.0, cinemaFacing());
-    c.rgb      = band > 0.0 ? c.rgb + (c.a - c.rgb) * band : c.rgb * (1.0 + band);
-#endif
+    if (CINEMA_TOOTH > 0.0)
+        c.rgb *= 1.0 + cinemaTooth(v_texcoord * vec2(textureSize(tex, 0))) * CINEMA_TOOTH * 0.14;
+    if (CINEMA_SPECULAR > 0.0) {
+        // The key light reflected across the pane, brightest at the side
+        // facing it: a broad softbox at gloss 0, a tight clearcoat streak at
+        // gloss 1.
+        float facing = clamp(0.5 + dot(v_texcoord - 0.5, CINEMA_LIGHT), 0.0, 1.0);
+        c.rgb       += (c.a - c.rgb) * pow(facing, mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.09;
+    }
+    if (CINEMA_RIM != 0.0) {
+        // The pane's edge over rim_width px: a chamfer's glint toward white
+        // above 0, a varnish's falloff into shadow below, full on the side
+        // facing the key light and a quarter on the far side.
+        float band = (1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside())) * CINEMA_RIM * 0.06 * mix(0.25, 1.0, cinemaFacing());
+        c.rgb      = band > 0.0 ? c.rgb + (c.a - c.rgb) * band : c.rgb * (1.0 + band);
+    }
+    // The ground lit from within in the accent: a phosphor's glow.
+    if (CINEMA_EMISSION > 0.0)
+        c.rgb = min(c.rgb + CINEMA_ACCENT * (c.a * CINEMA_EMISSION * 0.05), vec3(c.a));
     return c;
 }
 #if !USE_BLUR
@@ -154,7 +220,7 @@ vec4 cinemaSolid(vec4 pix) {
     if (pix.a <= 0.0) return pix;
     float off;
     int   own = cinemaShade(pix.rgb / pix.a, off);
-    return off < CINEMA_SAME_SHADE ? cinemaLimit(cinemaSurface(pix), CINEMA_BACKGROUNDS[own] * pix.a) : pix;
+    return off < CINEMA_SAME_SHADE ? cinemaLimit(cinemaSurface(pix), cinemaShadeColor(own) * pix.a, cinemaHoldOf(own >> 2)) : pix;
 }
 #endif
 #endif
@@ -162,15 +228,13 @@ vec4 cinemaSolid(vec4 pix) {
 #ifdef CINEMA_VERTEX_FROST
 flat in highp vec4 cinemaFrostSizes;
 #endif
-// The frost under a pixel, read at `level` of blurredBG (CINEMA_FROSTS) by a
-// cubic B-spline as four bilinear reads: read bilinear, a glow pulses by up
-// to 4% as the light under it crosses the frost's texels; read this way, by
-// 0.1% (tools/frost-check).
+// The frost under a pixel, read at `level` of blurredBG (cinemaFrostOf()):
+// pre-upsampled, by one bilinear read; else by a cubic B-spline as four
+// bilinear reads: read bilinear, a glow pulses by up to 4% as the light under
+// it crosses the frost's texels; read this way, by 0.1% (tools/frost-check).
 vec4 cinemaFrost(vec2 uv, int level) {
     float lod  = float(level);
-#ifdef CINEMA_BILINEAR_FROST
-    return textureLod(blurredBG, uv, lod);
-#else
+    if (CINEMA_BILINEAR) return textureLod(blurredBG, uv, lod);
 #ifdef CINEMA_VERTEX_FROST
     vec2 size = level == CINEMA_FROST_LEVEL ? cinemaFrostSizes.xy : cinemaFrostSizes.zw;
 #else
@@ -182,7 +246,6 @@ vec4 cinemaFrost(vec2 uv, int level) {
     vec2  p = (i - 0.5 + w1 / a) / size, q = (i + 1.5 + w3 / b) / size;
     return a.y * (a.x * textureLod(blurredBG, p, lod) + b.x * textureLod(blurredBG, vec2(q.x, p.y), lod)) +
         b.y * (a.x * textureLod(blurredBG, vec2(p.x, q.y), lod) + b.x * textureLod(blurredBG, q, lod));
-#endif
 }
 // A pixel composited over the frost of its layer (pix plus k of frost), held
 // by cinemaLimit() toward its background shade drawn solid (a pixel of
@@ -206,21 +269,22 @@ vec4 cinemaHold(vec4 pix, vec2 uv, float k, int own) {
         if (off > CINEMA_SHADE_EDGE) own = -1;
     }
     bool  shade = own >= 0;
-    int   level = shade ? CINEMA_FROSTS[own] : CINEMA_FROST_LEVEL;
+    int   level = shade ? cinemaFrostOf(own & 3) : CINEMA_FROST_LEVEL;
     vec4  c     = pix + cinemaFrost(uv, level) * k;
     c          += vec4(vec3(cinemaDither() * min(k * 255.0 - 1.0, 1.0)), 0.0);
-#ifdef CINEMA_REFRACT
-    // Light bends apart at the pane's curved edge: the frost's red and blue
-    // read a texel or two apart, outward from the pane's middle, so a bright
-    // seam behind the glass splits into a fine fringe and flat frost stays.
-    vec2 bend = (v_texcoord - 0.5) * CINEMA_REFRACT * 3.0 / vec2(max(textureSize(blurredBG, 0) >> level, ivec2(1)));
-    vec3 split = textureLod(blurredBG, uv + bend, float(level)).rgb - textureLod(blurredBG, uv - bend, float(level)).rgb;
-    c.rgb      = max(c.rgb + vec3(split.r, 0.0, -split.b) * 0.5 * k, 0.0);
+#ifdef CINEMA_THEME_UBO
+    if (CINEMA_REFRACT > 0.0) {
+        // Light bends apart at the pane's curved edge: the frost's red and
+        // blue read a texel or two apart, outward from the pane's middle, so
+        // a bright seam behind the glass splits into a fine fringe and flat
+        // frost stays.
+        vec2 bend  = (v_texcoord - 0.5) * CINEMA_REFRACT * 3.0 / vec2(max(textureSize(blurredBG, 0) >> level, ivec2(1)));
+        vec3 split = textureLod(blurredBG, uv + bend, float(level)).rgb - textureLod(blurredBG, uv - bend, float(level)).rgb;
+        c.rgb      = max(c.rgb + vec3(split.r, 0.0, -split.b) * 0.5 * k, 0.0);
+    }
+    if (shade && cinemaSurfaced()) c = cinemaSurface(c);
 #endif
-#ifdef CINEMA_SURFACE
-    if (shade) c = cinemaSurface(c);
-#endif
-    return cinemaLimit(c, shade ? CINEMA_BACKGROUNDS[own] * (pix.a + k) : pix.rgb + CINEMA_BACKGROUND * k);
+    return cinemaLimit(c, shade ? cinemaShadeColor(own) * (pix.a + k) : pix.rgb + cinemaShadeColor(0) * k, cinemaHoldOf(shade ? own >> 2 : 0));
 }
 vec4 cinemaHold(vec4 pix, vec2 uv, float k) {
     return cinemaHold(pix, uv, k, CINEMA_RECHECK);
@@ -254,7 +318,7 @@ vec4 cinemaGlass(vec4 c, out int layer) {
     if (off > CINEMA_SHADE_EDGE)
         return vec4(rgb * c.a, c.a);
     float background = (1.0 - smoothstep(0.5 / 255.0, CINEMA_SHADE_EDGE, off)) * smoothstep(0.1, 0.2, c.a);
-    float a          = mix(c.a, CINEMA_GLASSES[own], background);
+    float a          = mix(c.a, cinemaGlassOf(own & 3), background);
     return vec4(rgb * a, a);
 }
 vec4 cinemaGlass(vec4 c) {

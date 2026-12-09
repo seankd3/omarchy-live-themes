@@ -1,0 +1,9 @@
+# Lacquer: a deep mirror coat, a tight clearcoat streak and a thin lit edge.
+glass = "0.65"
+frost = "3"
+specular = "0.5"
+gloss = "0.95"
+rim = "0.3"
+rim_width = "2"
+elevation = "shadow"
+motion = "glide"

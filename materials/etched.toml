@@ -1,0 +1,13 @@
+# Etched: acid-etched glass, a fine ruled tooth, a sharp lit edge and a faint split.
+glass = "0.55"
+frost = "3"
+tooth = "0.3"
+tooth_scale = "2"
+tooth_order = "0.35"
+specular = "0.2"
+gloss = "0.4"
+rim = "0.6"
+rim_width = "2"
+refract = "0.2"
+elevation = "bevel"
+motion = "snap"

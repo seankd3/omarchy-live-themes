@@ -46,7 +46,7 @@ glass = "0.9"
 frost = "1"
 grain = "0.35"
 # Anodized metal: the tooth brushed across the light and a razor chamfer
-# glint at each pane's edge (plugin/main.cpp, MATERIALS).
+# glint at each pane's edge (materials/metal.toml).
 material = "metal"
 
 # Reaches furthest (contract.glsl, REACH): the sheen pooled round lifted

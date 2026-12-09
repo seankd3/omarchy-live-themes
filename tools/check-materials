@@ -1,0 +1,134 @@
+#!/bin/bash
+# Holds the three readers of a theme's settings to one rule (SPEC.md,
+# "Materials"): the plugin's (plugin/materials.hpp, through
+# tools/build/materials-probe), film.lua's (materials.lua) and the tools'
+# (tools/materials.py) resolve every theme here and in themes/ alike, and
+# resolve these as the rule says:
+# - a material of the user's own, ~/.config/omarchy/materials/custom-test.toml,
+#   named in colors.toml, under the theme's inline keys;
+# - a theme's material.toml on `base = "liquid-glass"`, its own keys over the
+#   base's, and colors.toml's over both (grain read as tooth);
+# - a user file of a built-in material's name, over the built-in;
+# - colors.toml's `material` over material.toml's `base`;
+# - a name that is a path, which reads no file at all.
+#
+#   tools/check-materials
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+make -s -C "$here/tools" build/materials-probe
+run=$(mktemp -d /tmp/check-materials.XXXX)
+trap 'rm -rf "$run"' EXIT
+export HOME=$run/home XDG_CONFIG_HOME=$run/config
+mkdir -p "$HOME" "$XDG_CONFIG_HOME/omarchy/materials" "$run/themes" "$run/outside"
+
+theme() { mkdir -p "$run/themes/$1"; cat >"$run/themes/$1/$2"; }
+cat >"$XDG_CONFIG_HOME/omarchy/materials/custom-test.toml" <<'EOF'
+# A material no engine ships.
+tooth = "0.6"
+tooth_scale = "5"
+rim = "-0.4"
+elevation = "shadow"
+glass = "0.5"
+EOF
+cat >"$XDG_CONFIG_HOME/omarchy/materials/paper.toml" <<'EOF'
+tooth = "0.2"
+EOF
+cat >"$run/outside/evil.toml" <<'EOF'
+glass = "0.01"
+EOF
+theme custom colors.toml <<'EOF'
+background = "#101418"
+material = "custom-test"
+glass = "0.7"
+sheen = "0.3"
+EOF
+theme local material.toml <<'EOF'
+base = "liquid-glass"
+rim = "0.9"
+grain = "0.2"
+motion = "snap"
+EOF
+theme local colors.toml <<'EOF'
+background = "#f0f2f5"
+glass = "0.4"
+EOF
+theme both material.toml <<'EOF'
+base = "metal"
+gloss = "0.9"
+EOF
+theme both colors.toml <<'EOF'
+material = "paper"
+EOF
+theme traversal colors.toml <<EOF
+material = "../../outside/evil"
+EOF
+theme absolute material.toml <<EOF
+base = "$run/outside/evil"
+EOF
+theme plain colors.toml <<'EOF'
+background = "#000000"
+glass = "0.9"
+EOF
+
+lua=$(command -v lua5.4 || command -v lua || command -v luajit)
+resolve() {
+  case $1 in
+    plugin) "$here/tools/build/materials-probe" "$2" "$here/materials" ;;
+    lua) "$lua" - "$here/materials.lua" "$2" "$here/materials" <<'LUA' ;;
+local s, named = dofile(arg[1])(arg[2], arg[3])
+local keys = {}
+for k in pairs(s) do keys[#keys + 1] = k end
+table.sort(keys)
+local out = {}
+for _, k in ipairs(keys) do out[#out + 1] = string.format("%q: %q", k, s[k]) end
+print(string.format("{\"named\": %s, \"settings\": {%s}}", tostring(named), table.concat(out, ", ")))
+LUA
+    python) "$here/tools/materials.py" "$2" ;;
+  esac | jq -S -c .
+}
+
+failed=0
+fail() { echo "check-materials: $*" >&2; failed=1; }
+checked=0
+for dir in "$run"/themes/*/ "$here"/themes/*/; do
+  dir=${dir%/}
+  want=$(resolve python "$dir")
+  for reader in plugin lua; do
+    got=$(resolve "$reader" "$dir")
+    [[ $got == "$want" ]] || fail "$dir: $reader reads $got, tools/materials.py $want"
+  done
+  checked=$((checked + 1))
+done
+
+# What the rule says each fixture resolves to.
+is() {
+  local got
+  got=$(resolve python "$run/themes/$1" | jq -r "$2")
+  [[ $got == "$3" ]] || fail "$1: $2 is $got, not $3"
+}
+is custom .named true
+is custom .settings.tooth 0.6
+is custom .settings.tooth_scale 5
+is custom .settings.elevation shadow
+is custom .settings.glass 0.7
+is custom .settings.specular 0.3
+is local .named true
+is local .settings.refract 0.8
+is local .settings.rim 0.9
+is local .settings.tooth 0.2
+is local .settings.motion snap
+is local .settings.glass 0.4
+is local '.settings | has("base")' false
+is both .settings.tooth 0.2
+is both .settings.tooth_scale 3
+is both .settings.gloss 0.9
+is both .settings.rim_width 6
+is traversal .named true
+is traversal '.settings | del(.material) | length' 0
+is absolute .named true
+is absolute '.settings | length' 0
+is plain .named false
+
+((failed)) && exit 1
+echo "check-materials: the plugin, film.lua and the tools resolve $checked themes alike, and every rule holds"

@@ -30,6 +30,8 @@ import numpy as np
 import quickjs
 from PIL import Image
 
+import materials
+
 ROOT = Path(__file__).resolve().parent.parent
 LOGICAL = (2304, 1440)
 PIXELS = (2880, 1800)
@@ -110,7 +112,8 @@ def model(name, *args):
 
 
 def colors_toml(theme):
-    return (theme / "colors.toml").read_text()
+    """The theme's settings over its material's, as colors.toml text."""
+    return materials.text(theme)
 
 
 def palette(theme):

@@ -1,0 +1,54 @@
+#!/bin/bash
+# Holds the governor (SPEC.md, "The governor") to its rules on a real
+# Hyprland (tools/nested.bash), reading each monitor's state from `hyprctl
+# cinema`: under a film with no motion of its own (the still lens), a
+# settled desktop is Still; a terminal made fullscreen turns the monitor Off;
+# back from fullscreen it settles to Still; a window dragged makes it Live
+# while it moves; and once the drag ends and its impulses die it is Still
+# again. It takes about 9 s and keeps nothing.
+#
+#   tools/check-governor
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+source "$root/tools/nested.bash"
+nested_start
+
+state() { cinema '.monitors[0].state'; }
+# Waits up to $2 s for state $1.
+until_state() {
+  local tries=$(($2 * 20))
+  while ((tries--)); do
+    [[ $(state) == "$1" ]] && return
+    sleep 0.05
+  done
+  fail "$3: the monitor is $(state), not $1, after $2 s"
+}
+
+mkdir -p "$run/still"
+grep -v '^[[:space:]]*lens[[:space:]]*=' "$here/themes/nord/colors.toml" >"$run/still/colors.toml"
+echo 'lens = "still"' >>"$run/still/colors.toml"
+apply "$run/still"
+until_state still 3 "a still film, settled"
+
+dispatch 'hl.dsp.exec_cmd("foot")'
+for _ in {1..100}; do (($(hyprctl -j clients | jq length) > 0)) && break; sleep 0.05; done
+(($(hyprctl -j clients | jq length) > 0)) || fail "foot did not open"
+dispatch 'hl.dsp.window.fullscreen()'
+until_state off 1 "a fullscreen terminal"
+dispatch 'hl.dsp.window.fullscreen()'
+until_state still 5 "back from fullscreen"
+
+dispatch 'hl.dsp.window.float({ action = "enable" })'
+seen=""
+for _ in {1..20}; do
+  dispatch 'hl.dsp.window.move({ x = 12, y = 6, relative = true })'
+  seen+=" $(state)"
+  sleep 0.03
+done
+[[ $seen == *live* ]] || fail "a drag: the monitor was never Live:$seen"
+until_state still 5 "after the drag"
+
+hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true
+for _ in {1..20}; do kill -0 "$hyprland" 2>/dev/null || break; sleep 0.1; done
+echo "check-governor: Still settled, Off fullscreen, Still after, Live while dragged, Still once it ends"

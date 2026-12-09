@@ -1,0 +1,9 @@
+# Crystal: clear and glossy, a bright hairline rim.
+glass = "0.45"
+frost = "3"
+specular = "0.75"
+gloss = "0.7"
+rim = "0.4"
+rim_width = "3"
+elevation = "bevel"
+motion = "glide"

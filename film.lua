@@ -3,11 +3,13 @@
 -- ~/.config/hypr/hyprland.lua calls it on every config load, just after
 -- Omarchy's defaults, where a theme's own hyprland.lua would run, so the
 -- user's config and Omarchy's toggles still come after it. A film is a theme
--- with a backdrop.frag, or whose colors.toml names a lens or a material (the
--- plugin's filmShaders() reads the same); any other theme gets nothing from
--- it. A film theme then holds no Lua, which `omarchy theme install` drops: its borders come from
--- Omarchy's own template, and what differs by film is in its colors.toml,
--- whose keys plugin/contract.glsl's header names.
+-- with a backdrop.frag, or whose colors.toml names a lens or a material, or
+-- that has a material.toml (the plugin's filmShaders() reads the same); any
+-- other theme gets nothing from it. A film theme then holds no Lua, which
+-- `omarchy theme install` drops: its borders come from Omarchy's own
+-- template, and what differs by film is in its settings: its colors.toml
+-- over its material's (materials.lua), whose keys plugin/contract.glsl's
+-- header names.
 --
 -- It is installed with the plugin (plugin/Makefile's install: the package in
 -- /usr/lib/omarchy-cinema, ./install in ~/.local/lib/omarchy-cinema), and
@@ -26,8 +28,9 @@ local function toggle_on(name)
   return false
 end
 
--- The plugin beside this file.
-local plugin = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") .. "/backdrop.so"
+-- The engine beside this file: the plugin and the materials' resolver.
+local engine = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
+local plugin = engine .. "/backdrop.so"
 
 return function()
 -- Native code loads only while Hyprland starts, when its first config loads
@@ -43,23 +46,13 @@ if loaded or #hl.get_monitors() == 0 then
   hl.plugin.load(plugin)
 end
 
-local colors = {}
-local file = io.open(theme .. "/colors.toml")
-if file then
-  for line in file:lines() do
-    local key, value = line:match('^%s*([%w_]+)%s*=%s*"(.-)"')
-    if key then
-      colors[key] = value
-    end
-  end
-  file:close()
-end
+local colors, named = dofile(engine .. "/materials.lua")(theme)
 
 local shader = io.open(theme .. "/backdrop.frag")
 if shader then
   shader:close()
 end
-if not (shader or (colors.lens or ""):match("^[a-z0-9-]+$") or colors.material) then
+if not (shader or (colors.lens or ""):match("^[a-z0-9-]+$") or named) then
   return
 end
 

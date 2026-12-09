@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Compiles the glass in every form it runs in, with glslangValidator (GLSL
+ES 3.00), and fails on any error or warning the glass adds:
+
+- the installed Hyprland's surface.frag patched exactly as the plugin
+  patches it (plugin/glass.hpp, through tools/build/glass-probe), the live
+  glass reading the CinemaTheme block, in each variant Hyprland compiles
+  (every combination of the USE_ flags its own shader is written for, and
+  each CM and blur refinement over them), against the same variant
+  unpatched: where Hyprland's own compiles cleanly, so must the glass;
+- its patched tex300.vert;
+- glass.glsl as the previews link it (tools/preview.py, play/play.js),
+  reading its theme from constants, with and without the blur and the
+  pre-upsampled frost.
+
+    tools/check-glass
+"""
+import itertools
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+subprocess.run(["make", "-s", "-C", str(ROOT / "tools"), "build/glass-probe"], check=True)
+shaders = Path(tempfile.mkdtemp(prefix="check-glass."))
+subprocess.run([str(ROOT / "tools/build/glass-probe"), str(ROOT), str(shaders)], check=True)
+
+
+def expand(name, defines):
+    """A shader of Hyprland's with its includes in place and defines.h as
+    `defines`, as Hyprland's shader loader hands it to GL."""
+    text = (shaders / name).read_text()
+    out = []
+    for line in text.splitlines():
+        if m := re.match(r'\s*#include "(.+)"', line):
+            out.append(defines if m[1] == "defines.h" else expand(m[1], defines))
+        elif line.strip() != "#define ALLOW_INCLUDES" and "GL_ARB_shading_language_include" not in line:
+            out.append(line)
+    return "\n".join(out)
+
+
+def compile(source, stage):
+    """glslangValidator's errors and warnings for `source`, one string."""
+    run = subprocess.run(["glslangValidator", "--stdin", "-S", stage], input=source, capture_output=True, text=True)
+    lines = [l for l in (run.stdout + run.stderr).splitlines() if re.search(r"ERROR|WARNING", l)]
+    return "\n".join(lines) if lines or run.returncode == 0 else f"exit {run.returncode}"
+
+
+def defines(on):
+    return "".join(f"#define {flag} {int(flag in on)}\n" for flag in FLAGS) + "#define SOURCE_TF 9\n#define TARGET_TF 9\n"
+
+
+source = expand("surface.frag", "")
+FLAGS = sorted(set(re.findall(r"\bUSE_\w+", "\n".join(l for l in source.splitlines() if l.lstrip().startswith(("#if", "#elif"))))))
+CM = [f for f in FLAGS if f in ("USE_TONEMAP", "USE_SDR_MOD", "USE_ICC", "USE_ALT_TONEMAP")]
+BLUR = [f for f in FLAGS if f in ("USE_BLUR_MATTE", "USE_BLUR_PROPORTIONAL", "USE_BLUR_ALPHA_MASK")]
+BASE = [f for f in FLAGS if f not in CM + BLUR]
+variants = [set(c) for n in range(len(BASE) + 1) for c in itertools.combinations(BASE, n)]
+variants += [{"USE_CM", "USE_RGBA", "USE_BLUR", "USE_DISCARD", "USE_ROUNDING", f} for f in CM]
+variants += [{"USE_RGBA", "USE_BLUR", "USE_DISCARD", "USE_ROUNDING", f} for f in BLUR]
+variants += [{"USE_CM", "USE_RGBA", "USE_DISCARD", "USE_ROUNDING", *BLUR, *CM}]
+
+
+def check(on):
+    head = defines(on)
+    own = compile(expand("surface.frag", head), "frag")
+    if own:
+        return None  # Hyprland never compiles this variant either
+    glass = compile(expand("cinema-surface.frag", head), "frag")
+    return (sorted(on), glass) if glass else ()
+
+
+failed = []
+with ThreadPoolExecutor() as pool:
+    results = list(pool.map(check, variants))
+checked = sum(r is not None for r in results)
+for result in results:
+    if result:
+        failed.append(f"surface.frag with {' '.join(result[0]) or 'no flags'}:\n{result[1]}")
+
+vertex = compile(expand("cinema-tex300.vert", defines(set())), "vert")
+if vertex:
+    failed.append(f"tex300.vert:\n{vertex}")
+
+# The previews' glass: constants for the theme, in a host with what it reads.
+dither, glass = (ROOT / "plugin/dither.glsl").read_text(), (ROOT / "plugin/glass.glsl").read_text()
+for blur, bilinear in itertools.product((0, 1), (False, True)):
+    host = f"""#version 300 es
+#define USE_BLUR {blur}
+#define USE_CM 0
+#define USE_TINT 0
+{"#define CINEMA_BILINEAR_FROST" if bilinear else ""}
+precision highp float;
+uniform sampler2D blurredBG;
+in vec2 v_texcoord;
+const vec3  CINEMA_BACKGROUNDS[4] = vec3[](vec3(0.1), vec3(0.12), vec3(0.08), vec3(0.06));
+const float CINEMA_GLASS = 0.8500;
+const int   CINEMA_FROST_LEVEL = 0, CINEMA_FROST_DEEP_LEVEL = 1;
+const vec3  CINEMA_BACKGROUND = vec3(0.1), CINEMA_MUTED = vec3(0.6);
+{dither}{glass}
+layout(location = 0) out vec4 fragColor;
+void main() {{
+    fragColor = cinemaGlass(vec4(0.1, 0.1, 0.1, 1.0));
+#if USE_BLUR
+    fragColor = cinemaHold(fragColor, v_texcoord, 0.5);
+#endif
+}}
+"""
+    errors = compile(host, "frag")
+    if errors:
+        failed.append(f"glass.glsl as the previews link it (blur {blur}, bilinear {bilinear}):\n{errors}")
+
+for f in failed:
+    print(f, file=sys.stderr)
+print(f"check-glass: {checked} surface.frag variants Hyprland compiles, its tex300.vert and 4 preview forms: "
+      + ("clean" if not failed else f"{len(failed)} failed"))
+sys.exit(1 if failed else 0)

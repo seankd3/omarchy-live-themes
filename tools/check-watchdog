@@ -1,0 +1,48 @@
+#!/bin/bash
+# Holds the watchdog (SPEC.md, "The governor") to its promise that a heavy
+# or hostile film never wedges the desktop, on a real Hyprland
+# (tools/nested.bash): a film whose world costs far past its share of the
+# frame, moving on its own, is stepped down from full, in order, through the
+# small world and half rate toward still (where nothing asks for frames),
+# each step logged, until a step fits its budget and holds: how far it goes
+# depends on the GPU (a fast one holds at half rate). It takes about 10 s and
+# keeps nothing.
+#
+#   tools/check-watchdog
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+source "$root/tools/nested.bash"
+nested_start
+
+# A world that moves and spends thousands of transcendental ops a pixel, its loop bound unknown to the compiler, so it compiles at once.
+mkdir -p "$run/heavy"
+grep -v '^[[:space:]]*lens[[:space:]]*=' "$here/themes/nord/colors.toml" >"$run/heavy/colors.toml"
+cat >"$run/heavy/backdrop.frag" <<EOF
+$(sed -n 2p "$here/plugin/contract.glsl")
+// Heavy: a test film for tools/check-watchdog, far past any frame's budget.
+vec4 backdrop(vec2 px) {
+    float v = 0.0;
+    for (int i = 0; i < int(resolution.x) * 4; i++)
+        v += sin(px.x * 0.001 * float(i) + time) * cos(px.y * 0.0013 * float(i));
+    return vec4(vec3(0.5 + 0.5 * sin(v * 0.0001 + time)), 1.0);
+}
+EOF
+apply "$run/heavy"
+# Its steps as they come, until one holds for a second (or the last).
+steps="" held=0
+for _ in {1..120}; do
+  step=$(cinema '.monitors[0].step')
+  if [[ $steps == *" $step" ]]; then held=$((held + 1)); else steps+=" $step" held=0; fi
+  [[ $step == still ]] || ((held < 20 || ${#steps} < 6)) || break
+  [[ $step == still ]] && break
+  sleep 0.05
+done
+[[ " full small half-rate still" == "$steps"* && $steps != " full" ]] ||
+  fail "a heavy film stepped$steps, not down from full in order ($(hyprctl cinema | jq -c '.monitors[0]'))"
+[[ $(cinema '.monitors[0].state') != off ]] || fail "the monitor went Off"
+grep -q "WAYLAND-1: the backdrop takes .*; full -> small" "$run/hyprland.out" || fail "the step down was not logged"
+
+hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true
+for _ in {1..20}; do kill -0 "$hyprland" 2>/dev/null || break; sleep 0.1; done
+echo "check-watchdog: a heavy film stepped$steps and held there, each step logged"

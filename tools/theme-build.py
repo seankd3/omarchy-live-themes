@@ -22,6 +22,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import materials
+
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES = ROOT / "templates"
 
@@ -132,15 +134,6 @@ def step_until(start, toward, predicate, steps=120):
         if predicate(c):
             return c
     return toward
-
-
-def parse_colors_toml(path):
-    raw = {}
-    for line in path.read_text().splitlines():
-        m = re.match(r'^\s*([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"', line)
-        if m:
-            raw[m.group(1)] = m.group(2)
-    return raw
 
 
 def normalize_hex(val, fallback):
@@ -723,7 +716,7 @@ def generate_files(theme_dir, contract_only=False):
     name_file = theme_dir.parent / "theme.name"
     if slug == "theme" and name_file.is_file():
         slug = name_file.read_text().strip() or slug
-    raw = parse_colors_toml(theme_dir / "colors.toml")
+    raw, _ = materials.settings(theme_dir)
     contract, flat = resolve_material(raw, slug)
     files = {
         "theme.json": json.dumps(contract, indent=2) + "\n",
@@ -1082,7 +1075,7 @@ def main():
     if args.app:
         if not args.theme:
             ap.error("--app requires --theme <theme-dir>")
-        raw = parse_colors_toml(Path(args.theme) / "colors.toml")
+        raw, _ = materials.settings(args.theme)
         contract, _ = resolve_material(raw, Path(args.theme).resolve().name)
         problems = check_css_against_contract(Path(args.app).read_text(), contract, args.app)
         for p in problems:

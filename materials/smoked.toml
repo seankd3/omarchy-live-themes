@@ -1,0 +1,10 @@
+# Smoked: varnished grain, a dull sheen and a deep chiaroscuro falloff.
+glass = "0.7"
+frost = "4"
+tooth = "0.45"
+specular = "0.1"
+gloss = "0.3"
+rim = "-0.6"
+rim_width = "24"
+elevation = "bevel"
+motion = "glide"

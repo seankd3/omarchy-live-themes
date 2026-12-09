@@ -1,0 +1,12 @@
+# Liquid glass: thin and clear, a wet highlight, and light split at the rim.
+glass = "0.3"
+frost = "2"
+specular = "0.75"
+gloss = "0.8"
+rim = "0.5"
+rim_width = "3"
+refract = "0.8"
+elevation = "bevel"
+motion = "spring"
+density = "airy"
+line = "accent"
