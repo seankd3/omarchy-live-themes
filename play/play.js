@@ -6,6 +6,7 @@
 
 const $ = id => document.getElementById(id);
 const ENGINE = "../plugin/";
+const LENSES = "../lenses/";
 const REPO = "seankd3/omarchy-live-themes";
 const BAR = 26, BORDER = 2, BAND = 48;
 const FOCUS_EASE = 0.32, VELOCITY_EASE = 0.08, IMPULSE_LIFE = 3, FADE = 0.2;
@@ -143,13 +144,26 @@ function texture(width, height, internal, format, type, data, filter = gl.LINEAR
 // reads it for the film's repo.
 const nameOf = source => /^\/\/ ([^:.]*)/.exec(source.split("\n")[1] || "")?.[1].trim() || "Untitled film";
 
-// A theme is a base URL: backdrop.frag, colors.toml and glyphs.png under it.
+// The shader the engine draws for a theme (tools/film): the lens its
+// colors.toml names, else its own backdrop.frag, else, with a lens or a
+// material named, the still lens.
+async function filmSource(base, colors) {
+  const lens = /^\s*lens\s*=\s*"([a-z0-9-]+)"/m.exec(colors)?.[1];
+  const still = lens || /^\s*material\s*=/m.test(colors) ? [LENSES + "still.frag"] : [];
+  for (const url of [...(lens ? [LENSES + lens + ".frag"] : []), base + "backdrop.frag", ...still]) {
+    try { return await text(url); } catch {}
+  }
+  throw new Error("no backdrop.frag, lens or material");
+}
+
+// A theme is a base URL: colors.toml, its film (filmSource()) and glyphs.png under it.
 async function loadFilm(base) {
   base = base.endsWith("/") ? base : base + "/";
   const ticket = ++picked;
   $("status").textContent = "Loading the film…";
   try {
-    const [source, colors] = await Promise.all([text(base + "backdrop.frag"), text(base + "colors.toml")]);
+    const colors = await text(base + "colors.toml");
+    const source = await filmSource(base, colors);
     const glyphs = await new Promise(done => {
       const img = new Image();
       img.crossOrigin = "anonymous";
@@ -727,8 +741,8 @@ function toBase(input) {
 
 $("load").onsubmit = e => { e.preventDefault(); loadFilm(toBase($("url").value)); };
 
-// A card for each film, in its place at once, named when the film's own
-// backdrop.frag answers: one that does not is no film, and its card goes.
+// A card for each film, in its place at once, named when its film
+// (filmSource()) answers: one that does not is no film, and its card goes.
 function card(f) {
   const li = document.createElement("li"), b = document.createElement("button"), span = document.createElement("span");
   b.type = "button";
@@ -737,7 +751,7 @@ function card(f) {
   span.textContent = "…";
   li.append(b);
   $("films").append(li);
-  return text(f.base + "backdrop.frag").then(source => { span.textContent = nameOf(source); }, () => li.remove());
+  return text(f.base + "colors.toml").then(colors => filmSource(f.base, colors)).then(source => { span.textContent = nameOf(source); }, () => li.remove());
 }
 
 async function lists() {

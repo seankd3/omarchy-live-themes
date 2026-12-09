@@ -1,0 +1,17 @@
+#!/bin/bash
+# Prints the shader the engine draws for a theme's backgrounds that have no
+# sibling .frag (plugin/theme.hpp, filmShaders()): the lens its colors.toml
+# names, from this checkout's lenses/, else its own backdrop.frag, else the
+# still lens. Exits 1, printing nothing, for a theme that is no film: one
+# with no backdrop.frag that names no lens and no material (film.lua's rule).
+#
+#   tools/film <theme-dir>
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")/.." && pwd)
+theme=${1%/}
+lens=$(sed -n 's/^[[:space:]]*lens[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$theme/colors.toml" 2>/dev/null | tail -n 1)
+[[ -n $lens || -f $theme/backdrop.frag ]] || grep -qE '^[[:space:]]*material[[:space:]]*=' "$theme/colors.toml" 2>/dev/null || exit 1
+for film in ${lens:+"$here/lenses/$lens.frag"} "$theme/backdrop.frag" "$here/lenses/still.frag"; do
+  [[ -f $film ]] && { echo "$film"; exit 0; }
+done

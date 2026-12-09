@@ -66,3 +66,7 @@ label_weight = "600"
 alert = "accent"
 motion = "snap"
 density = "tight"
+
+# The key light, degrees counterclockwise from the right: a high key, just left of overhead.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "110"

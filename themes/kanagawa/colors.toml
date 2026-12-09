@@ -61,3 +61,6 @@ label_weight = "500"
 alert = "red"
 motion = "glide"
 material = "lacquer"
+
+# The world: lenses/woodblock-sea.frag over whatever wallpaper is shown.
+lens = "woodblock-sea"

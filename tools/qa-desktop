@@ -64,6 +64,11 @@ def sh(*args, check=False, **kw):
     return subprocess.run(args, check=check, text=True, capture_output=True, **kw)
 
 
+def film(theme):
+    """The shader the engine draws for a theme (tools/film); empty for a theme that is no film."""
+    return sh(str(ROOT / "tools/film"), str(theme)).stdout.strip()
+
+
 def colors(slug):
     """colors.toml's quoted string values, read as film.lua reads them."""
     out = {}
@@ -506,9 +511,9 @@ def main():
     reuse = "--reuse" in args
     slugs = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] != "--out")]
     if "--all" in args or not slugs:
-        slugs = sorted(p.parent.name for p in (ROOT / "themes").glob("*/backdrop.frag"))
+        slugs = sorted(p.name for p in (ROOT / "themes").iterdir() if film(p))
     for slug in slugs:
-        if not (ROOT / "themes" / slug / "backdrop.frag").exists():
+        if not film(ROOT / "themes" / slug):
             print(f"qa-desktop: {slug} is not a film theme", file=sys.stderr)
             return 2
     if not reuse:

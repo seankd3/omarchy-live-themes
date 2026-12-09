@@ -1,6 +1,7 @@
 # Builds backdrop.so against the installed Hyprland, with the shader contract
 # and the two mains a film's shader is linked with compiled in, and installs
-# the engine in ENGINE: the plugin and film.lua. The package installs it in
+# the engine in ENGINE: the plugin, film.lua and the lenses a theme names
+# (plugin/theme.hpp, filmShaders()). The package installs it in
 # /usr/lib/omarchy-cinema, ./install in ~/.local/lib/omarchy-cinema.
 
 BUILD   ?= build
@@ -34,6 +35,9 @@ install: $(BUILD)/backdrop.so
 	install -m 755 $< $(DESTDIR)$(ENGINE)/backdrop.so.new
 	mv $(DESTDIR)$(ENGINE)/backdrop.so.new $(DESTDIR)$(ENGINE)/backdrop.so
 	install -m 644 ../film.lua $(DESTDIR)$(ENGINE)/film.lua
+	install -d $(DESTDIR)$(ENGINE)/lenses
+	rm -f $(DESTDIR)$(ENGINE)/lenses/*.frag
+	install -m 644 ../lenses/*.frag $(DESTDIR)$(ENGINE)/lenses/
 
 FORCE:
 .PHONY: install FORCE

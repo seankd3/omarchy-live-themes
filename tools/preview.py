@@ -142,8 +142,14 @@ def still(theme):
     return None
 
 
+@functools.cache
+def film(theme):
+    """The source of the shader the engine draws for a theme (tools/film)."""
+    return Path(subprocess.run([ROOT / "tools/film", theme], check=True, text=True, capture_output=True).stdout.strip()).read_text()
+
+
 def framed(theme):
-    return re.search(r"\bvec4\s+frame\s*\(", (theme / "backdrop.frag").read_text()) is not None
+    return re.search(r"\bvec4\s+frame\s*\(", film(theme)) is not None
 
 
 def scene(ctx, theme, t, windows, focused, velocity=None, impulses=(), frame=None, voice=0.0, world=None):
@@ -155,7 +161,7 @@ def scene(ctx, theme, t, windows, focused, velocity=None, impulses=(), frame=Non
     backdrop, reading `world`, the backdrop drawn at half size, as the
     plugin's frames do."""
     contract = (ROOT / "plugin/contract.glsl").read_text().replace("#version 300 es", "#version 330 core")
-    source = contract + "\n#line 1\n" + (theme / "backdrop.frag").read_text() + (BACKDROP_MAIN if frame is None else FRAME_MAIN)
+    source = contract + "\n#line 1\n" + film(theme) + (BACKDROP_MAIN if frame is None else FRAME_MAIN)
     program = ctx.program(vertex_shader=VERTEX, fragment_shader=source)
     if frame is not None:
         program["frameWindow"].value = frame
@@ -190,14 +196,14 @@ def scene(ctx, theme, t, windows, focused, velocity=None, impulses=(), frame=Non
     textures = []
 
     # A theme's lettering, and the text it writes with no agent's text turned
-    # on: its own backdrop.frag, as the plugin cuts it (main.cpp, readTheme()).
+    # on: its own film's source, as the plugin cuts it (theme.hpp, loadShader()).
     glyphs_png = theme / "glyphs.png"
     count = 0
     if glyphs_png.exists():
         atlas = Image.open(glyphs_png).convert("RGBA").getchannel("A")
         glyphs = ctx.texture(atlas.size, 1, atlas.tobytes())
         glyphs.filter = (moderngl.LINEAR, moderngl.LINEAR)
-        text = model("words", (theme / "backdrop.frag").read_text())
+        text = model("words", film(theme))
         count = len(text)
         letters = ctx.texture((128, 128), 1, text.ljust(16384).encode("ascii"))
         letters.filter = (moderngl.NEAREST, moderngl.NEAREST)

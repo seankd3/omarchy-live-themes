@@ -64,3 +64,10 @@ label_weight = "500"
 alert = "red"
 motion = "glide"
 material = "crystal"
+
+# The world: lenses/nocturnal-twilight.frag over whatever wallpaper is shown.
+lens = "nocturnal-twilight"
+
+# The key light, degrees counterclockwise from the right: the horizon's underglow, below.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "270"

@@ -116,6 +116,16 @@ float cinemaInside() {
     return min(min(p.x, p.y), min(size.x - p.x, size.y - p.y));
 #endif
 }
+// How much the pane's edge nearest a pixel faces the key light, 0 to 1: its
+// outward normal (rounded over a corner wider than the rim, so it turns
+// smoothly) against CINEMA_LIGHT, in the buffer's coordinates as the
+// specular's.
+float cinemaFacing() {
+    vec2 half_ = vec2(textureSize(tex, 0)) * 0.5, p = (v_texcoord - 0.5) * half_ * 2.0;
+    vec2 q = abs(p) - half_ + 2.0 * CINEMA_RIM_WIDTH + 8.0;
+    vec2 n = q.x > 0.0 && q.y > 0.0 ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    return 0.5 + 0.5 * dot(n * sign(p), CINEMA_LIGHT);
+}
 #endif
 // `c` premultiplied, a ground pixel as composited.
 vec4 cinemaSurface(vec4 c) {
@@ -130,8 +140,9 @@ vec4 cinemaSurface(vec4 c) {
 #endif
 #ifdef CINEMA_RIM
     // The pane's edge over rim_width px: a chamfer's glint toward white above
-    // 0, a varnish's falloff into shadow below.
-    float band = (1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside())) * CINEMA_RIM * 0.06;
+    // 0, a varnish's falloff into shadow below, full on the side facing the
+    // key light and a quarter on the far side.
+    float band = (1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside())) * CINEMA_RIM * 0.06 * mix(0.25, 1.0, cinemaFacing());
     c.rgb      = band > 0.0 ? c.rgb + (c.a - c.rgb) * band : c.rgb * (1.0 + band);
 #endif
     return c;

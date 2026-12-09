@@ -68,3 +68,7 @@ label_weight = "500"
 alert = "red"
 motion = "spring"
 density = "airy"
+
+# The key light, degrees counterclockwise from the right: window daylight, upper left.
+# Window shadows, sheen and rim all fall from it.
+light_angle = "130"

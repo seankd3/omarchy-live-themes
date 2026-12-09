@@ -1,5 +1,5 @@
 // omarchy-cinema contract 18
-// Tokyo Night: the Living Nocturnal-Twilight Lens. Whatever twilight the
+// Nocturnal Twilight (lens, from Tokyo Night). Whatever twilight the
 // wallpaper is (the sunset lake, the winding road, the Oma cityscape), it is
 // shown crisp, every silhouette and gradient its own, and brought alive by
 // reading the picture itself: its brightest magenta, coral and cyan breathe
@@ -16,8 +16,8 @@
 // magenta one at its bottom right, the focused one in a sapphire-violet aura.
 
 const vec3 NIGHT   = vec3(0.059, 0.067, 0.110); // #0f111c
-const vec3 STORM   = vec3(0.102, 0.106, 0.149); // #1a1b26
-const vec3 BLUE    = vec3(0.478, 0.635, 0.969); // #7aa2f7
+#define STORM   background                     // the theme's background: tokyo-night's #1a1b26
+#define BLUE    accent                         // the theme's accent: tokyo-night's #7aa2f7
 const vec3 VIOLET  = vec3(0.733, 0.604, 0.969); // #bb9af7
 const vec3 CYAN    = vec3(0.490, 0.812, 1.000); // #7dcfff
 const vec3 PINK    = vec3(0.969, 0.463, 0.557); // #f7768e
@@ -25,7 +25,7 @@ const vec3 PEARL   = vec3(0.900, 0.930, 1.000);
 const vec3 INDIGO  = vec3(0.110, 0.090, 0.260);
 const vec3 LUMA    = vec3(0.2126, 0.7152, 0.0722);
 const vec2 LIGHT   = vec2(-0.7071, -0.7071);
-const vec3 NEON[4] = vec3[](CYAN, BLUE, VIOLET, PINK);
+vec3 neon(int i) { return i == 0 ? CYAN : i == 1 ? BLUE : i == 2 ? VIOLET : PINK; }
 
 // The world is lit in linear light (each colour squared) and shown again as
 // its square root, so a point nothing lights shows the picture exactly.
@@ -244,7 +244,7 @@ vec3 air(vec2 px, float lit) {
         float soft = 0.03 + 0.03 * float(i);
         float disc = smoothstep(rad, rad - soft, dist) * (0.65 + 0.35 * smoothstep(rad * 0.5, rad - soft * 0.5, dist));
         float pulse = 0.6 + 0.4 * sin(cycle(12.0) * TAU + k * 50.0);
-        col += lin(NEON[int(j * 16.0) % 3]) * disc * (k - 0.72) * (i == 0 ? 0.12 : 0.08) * pulse * (0.6 + 0.8 * lit);
+        col += lin(neon(int(j * 16.0) % 3)) * disc * (k - 0.72) * (i == 0 ? 0.12 : 0.08) * pulse * (0.6 + 0.8 * lit);
     }
     // Glints: one in a few 46 px cells, drifting down and twinkling.
     vec2 p = px + lean(2.0) + vec2(8.0 * sin(px.y * 0.004 + cycle(20.0) * TAU), -cycle(30.0) * 92.0);
@@ -254,7 +254,7 @@ vec3 air(vec2 px, float lit) {
         vec2 at = (cell + 0.2 + 0.6 * vec2(hash(cell + 3.1), hash(cell + 7.7))) * 46.0;
         vec2 o = (p - at) * vec2(1.0, 0.35);
         float tw = max(sin(cycle(4.0) * TAU + s * 80.0), 0.0);
-        col += lin(NEON[int(s * 97.0) % 4]) * exp(-length(o) / (0.9 + spread)) * tw * tw * 0.5 / (1.0 + spread);
+        col += lin(neon(int(s * 97.0) % 4)) * exp(-length(o) / (0.9 + spread)) * tw * tw * 0.5 / (1.0 + spread);
     }
     return col;
 }

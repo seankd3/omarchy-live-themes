@@ -1,24 +1,24 @@
 // omarchy-cinema contract 18
-// Nord: the wallpaper Omarchy shows, seen through a living arctic lens. The
-// photograph itself is never redrawn and never smeared: every crag, ring,
-// star and blind stays the pixel it was. What lives is the air in front of
-// it, read from the picture's own light. Where it is luminous sky, slow
-// translucent mist veils drift in two layers and cold shafts slant down from
-// the upper left; deep darks (a black moon, black sand, a shadowed room)
-// hold pitch obsidian, and the bright air hugging them breathes. Its own
-// stars and ring dust twinkle where they are, and a few catch ice-cyan
-// glints. Low, level, mid-light bands read as water and ripple, damped with
-// distance. The air is real (stepField()): a dragged window swirls and
-// parts the mist into eddies off its trailing corners, a landed one sends a
-// calm ice-cyan frost wave out that bends the mist and lights the edges it
-// crosses. Behind the glass the scene stills and rolls off under the 4.5:1
-// hold, in polar ice (specs/depth.md).
+// Arctic Atmosphere (lens, from Nord): the wallpaper Omarchy shows, seen
+// through a living arctic lens. The photograph itself is never redrawn and
+// never smeared: every crag, ring, star and blind stays the pixel it was.
+// What lives is the air in front of it, read from the picture's own light.
+// Where it is luminous sky, slow translucent mist veils drift in two layers
+// and cold shafts slant down from the upper left; deep darks (a black moon,
+// black sand, a shadowed room) hold pitch obsidian, and the bright air
+// hugging them breathes. Its own stars and ring dust twinkle where they are,
+// and a few catch ice-cyan glints. Low, level, mid-light bands read as water
+// and ripple, damped with distance. The air is real (stepField()): a dragged
+// window swirls and parts the mist into eddies off its trailing corners, a
+// landed one sends a calm ice-cyan frost wave out that bends the mist and
+// lights the edges it crosses. Behind the glass the scene stills and rolls
+// off under the 4.5:1 hold, in polar ice (specs/depth.md).
 
 const vec3 LUMA    = vec3(0.2126, 0.7152, 0.0722);
-const vec3 POLAR   = vec3(0.180, 0.204, 0.251); // #2e3440
+#define POLAR   background                     // the theme's background: nord's #2e3440
 const vec3 ARCTIC  = vec3(0.051, 0.067, 0.102); // #0d111a
 const vec3 GLACIER = vec3(0.369, 0.506, 0.675); // #5e81ac
-const vec3 FROST   = vec3(0.533, 0.753, 0.816); // #88c0d0
+#define FROST   accent                         // the theme's accent: nord's #88c0d0
 const vec3 MINT    = vec3(0.561, 0.737, 0.733); // #8fbcbb
 const vec3 VIOLET  = vec3(0.706, 0.557, 0.678); // #b48ead
 const vec3 SNOW    = vec3(0.925, 0.937, 0.957); // #eceff4
