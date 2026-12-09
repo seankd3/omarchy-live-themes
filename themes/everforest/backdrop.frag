@@ -1,44 +1,43 @@
 // omarchy-cinema contract 18
-// Everforest: an old-growth cedar valley in the Pacific Northwest at golden
-// first light. The sun stands low in a gap at the upper left over blue-sage
-// peaks and a far snow cone; ridge after ridge of tiered conifers falls from
-// both sides toward a misty ravine, each rising out of the luminous fog that
-// pools behind it, and textured beams catch wherever the mist is thick.
-// Pollen drifts in the light and fireflies wander the forest. A persistent
-// wind-advected mist field flows across the slopes: dragging or resizing a
-// window parts the fog and spins eddies off its trailing corners and bends
-// the near trees, and dropping one puffs mist and sunlit spores outward.
+// Everforest: komorebi. Low morning sun falls through an unseen canopy of
+// cedar and maple onto a courtyard of rain-damp basalt flags, moss in their
+// seams. Nothing of the trees is drawn: only the light they let through.
+// Every gap between the leaves is a pinhole, so the patches on the stone are
+// overlapping images of the sun, soft discs stretched along its fall, from
+// two strata of foliage swaying at their own heights. Where the sun lands the
+// wet stone shows its grain and a few glints, the moss glows sage, and dust
+// motes catch the light; in the shade, cool skylight and a little green that
+// came through the leaves. Windows float above the stone and cut the light
+// with soft angled shadows. A persistent breeze field (stepField()) carries
+// what the windows do: dragging or resizing one gusts the canopy so the
+// patches shiver and drift and dust eddies through them, and dropping one
+// sends a shimmer of dew and a puff of pollen across the light.
 
-const vec3 SKY_HIGH   = vec3(0.100, 0.128, 0.140);
-const vec3 SKY_HAZE   = vec3(0.340, 0.345, 0.300);
-const vec3 SUN_GOLD   = vec3(0.859, 0.737, 0.498);
-const vec3 PARCHMENT  = vec3(0.827, 0.776, 0.667);
-const vec3 SAGE       = vec3(0.655, 0.753, 0.502);
-const vec3 TEAL       = vec3(0.514, 0.753, 0.573);
-const vec3 PEAK       = vec3(0.235, 0.300, 0.325);
-const vec3 SNOW       = vec3(0.700, 0.700, 0.660);
-const vec3 RIDGE_FAR  = vec3(0.170, 0.220, 0.218);
-const vec3 RIDGE_MID  = vec3(0.098, 0.136, 0.130);
-const vec3 CEDAR      = vec3(0.052, 0.076, 0.071);
-const vec3 CEDAR_DEEP = vec3(0.020, 0.030, 0.028);
-const vec3 MOSS       = vec3(0.138, 0.180, 0.150);
-const vec3 MIST_COOL  = vec3(0.405, 0.455, 0.425);
-const vec3 MIST_WARM  = vec3(0.700, 0.660, 0.545);
-const vec3 FLOOR      = vec3(0.036, 0.050, 0.050);
-const vec3 FIREFLY    = vec3(0.860, 0.930, 0.560);
+// Linear light. The palette's colours, decoded.
+const vec3 SLATE     = vec3(0.0220, 0.0316, 0.0399); // #2d353b
+const vec3 GREY_MOSS = vec3(0.0600, 0.0824, 0.0963); // #475258
+const vec3 MOSS      = vec3(0.1011, 0.1511, 0.0939); // #5a6c57
+const vec3 GOLD      = vec3(0.7155, 0.5114, 0.2158); // #dbbc7f
+const vec3 PARCHMENT = vec3(0.6592, 0.5732, 0.4098); // #d3c6aa
+const vec3 SAGE      = vec3(0.3941, 0.5356, 0.2195); // #a7c080
+const vec3 TEAL      = vec3(0.2310, 0.5356, 0.2932); // #83c092
+const vec3 SKY       = vec3(0.24, 0.35, 0.46);       // skylight: #1b2225 to #272e33 in shade
+const vec3 SUN       = vec3(1.00, 0.70, 0.34) * 11.0;
+
+// Display values, for the frame and the glass.
+const vec3 D_SAGE = vec3(0.655, 0.753, 0.502);
+const vec3 D_TEAL = vec3(0.514, 0.753, 0.573);
+const vec3 D_GOLD = vec3(0.859, 0.737, 0.498);
+const vec3 D_PARCHMENT = vec3(0.827, 0.776, 0.667);
+
+// The sun, from the upper left at 40 degrees: the light's direction toward
+// it, and the way its images and every shadow stretch along the ground.
+const vec3 TO_SUN = vec3(-0.4924, -0.6156, 0.6157);
+const vec2 FALL = vec2(0.6247, 0.7809);
+const float STRETCH = 1.30;
 
 float luma(vec3 c) {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
-
-float fbm(vec2 p) {
-    float s = 0.0, a = 0.5;
-    for (int k = 0; k < 3; k++) {
-        s += a * noise(p);
-        p = mat2(1.6, 1.2, -1.2, 1.6) * p + vec2(17.1, 9.4);
-        a *= 0.5;
-    }
-    return s / 0.875;
 }
 
 const float KNEE = 0.06, CEILING = 0.22;
@@ -48,58 +47,90 @@ vec3 underGlass(vec3 col) {
     return col * held / max(l, 1e-4);
 }
 
-// Logical px per px of the 1440-high world the valley is drawn in.
+// Logical px per px of the 1080-high world the courtyard is drawn in.
 float unit() {
-    return resolution.y / 1440.0;
+    return resolution.y / 1080.0;
 }
 
-vec2 sunAt() {
-    return resolution * vec2(0.19, 0.15) - parallax * 0.04;
+// Three independent values from 0 to 1 for lattice point k (PCG).
+uint pcg(uint v) {
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+vec3 hash3(vec2 k) {
+    uvec2 q = uvec2(ivec2(floor(k)) + 65536);
+    uvec3 v = pcg(q.x + pcg(q.y)) * uvec3(1u, 2654435769u, 2246822507u);
+    v ^= v >> 15u;
+    return vec3(v >> 8u) * (1.0 / 16777216.0);
 }
 
-// Persistent wind-advected valley mist and eddy field (RGBA16F at 1/4 res):
-// r mist, gb its velocity, a sunlit spores.
+// Value noise and its gradient, with quintic easing so lit relief shows no grid.
+vec3 noised(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+    float k = a - b - c + d;
+    return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2(b - a, c - a) + k * u.yx));
+}
+
+// Fractal relief and its gradient in p's own units.
+vec3 relief(vec2 p, int octaves) {
+    vec3 s = vec3(0.0);
+    float a = 0.5;
+    mat2 m = mat2(1.0);
+    const mat2 R = mat2(1.6, 1.2, -1.2, 1.6);
+    for (int k = 0; k < 5; k++) {
+        if (k >= octaves) break;
+        vec3 n = noised(m * p + float(k) * 17.3);
+        s += a * vec3(n.x, transpose(m) * n.yz);
+        m = R * m;
+        a *= 0.5;
+    }
+    return s;
+}
+
+// Persistent breeze field (RGBA16F at 1/4 res): r dew shimmer, gb the
+// breeze, in grid cells a step, a the pollen and dust it carries.
 vec4 stepField(vec2 px) {
     vec4 cur = fieldAt(px);
-    float valley = exp(-pow((px.y / resolution.y - 0.66) / 0.22, 2.0));
-    float swirl = (noise(px * 0.012 + orbit(30.0, 1.0)) - 0.5) * 0.40;
-    vec2 wind = vec2(0.30 + 0.28 * valley, -0.04 + swirl) + cur.gb * 1.4;
-    vec4 adv = fieldOffset(px, -wind);
+    vec2 drift = vec2(0.08, -0.03) + (vec2(noise(px * 0.005 + orbit(60.0, 1.0)), noise(px * 0.005 + 7.3 - orbit(30.0, 0.8))) - 0.5) * 0.14;
+    vec4 adv = fieldOffset(px, -(drift + cur.gb * 1.5));
     vec4 avg = 0.25 * (fieldOffset(px, vec2(1.0, 0.0)) + fieldOffset(px, vec2(-1.0, 0.0))
                      + fieldOffset(px, vec2(0.0, 1.0)) + fieldOffset(px, vec2(0.0, -1.0)));
-    vec4 st = mix(mix(cur, adv, 0.58), avg, 0.16);
-    float mist = st.r * 0.975;
-    vec2 vel = st.gb * 0.960;
-    float spores = st.a * 0.965;
+    vec4 st = mix(mix(cur, adv, 0.6), avg, 0.15);
+    float dew = st.r * 0.970;
+    vec2 vel = st.gb * 0.958;
+    float pollen = st.a * 0.978;
 
-    float wisp = 0.4 + 0.9 * noise(px * 0.018 + orbit(20.0, 1.4));
+    float gust = 0.5 + noise(px * 0.02 + orbit(20.0, 1.3));
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         float d = edgeDistance(w);
-        if (d > 140.0) continue;
+        if (d > 150.0) continue;
         vec2 n = edgeNormal(px, w.rect, w.rounding);
         float speed = length(w.velocity);
-        if (speed > 28.0 && d > -12.0) {
+        if (speed > 25.0 && d > -10.0) {
             vec2 dir = w.velocity / speed;
-            float k = min(speed / 1200.0, 1.0) * exp(-max(d, 0.0) / 44.0) * w.alpha * wisp;
-            mist += dot(n, dir) * k * 0.32;
+            float k = min(speed / 1200.0, 1.0) * exp(-max(d, 0.0) / 50.0) * w.alpha * gust;
             float trailing = smoothstep(0.0, -0.6, dot(n, dir));
-            vec2 spin = vec2(-n.y, n.x) * sign(dot(vec2(-dir.y, dir.x), n)) * (0.32 + 0.40 * trailing);
-            vel += (spin + dir * 0.45) * k * 0.26;
-            spores = min(spores + k * 0.20, 1.4);
+            vec2 spin = vec2(-n.y, n.x) * sign(dot(vec2(-dir.y, dir.x), n)) * (0.25 + 0.45 * trailing);
+            vel += (dir * 0.55 + spin) * k * 0.24;
+            pollen = min(pollen + k * trailing * 0.22, 1.4);
         }
         float sizing = length(w.sizeVelocity);
-        if (sizing > 28.0 && abs(d) < 55.0) {
-            float k = min(sizing / 1200.0, 1.0) * exp(-abs(d) / 34.0) * w.alpha * wisp;
-            vel += n * k * 0.22;
-            mist -= k * 0.12;
+        if (sizing > 25.0 && abs(d) < 70.0) {
+            float k = min(sizing / 1200.0, 1.0) * exp(-abs(d) / 36.0) * w.alpha * gust;
+            vel += n * k * 0.24;
+            pollen = min(pollen + k * 0.08, 1.4);
         }
-        if (abs(w.impact) > 0.04 && abs(d) < 85.0) {
-            float k = abs(w.impact) * exp(-abs(d) / 40.0) * w.alpha * wisp;
-            vel += n * k * 0.42;
-            spores = min(spores + k * 0.58, 1.4);
-            mist += k * 0.26;
+        if (abs(w.impact) > 0.04 && abs(d) < 100.0) {
+            float k = abs(w.impact) * exp(-abs(d) / 44.0) * w.alpha;
+            vel += n * k * 0.30 * gust;
+            dew += k * 0.45;
+            pollen = min(pollen + k * 0.40 * gust, 1.4);
         }
     }
 
@@ -107,138 +138,173 @@ vec4 stepField(vec2 px) {
         vec4 e = impulses[k];
         if (e.z > 0.20) break;
         float d = impulseKinds[k] == CLOSE ? length(px - e.xy) - 24.0 : impulseDistance(px, k);
-        if (abs(d) < 46.0) {
-            float s = (1.0 - abs(d) / 46.0) * e.w * (1.0 - e.z / 0.20) * wisp;
-            spores = min(spores + s * 0.40, 1.4);
-            mist += (impulseKinds[k] == CLOSE ? -0.26 : 0.24) * s;
+        if (abs(d) < 50.0) {
+            float s = (1.0 - abs(d) / 50.0) * e.w * (1.0 - e.z / 0.20);
+            pollen = min(pollen + s * 0.30 * gust, 1.4);
+            dew += (impulseKinds[k] == LAND ? 0.30 : 0.10) * s;
         }
     }
 
-    return vec4(clamp(mist, -1.2, 1.2), clamp(vel, vec2(-1.2), vec2(1.2)), clamp(spores, 0.0, 1.4));
+    return vec4(clamp(dew, 0.0, 1.4), clamp(vel, vec2(-1.2), vec2(1.2)), clamp(pollen, 0.0, 1.4));
 }
 
-// The skyline of the far range at x, as a fraction of the screen's height
-// from its top: ridged peaks, and the snow cone standing behind them.
-float rangeLine(float ux) {
-    float s = 0.0, a = 0.5, f = 2.6;
-    for (int k = 0; k < 4; k++) {
-        float n = noise(vec2(ux * f + 2.7, 5.1 + float(k) * 7.3));
-        s += a * (1.0 - abs(2.0 * n - 1.0));
-        f *= 2.2;
-        a *= 0.46;
-    }
-    float range = 0.615 - 0.30 * s;
-    float dx = ux - 0.70;
-    float cone = 0.290 + 0.50 * pow(dx * dx + 0.0004, 0.40) - 0.014 + 0.035 * s * smoothstep(0.0, 0.08, abs(dx));
-    float k = 0.012;
-    float h = clamp(0.5 + 0.5 * (cone - range) / k, 0.0, 1.0);
-    return mix(cone, range, h) - k * h * (1.0 - h);
+// The canopy's openness above p, and its gradient: where its gaps gather,
+// drifting slowly.
+vec3 openness(vec2 p, float scale, float seed) {
+    vec2 q = p / scale;
+    vec3 a = noised(q + seed + orbit(60.0, 0.18));
+    vec3 b = noised(mat2(1.6, 1.2, -1.2, 1.6) * q - seed + orbit(30.0, 0.12));
+    return vec3(0.62 * a.x + 0.38 * b.x, (0.62 * a.yz + 0.38 * transpose(mat2(1.6, 1.2, -1.2, 1.6)) * b.yz) / scale);
 }
 
-// The ground line of a ridge at x, in px: falling from both sides of the
-// valley (v.z on the left, v.w on the right) to its ravine at v.y, its floor
-// at v.x, with a gentle roll.
-float ridgeY(float x, vec4 v, float seed) {
-    float ux = x / resolution.x;
-    float dx = ux - v.y;
-    float d = sqrt(dx * dx + 0.0012);
-    float side = mix(v.z * pow(d / v.y, 1.35), v.w * pow(d / (1.0 - v.y), 1.2), smoothstep(-0.04, 0.04, dx));
-    float roll = (noise(vec2(ux * 5.0, seed)) * 0.05 + noise(vec2(ux * 14.0, seed + 4.0)) * 0.016) * (0.7 + 1.5 * v.z);
-    return resolution.y * (v.x - side - roll);
-}
-
-// A ridge of conifers at p: its ground (valley, ridgeY()) and the trees
-// standing on it, one to a cell of `trees.x` px where a cell holds one
-// (`trees.w` of them), `trees.y` to `trees.z` px tall. Each is a spire of
-// tiered, drooping, lopsided boughs, its tip swaying `sway` px, some standing
-// up to `sink` px down the slope so the crowns stagger. Gives how much of p it
-// covers, how much p is a sunlit (left) crown edge, where in its bough tier
-// p is (0 top, 1 tip of the bough), and how far above the ground line p is.
-vec4 forest(vec2 p, vec4 valley, vec4 trees, float seed, float sway, float ragged, float sink) {
-    float crest = resolution.y * (valley.x - 1.1 * max(valley.z, valley.w) - 0.066 * (0.7 + 1.5 * valley.z));
-    if (p.y < crest - trees.z * 1.15 - trees.x) return vec4(0.0, 0.0, 1.0, FAR);
-    float g = ridgeY(p.x, valley, seed);
-    float aa = 0.7 + 0.5 * spread;
-    float cover = smoothstep(g - aa, g + aa, p.y);
-    float above = g - p.y;
-    if (above > trees.z * 1.1 + trees.x || above < -2.0 * aa - sink) return vec4(cover, 0.0, 1.0, above);
-    float lean = (ridgeY(p.x + trees.x, valley, seed) - g) / trees.x;
-    float cell = floor(p.x / trees.x);
-    float rim = 0.0, tier = 1.0;
-    float wave = cycle(10.0) * TAU, flutter = cycle(6.0) * TAU;
-    for (int j = -1; j <= 1; j++) {
-        float k = cell + float(j);
-        float h1 = hash(vec2(k, seed)), h2 = hash(vec2(seed, k + 0.5)), h3 = hash(vec2(k + 0.25, seed + 3.7));
-        if (h3 > trees.w) continue;
-        float cx = (k + 0.2 + 0.6 * h1) * trees.x;
-        float tall = mix(trees.y, trees.z, h2 * h2);
-        float t = (p.y - (g + lean * (cx - p.x) + tall * 0.05 + sink * pow(fract(h1 * 7.13 + h3 * 3.1), 2.0)) + tall) / tall;
-        if (t < -0.02 || t > 1.0) continue;
-        t = max(t, 0.0);
-        float droop = (1.0 - t) * (1.0 - t);
-        float bend = droop * sway * (0.65 * sin(wave - cx * 0.0035 + h1 * 2.0) + 0.35 * sin(flutter - cx * 0.011 + h2 * 5.0));
-        float lx = p.x - cx - bend;
-        float rows = min(5.0 + floor(tall / ((14.0 + 10.0 * h1) * unit())), 13.0);
-        float at = t * rows + h1 - 0.45 * min(abs(lx) / max(tall * 0.2 * t, 1.0), 1.0);
-        float f = fract(at);
-        float lopsided = hash(vec2(floor(at) + k * 17.0, lx < 0.0 ? seed : seed + 9.0));
-        float needles = 1.0 + ragged * (hash(vec2(floor(p.y * 0.5 / unit()), k * 3.1 + (lx < 0.0 ? 0.0 : 11.0))) - 0.5);
-        float reach = tall * (0.16 + 0.07 * h1) * (0.05 + 0.95 * t) * (1.0 - (0.30 + 0.16 * h2) * (1.0 - sqrt(f))) * (0.80 + 0.38 * lopsided) * needles;
-        float c = smoothstep(aa, -aa, abs(lx) - reach);
-        if (c > cover) {
-            cover = c;
-            tier = f * (0.4 + 0.6 * abs(lx) / max(reach, 1.0));
-        }
-        if (lx < 0.0) rim = max(rim, c * exp(-max(reach - abs(lx), 0.0) / (1.2 + 0.035 * tall)) * (1.0 - 0.6 * t));
-    }
-    return vec4(cover, rim, tier, above);
-}
-
-// How the sun's beams fall at px: rays fanning from the sun through breaks in
-// the cloud and canopy, drifting slowly.
-float beams(vec2 px, vec2 sun) {
-    vec2 d = px - sun;
-    float r = length(d) / resolution.y;
-    float down = d.y / max(length(d), 1.0);
-    if (down < -0.15 || r < 0.05) return 0.0;
-    float ang = atan(d.y, d.x);
-    float b = noise(vec2(ang * 9.0, 0.0) + orbit(60.0, 0.6)) * 0.78
-            + noise(vec2(ang * 23.0, 3.0) + orbit(30.0, 0.4)) * 0.22;
-    b = smoothstep(0.40, 0.86, b);
-    float gap = smoothstep(0.30, 0.75, noise(vec2(ang * 7.0 - r * 2.2, 8.0) + orbit(120.0, 0.6)));
-    return b * (0.35 + 0.65 * gap) * exp(-r * 1.25) * smoothstep(0.05, 0.40, r) * smoothstep(-0.15, 0.25, down);
-}
-
-// Pollen and fireflies at three depths: each in a cell of its own, drifting a
-// figure eight. Pollen catches the beams; fireflies blink in the forest.
-vec3 motes(vec2 px, float activity, float beam) {
-    vec3 sum = vec3(0.0);
-    float u = unit();
-    float lower = px.y / resolution.y;
-    float flyThresh = 1.0 - clamp(0.24 + 0.55 * voice + 0.35 * activity, 0.0, 0.92);
-    for (int layer = 0; layer < 3; layer++) {
-        float fl = float(layer);
-        float size = (58.0 + 48.0 * fl) * u;
-        vec2 q = px - parallax * (0.30 + 0.24 * fl);
-        vec2 cell = floor(q / size);
-        float h = hash(cell + 13.1 * fl), h2 = hash(cell.yx + 3.7 + fl);
-        float period = h < 0.5 ? (h < 0.25 ? 12.0 : 15.0) : (h < 0.75 ? 20.0 : 30.0);
-        float a = (cycle(period) + h2) * TAU;
-        vec2 at = (cell + 0.5 + (vec2(h, h2) - 0.5) * 0.36) * size + vec2(sin(a), 0.5 * sin(2.0 * a)) * size * 0.12;
-        float r = length(q - at);
-        float core = (0.7 + 0.55 * fl) * u * (0.6 + 0.8 * h2);
-        float fade = core / (core + spread);
-        fade *= fade;
-        float glow = exp(-r / core) + 0.28 * exp(-r / (core * 3.0));
-        if (h2 > flyThresh && lower > 0.42) {
-            float blink = pow(0.5 + 0.5 * sin(cycle(h < 0.5 ? 4.0 : 5.0) * TAU + h * TAU), 3.0);
-            vec3 tint = mix(FIREFLY, SUN_GOLD, fract(h * 7.0));
-            sum += tint * glow * fade * blink * smoothstep(0.42, 0.60, lower) * (0.55 + 0.35 * fl);
-        } else if (h > 0.4 && lower > 0.18) {
-            sum += mix(PARCHMENT, SUN_GOLD, h2) * glow * fade * (0.02 + 0.9 * beam) * (0.25 + 0.15 * fl);
-        }
+// One stratum of foliage: the sun's image through each gap in it, summed.
+// The stratum's own grid, turned `turn` radians, holds a gap in each cell
+// of `cell` px where the canopy is `open` (its openness at p, carried to
+// each gap along its gradient), a few cells empty: a sliver between leaves,
+// so its image is the sun's disc, `radius` cells, swept along the sliver
+// and stretched along the light's fall, its edge `soft` of its radius, as
+// bright as the gap is wide. Each sways `sway` cells with the passing gusts
+// and flutters as the leaves round it move. A gap lies in the middle 0.6 of
+// its cell and its image reaches under 0.7 cells from it (radius * (1 +
+// soft) * STRETCH + 0.55 * radius + sway), so only the four cells nearest p
+// can light it.
+float stratum(vec2 p, float cell, float radius, float soft, float sway, vec3 open, float turn, float seed) {
+    mat2 rot = mat2(cos(turn), sin(turn), -sin(turn), cos(turn));
+    vec2 q = rot * p, fall = rot * FALL, across = vec2(-fall.y, fall.x), slope = rot * open.yz;
+    vec2 g = q / cell;
+    vec2 c = floor(g), side = sign(fract(g) - 0.5);
+    float sum = 0.0;
+    float gustPhase = cycle(10.0) * TAU, flutterPhase = cycle(6.0) * TAU;
+    for (int n = 0; n < 4; n++) {
+        vec2 k = c + side * vec2(float(n & 1), float(n >> 1));
+        vec3 h = hash3(k + seed);
+        vec2 at = (k + 0.2 + 0.6 * h.xy) * cell;
+        float o = open.x + dot(slope, at - q);
+        float w = smoothstep(0.50, 0.68, o + (h.z - 0.5) * 0.20);
+        if (w <= 0.0 || fract(h.z * 7.31 + h.x * 3.17) < 0.2) continue;
+        float ph = gustPhase - dot(at, vec2(0.0042, 0.0019)) + h.z * 1.3;
+        at += cell * sway * vec2(sin(ph), 0.55 * cos(ph));
+        float flutter = smoothstep(-0.7, 0.9, sin(flutterPhase * (h.z < 0.5 ? 1.0 : 2.0) + h.x * TAU));
+        vec2 half_ = normalize(h.xy - 0.5 + 1e-3) * cell * radius * 0.55 * h.z * h.z * (0.75 + 0.25 * flutter);
+        vec2 rel = q - at;
+        rel -= half_ * clamp(dot(rel, half_) / max(dot(half_, half_), 1e-4), -1.0, 1.0);
+        vec2 e = vec2(dot(rel, fall) / STRETCH, dot(rel, across));
+        float r = length(e) / (cell * radius);
+        float disc = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, r)) * (1.0 - 0.15 * r * r);
+        sum += w * w * disc * (0.30 + 0.70 * flutter) * (0.30 + 1.5 * h.z * h.z) * (1.0 + 1.4 * smoothstep(0.66, 0.85, o));
     }
     return sum;
+}
+
+// How much of the sun reaches p (1 in a fully open gap; more where the
+// images of several gaps overlap), and how dense the leaves are overhead,
+// for the green they let through.
+vec2 komorebi(vec2 p, float u) {
+    vec2 pl = p + vec2(37.0, 11.0) * u;
+    vec3 oh = openness(p, 460.0 * u, 3.0);
+    vec3 ol = openness(pl, 450.0 * u, 9.0);
+    float high = stratum(p, 110.0 * u, 0.31, 0.14, 0.07, oh, 0.47, 3.0);
+    float low = stratum(pl, 54.0 * u, 0.28, 0.24, 0.08, ol, -0.33, 9.0);
+    return vec2(0.75 * low + high, 1.0 - ol.x);
+}
+
+// The courtyard at p: albedo, the normal of its relief, how wet and how
+// mossy it is there.
+struct Ground {
+    vec3 albedo;
+    vec3 normal;
+    float wet;
+    float moss;
+};
+
+Ground ground(vec2 p, float u, bool fine) {
+    // Big irregular basalt flags; their seams narrow dark crevices with moss
+    // cushioned along them.
+    float size = 520.0 * u;
+    vec2 g = p / size;
+    g += noised(g * 1.7 + 3.0).yz * 0.12;
+    vec2 cell = floor(g), f = fract(g);
+    vec2 r1 = vec2(8.0), r2 = vec2(8.0), mc = vec2(0.0);
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 b = vec2(float(i), float(j));
+            vec2 r = b + hash3(cell + b).xy * 0.7 + 0.15 - f;
+            if (dot(r, r) < dot(r1, r1)) { r2 = r1; r1 = r; mc = cell + b; }
+            else if (dot(r, r) < dot(r2, r2)) r2 = r;
+        }
+    }
+    // Halfway between the two nearest centres: the seam, and the way to it.
+    vec2 toward = normalize(r2 - r1);
+    float seam = dot(0.5 * (r1 + r2), toward);
+    seam *= size;
+
+    vec3 hc = hash3(mc + 7.0);
+    float tone = hc.x, tilt = hc.y * TAU;
+    vec3 grain = relief(p / (7.0 * u) + mc * 3.7, 1);
+    vec3 mid = relief(p / (46.0 * u) + mc * 2.3, 2);
+    vec3 broad = relief(p / (190.0 * u) + mc * 5.1, 2);
+
+    // Flags rounded into their seams, each laid at its own slight tilt, the
+    // basalt's grain fine and shallow.
+    float bevel = 1.0 - smoothstep(0.0, 18.0 * u, seam);
+    vec2 slope = toward * bevel * bevel * 0.45
+               + vec2(cos(tilt), sin(tilt)) * 0.04
+               + grain.yz * 0.09 + mid.yz * 0.24 + broad.yz * 0.12;
+
+    // The joint wanders in width along its length; moss fills it and spills
+    // in cushions onto the stone.
+    float along = broad.x + 0.5 * mid.x;
+    float spill = smoothstep(0.40, 1.05, along + 0.35 * grain.x);
+    float lip = (5.0 + 18.0 * spill * spill) * u;
+    float moss = (1.0 - smoothstep(lip - 4.0 * u, lip + 4.0 * u, seam + 6.0 * u * (grain.x - 0.5) + 8.0 * u * (mid.x - 0.5))) * smoothstep(0.05, 0.35, mid.x + 0.2 * grain.x);
+    float crevice = (1.0 - smoothstep(0.0, 3.5 * u, seam)) * 0.55 * (1.0 - spill);
+
+    float wet = clamp(smoothstep(0.58, 0.32, broad.x) * 0.7 + bevel * 0.3, 0.0, 1.0);
+    vec3 stone = mix(vec3(0.036, 0.031, 0.026), SLATE, 0.18 + 0.22 * tone);
+    stone *= 0.80 + 0.12 * grain.x + 0.30 * mid.x + 0.25 * (broad.x - 0.5);
+    stone *= 1.0 - 0.40 * wet;
+
+    vec3 velvet = vec3(0.0);
+    if (moss > 0.0) {
+        // Moss cushions: tight domes a few px across, velvety and dry.
+        vec3 tuft = relief(p / (4.5 * u) + 40.0, 1);
+        vec3 clump = relief(p / (11.0 * u) + 70.0, fine ? 2 : 1);
+        velvet = mix(MOSS, GREY_MOSS, 0.45) * (0.16 + 0.10 * tuft.x) * (0.45 + 0.9 * clump.x * clump.x);
+        velvet = mix(velvet, GREY_MOSS * 0.35, smoothstep(0.6, 0.8, clump.x) * 0.5);
+        slope = mix(slope, tuft.yz * 0.18 + clump.yz * 0.55, moss);
+        wet *= 1.0 - moss;
+    }
+
+    Ground s;
+    s.albedo = mix(stone, velvet, moss) * (1.0 - 0.85 * crevice);
+    s.normal = normalize(vec3(-slope, 1.0));
+    s.wet = wet;
+    s.moss = moss;
+    return s;
+}
+
+// Dust and pollen in three depths of air above the stone, each mote in a
+// cell of its own drifting a lazy figure eight, seen only where it crosses
+// the sun; the nearest are out of focus, soft discs.
+vec3 motes(vec2 px, float sun, float pollen, float u) {
+    vec3 sum = vec3(0.0);
+    for (int layer = 0; layer < 3; layer++) {
+        float fl = float(layer);
+        float size = (70.0 + 55.0 * fl) * u;
+        vec2 q = px - parallax * (0.28 + 0.22 * fl) + fl * 977.0;
+        vec2 cell = floor(q / size);
+        float h = hash(cell + 13.1 * fl), h2 = hash(cell.yx + 3.7 + fl);
+        if (h < 0.62 - 0.35 * min(pollen, 1.0)) continue;
+        float period = h < 0.8 ? 20.0 : 30.0;
+        float a = (cycle(period) + h2) * TAU;
+        vec2 at = (cell + 0.5 + (vec2(h, h2) - 0.5) * 0.5) * size + vec2(sin(a), 0.5 * sin(2.0 * a)) * size * 0.16;
+        float r = length(q - at);
+        float blur = 0.6 + (fl == 2.0 ? 3.2 : fl) * u;
+        float core = blur / (blur + spread);
+        float glow = fl == 2.0 ? (1.0 - smoothstep(blur * 0.7, blur * 1.1, r)) * 0.18 : exp(-r * r / (blur * blur));
+        sum += mix(PARCHMENT, GOLD, h2) * glow * core * core * (0.9 - 0.25 * fl);
+    }
+    return sum * sun * 2.6;
 }
 
 vec3 answers(vec2 px) {
@@ -252,9 +318,7 @@ vec3 answers(vec2 px) {
         if (kind == CLOSE) {
             float front = closingFront(px, e);
             if (front > 140.0) continue;
-            float g = swell(age, 0.12, 1.0);
-            a.x += exp(-front / 34.0) * 0.55 * g;
-            a.y += (1.0 - smoothstep(0.6, 2.0, front)) * 0.35 * g;
+            a.x += exp(-front / 34.0) * 0.45 * swell(age, 0.12, 1.0);
             continue;
         }
         float d = impulseDistance(px, k);
@@ -263,177 +327,114 @@ vec3 answers(vec2 px) {
             if (age > 0.8) continue;
             float on = openingFront(d, age);
             float g = swell(age, 0.15, 0.8);
-            a.y += (1.0 - smoothstep(0.6, 2.2, on)) * 0.80 * g;
-            a.x += exp(-on / 22.0) * 0.30 * g;
+            a.y += (1.0 - smoothstep(0.6, 2.2, on)) * 0.55 * g;
+            a.x += exp(-on / 22.0) * 0.25 * g;
         } else if (kind == LAND) {
             float f = d - age * 300.0;
             float g = (1.0 - smoothstep(0.0, 1.4, age)) * exp(-age * 1.4) * e.w;
-            a.z += exp(-abs(f) / 60.0) * 1.2 * g;
-            a.x += exp(-abs(f) / 26.0) * 0.45 * g;
-            a.y += (1.0 - smoothstep(0.8, 2.6, abs(f - 18.0))) * 0.45 * g;
+            a.z += exp(-abs(f) / 50.0) * g;
         } else if (kind == FOCUS) {
-            a.y += 0.55 * focusWarmth(d, e);
-            a.z += 0.60 * focusWarmth(d, e);
+            a.y += 0.45 * focusWarmth(d, e);
+            a.z += 0.40 * focusWarmth(d, e);
         }
     }
     return a;
 }
 
 vec4 backdrop(vec2 px) {
-    vec2 sun = sunAt();
+    float u = unit();
+    bool fine = spread <= 0.0;
     Seen seen = UNSEEN;
-    float near = 0.0, lifted = 0.0, focusRounding = 0.0, shadow = 0.0;
+    float near = 0.0, focusRounding = 0.0, shadow = 0.0;
     uint left = windowsAt(px);
     for (int i = -1; next(left, i);) {
         Window w = window(px, i);
         see(seen, w);
-        float d = max(w.d, 0.0);
-        near += exp(-d / 60.0) * w.alpha;
-        if (w.lift > 0.0) lifted = max(lifted, w.lift * exp(-d / 110.0) * w.alpha);
+        near += exp(-max(w.d, 0.0) / 70.0) * w.alpha;
         if (w.i == focusedIndex) focusRounding = w.rounding;
-        float elev = clamp(w.lift - w.impact * 0.25, 0.0, 1.2);
-        vec2 away = w.rect.xy + w.rect.zw * 0.5 - sun;
-        shadow = max(shadow, windowShadow(px, w, away, 14.0 + 26.0 * elev, 22.0 + 30.0 * elev));
+        float elev = clamp(0.35 + w.lift - w.impact * 0.25, 0.0, 1.5);
+        shadow = max(shadow, windowShadow(px, w, FALL, 16.0 + 30.0 * elev, 18.0 + 30.0 * elev));
     }
     float nearest = seen.nearest;
     float inside = 1.0 - smoothstep(-1.0, 1.0, nearest);
     near = clamp(near, 0.0, 1.0);
 
     vec4 sim = fieldAt(px);
-    vec2 uv = px / resolution;
-    float u = unit();
 
-    // Light: the low sun in the gap at the upper left warms the haze near it.
-    float toSun = length(px - sun) / resolution.y;
-    float warm = exp(-toSun * 1.2);
-    vec3 haze = mix(MIST_COOL, MIST_WARM, warm);
+    // The light, projected from high above: it slides a little against the
+    // stone as the workspace's parallax moves, and the breeze shivers it.
+    vec2 breeze = sim.gb * 30.0 * u;
+    vec2 lp = px - parallax * 0.17 - breeze + vec2(sin(cycle(60.0) * TAU), cos(cycle(30.0) * TAU) * 0.5) * 6.0 * u;
+    vec2 k = komorebi(lp, u);
+    float sun = k.x * (1.0 - 0.93 * shadow);
 
-    // The nearest ridge first: where it covers px whole, little behind it is drawn.
-    float gust = sim.g * 6.0 * u;
-    vec4 fore = forest(px - parallax * 0.66, vec4(1.14, 0.47, 0.56, 0.46), vec4(54.0, 230.0, 430.0, 0.90) * u, 12.9, 4.0 * u + gust, 0.14, 240.0 * u);
+    Ground g = ground(px - parallax * 0.10, u, fine);
+    if (fine && sun > 0.01) {
+        // The sun rakes out the basalt's finest grain; the shade hides it.
+        vec3 fleck = noised((px - parallax * 0.10) / (3.5 * u) + 23.0);
+        g.normal = normalize(g.normal - vec3(fleck.yz * 0.05 * (1.0 - g.moss), 0.0));
+        g.albedo *= 0.94 + 0.12 * fleck.x * (1.0 - g.moss);
+    }
+    float lambert = max(dot(g.normal, TO_SUN), 0.0) / TO_SUN.z;
+    float wrap = mix(lambert, (dot(g.normal, TO_SUN) + 0.4) / (1.4 * TO_SUN.z), g.moss);
+    float occlusion = 0.35 + 0.65 * clamp(dot(g.normal, normalize(vec3(-0.25, -0.35, 1.0))), 0.0, 1.0);
 
-    // Mist: one slow domain-warped field, its sheets pooling between ridges.
-    vec2 mp = (px - parallax * 0.20) / resolution.y + sim.gb * 0.012;
-    vec2 wind = vec2(22.0 * sin(cycle(3600.0) * TAU), 2.5 * sin(cycle(1200.0) * TAU));
-    vec2 warp = uv.y < 0.40 || fore.x > 0.999 ? vec2(0.5) : vec2(fbm(mp * 1.7 + wind * 0.5 + orbit(60.0, 0.35)),
-                                                fbm(mp * 1.7 + vec2(5.2, 1.3) - orbit(40.0, 0.35)));
-    float rays = beams(px - parallax * 0.18, sun);
-    vec3 rayLight = mix(SUN_GOLD, PARCHMENT, 0.35);
+    // Cool skylight fills the shade; under the densest leaves a little green
+    // comes through them.
+    vec3 ambient = SKY * occlusion * (1.25 - 0.55 * smoothstep(0.2, 0.7, k.y)) * (1.0 - 0.22 * near) * (1.0 - 0.25 * shadow);
+    vec3 leafLight = mix(SAGE, TEAL, 0.4) * smoothstep(0.35, 0.85, k.y) * max(1.0 - k.x, 0.0) * 0.30;
+    // The sun warms toward gold where it is weak, at the penumbras.
+    vec3 sunColor = mix(vec3(1.0, 0.60, 0.28), SUN / 11.0, smoothstep(0.05, 0.6, sun)) * 11.0;
+    vec3 col = g.albedo * (ambient + leafLight + sunColor * sun * max(wrap, 0.0));
 
-    // Four ridges of conifers, far to near, each fading into the haze with
-    // distance and rising out of the fog pooled behind the next. Where the
-    // near ridges cover px whole, nothing behind them is drawn.
-    vec4 nr = fore.x < 0.999 ? forest(px - parallax * 0.42, vec4(0.815, 0.50, 0.31, 0.24), vec4(22.0, 54.0, 110.0, 0.92) * u, 8.2, 1.6 * u + gust * 0.4, 0.10, 70.0 * u) : vec4(1.0, 0.0, 1.0, -FAR);
-    vec3 col = FLOOR;
-    float pool = 0.0;
-    if (max(fore.x, nr.x) < 0.999) {
-        // Sky: cool slate overhead, brightening to warm haze toward the horizon
-        // and the sun, with thin gold-lit cirrus.
-        col = mix(SKY_HIGH, SKY_HAZE, smoothstep(-0.05, 0.60, uv.y));
-        col = mix(col, col * vec3(0.86, 0.95, 1.10), smoothstep(0.35, 1.3, toSun) * 0.7);
-        col += SUN_GOLD * exp(-toSun * 3.2) * 0.32 + mix(SUN_GOLD, PARCHMENT, 0.5) * exp(-toSun * 11.0) * 0.30;
-        col += vec3(1.0, 0.93, 0.78) * (smoothstep(0.020, 0.006, toSun) * 0.26 + exp(-toSun * 40.0) * 0.22);
-        if (uv.y < 0.48) {
-            vec2 cp = (px - parallax * 0.06) / resolution.y;
-            float cirrus = fbm(vec2(cp.x * 2.2, cp.y * 11.0) + vec2(cp.y * 3.0, 0.0) + orbit(3600.0, 6.0) + orbit(60.0, 0.15));
-            float band = smoothstep(0.52, 0.86, cirrus) * smoothstep(0.48, 0.12, uv.y);
-            col = mix(col, mix(PARCHMENT, SUN_GOLD, warm) * (0.45 + 0.55 * warm), band * (0.18 + 0.30 * warm));
+    // The damp stone's glints: a few facets of the wet basalt tilted to
+    // mirror the sun, crisp points that come and go as the light moves.
+    if (fine && sun > 0.05 && g.moss < 0.5) {
+        vec2 gp = (px - parallax * 0.10) / (7.0 * u);
+        vec2 gc = floor(gp);
+        float gh = hash(gc + 51.3);
+        float wetness = clamp(g.wet + sim.r * 0.9, 0.0, 1.0);
+        if (gh > 0.90 - 0.06 * wetness) {
+            vec2 gat = gc + 0.2 + 0.6 * vec2(hash(gc + 2.1), hash(gc + 8.4));
+            float gr = length(gp - gat) * 7.0;
+            col += sunColor * sun * exp(-gr * gr / 0.7) * (gh - 0.84) * 0.35 * (0.3 + wetness);
         }
-
-        // The far range: blue-sage peaks and the snow cone, their faces to the
-        // sun lit gold, their feet sinking into haze.
-        vec2 rp = px - parallax * 0.10;
-        float ux = rp.x / resolution.x;
-        float ridge = rangeLine(ux) * resolution.y;
-        if (rp.y > ridge - 2.0 && rp.y < resolution.y * 0.66) {
-            float aa = 0.8 + 0.5 * spread;
-            float m = smoothstep(ridge - aa, ridge + aa, rp.y);
-            float slope = (rangeLine(ux + 0.008) * resolution.y - ridge) / (0.008 * resolution.x);
-            float depth = (rp.y - ridge) / resolution.y;
-            float face = clamp(-slope * 1.5, -1.0, 1.0);
-            float lit = max(face, 0.0) * exp(-depth * 40.0);
-            float gully = fbm(vec2(rp.x * 0.010 / u + rp.y * 0.004 / u, rp.y * 0.006 / u));
-            vec3 rock = PEAK * (0.80 + 0.30 * gully) * (1.0 - 0.15 * max(-face, 0.0) * exp(-depth * 30.0)) + SUN_GOLD * lit * 0.24;
-            float cone = exp(-pow((ux - 0.70) / 0.10, 2.0));
-            float streak = noise(vec2(rp.x * 0.05 / u, rp.y * 0.004 / u));
-            float snow = cone * smoothstep(0.40, 0.36, rp.y / resolution.y + 0.06 * (streak - 0.5) + 0.02 * (gully - 0.5));
-            vec3 ice = mix(SNOW * 0.62, mix(PARCHMENT, SUN_GOLD, 0.35) * 0.98, max(face, 0.0)) * (0.92 + 0.12 * streak);
-            rock = mix(rock, ice, snow);
-            rock = mix(rock, col, 0.34);
-            rock = mix(rock, haze, 0.75 * smoothstep(0.03, 0.20, depth));
-            col = mix(col, rock, m);
-        }
-
-        // The first sheet: haze lying along the foot of the range.
-        if (abs(uv.y - 0.535) < 0.17) {
-            float m0 = fbm(mp * vec2(2.0, 5.0) + warp * 1.2 + wind * 0.08);
-            col = mix(col, haze, smoothstep(0.30, 0.80, m0) * exp(-pow((uv.y - 0.535) / 0.06, 2.0)) * 0.55);
-        }
-
-        vec4 far = forest(px - parallax * 0.16, vec4(0.585, 0.58, 0.075, 0.055), vec4(7.0, 9.0, 19.0, 0.95) * u, 1.3, 0.2 * u, 0.0, 4.0 * u);
-        pool = smoothstep(-6.0 * u, 34.0 * u, -far.w) * 0.55;
-        col = mix(col, mix(RIDGE_FAR, haze, 0.42 + pool), far.x);
-
-        if (abs(far.w + 8.0 * u) < 130.0 * u) {
-            float m1 = fbm(mp * vec2(2.4, 6.0) + warp * 1.4 + wind * 0.10 + 3.1);
-            float env = exp(-pow((-far.w - 8.0 * u) / (42.0 * u), 2.0));
-            col = mix(col, mix(haze, rayLight, rays * 0.5), smoothstep(0.32, 0.82, m1 + sim.r * 0.25) * env * 0.70);
-        }
-
-        vec4 mid = forest(px - parallax * 0.26, vec4(0.672, 0.61, 0.16, 0.12), vec4(12.0, 20.0, 40.0, 0.92) * u, 4.7, 0.6 * u, 0.0, 10.0 * u);
-        pool = smoothstep(-12.0 * u, 60.0 * u, -mid.w) * 0.50;
-        col = mix(col, mix(RIDGE_MID + SUN_GOLD * mid.y * 0.12 * warm, haze, 0.20 + pool), mid.x);
-
-        float mist2 = 0.0;
-        if (abs(mid.w + 26.0 * u) < 240.0 * u) {
-            float m2 = fbm(mp * vec2(1.8, 4.6) + warp * 1.6 + wind * 0.13 + 7.4);
-            float env = exp(-pow((-mid.w - 26.0 * u) / (80.0 * u), 2.0)) * (0.65 + 0.35 * exp(-pow((uv.x - 0.6) / 0.3, 2.0)));
-            mist2 = smoothstep(0.32, 0.74, m2 + sim.r * 0.30) * env;
-            vec3 billow = mix(haze, haze * 1.12 + rayLight * 0.06, smoothstep(0.55, 0.85, m2));
-            col = mix(col, mix(billow, rayLight, rays * 0.6), mist2 * 0.80);
-        }
-
-        // The beams, lit wherever they cross the mist; near trees stand in them.
-        col += rayLight * rays * (0.04 + 0.16 * smoothstep(0.50, 0.80, uv.y) + 0.50 * mist2 + 0.08 * voice + 0.08 * sim.a) * (1.0 - 0.55 * shadow);
+        vec3 h = normalize(TO_SUN + vec3(0.0, 0.0, 1.0));
+        col += sunColor * sun * pow(max(dot(g.normal, h), 0.0), 30.0) * 0.010 * wetness;
     }
 
-    pool = smoothstep(0.0, 120.0 * u, -nr.w) * 0.32;
-    vec3 cedar = mix(CEDAR, MOSS * 0.55, (1.0 - nr.z) * 0.22);
-    cedar += SUN_GOLD * nr.y * (0.20 + 0.55 * rays + 0.30 * warm);
-    col = mix(col, mix(cedar, haze, 0.07 + pool), nr.x);
+    // The air over the open canopy glows faintly with scattered sun.
+    col += SUN * smoothstep(0.5, 0.95, 1.0 - k.y) * 0.0012;
 
-    if (abs(nr.w + 60.0 * u) < 270.0 * u) {
-        float m3 = fbm(mp * vec2(1.5, 3.8) + warp * 1.8 + wind * 0.17 + 11.9);
-        float env = exp(-pow((-nr.w - 60.0 * u) / (90.0 * u), 2.0));
-        col = mix(col, mix(haze, rayLight, rays * 0.5), smoothstep(0.38, 0.85, m3 + sim.r * 0.35) * env * 0.45);
-    }
-
-    vec3 trunk = mix(CEDAR_DEEP, MOSS * 0.30, (1.0 - fore.z) * 0.25);
-    trunk += SUN_GOLD * fore.y * (0.16 + 0.45 * rays + 0.35 * warm);
-    col = mix(col, mix(trunk, FLOOR, smoothstep(0.0, 200.0 * u, -fore.w) * 0.5), fore.x);
+    // Pollen hanging in the light the breeze carried.
+    col += mix(GOLD, PARCHMENT, 0.4) * sim.a * k.x * 0.06;
 
     vec3 a = impulseCount > 0 ? answers(px) : vec3(0.0);
 
     if (nearest > -1.0) {
-        vec3 world = col;
-        world *= 1.0 - near * 0.10;
-        world = mix(world, FLOOR, shadow * 0.50);
-        world = mix(world, mix(SAGE, SUN_GOLD, 0.5), lifted * 0.05);
-
-        float fd = focusAlpha > 0.0 ? rectDistance(px, focused, focusRounding) : FAR;
-        if (fd > -1.0 && fd < 60.0) {
-            float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.4) : 0.0;
-            world = mix(world, SAGE, exp(-max(fd, 0.0) / 18.0) * (0.22 + 0.18 * flare + 0.10 * voice) * focusAlpha);
-        }
-
         float clear = smoothstep(4.0, 14.0, nearest);
-        float stir = 0.5 + warp.x;
-        world = mix(world, SAGE, min(a.y, 1.0) * 0.75 * clear);
-        world = mix(world, mix(haze, PARCHMENT, 0.3), min(a.x + max(sim.r, 0.0) * 0.30 * stir, 1.0) * 0.45 * clear);
-        world += SUN_GOLD * (min(a.z, 1.0) * 0.08 + sim.a * 0.10 * stir) * clear;
-        world += motes(px, sim.a, rays) * clear;
-        col = mix(world, col, inside);
+        float fd = focusAlpha > 0.0 ? rectDistance(px, focused, focusRounding) : FAR;
+        if (fd > -1.0 && fd < 80.0) {
+            float flare = focusedIndex >= 0 ? windowFlare(focusedIndex, 0.4) : 0.0;
+            col += SAGE * exp(-max(fd, 0.0) / 22.0) * (0.030 + 0.03 * flare + 0.02 * voice) * focusAlpha;
+        }
+        col += SAGE * min(a.y, 1.0) * 0.10 * clear;
+        col += mix(SKY, PARCHMENT, 0.5) * min(a.x, 1.0) * 0.05 * clear;
+        col += GOLD * min(a.z + sim.r * 0.4, 1.0) * (0.02 + 0.10 * k.x) * clear;
+        if (sun > 0.01) col += motes(px, sun, sim.a, u) * clear;
     }
+
+    // A lens's gentle falloff toward the corners.
+    vec2 c = px / resolution - 0.5;
+    col *= 1.0 - 0.32 * dot(c, c);
+
+    // Film response: a soft shoulder that warms and pales the brightest sun.
+    float l = luma(col);
+    float knee = 0.16, top = 0.78;
+    float held = l < knee ? l : knee + (top - knee) * (1.0 - exp(-(l - knee) / (top - knee)));
+    col *= held / max(l, 1e-5);
+    col = mix(col, PARCHMENT * held / luma(PARCHMENT), smoothstep(knee, top, held) * 0.15);
+    col = pow(col, vec3(1.0 / 2.2));
 
     col = mix(col, underGlass(col), spread > 0.0 ? 1.0 : inside);
     int over = seen.over;
@@ -441,13 +442,13 @@ vec4 backdrop(vec2 px) {
         Window o = window(px, over);
         vec4 r = o.rect;
         float top = exp(-max(px.y - r.y, 0.0) / 110.0);
-        col = mix(col, mix(SUN_GOLD, SAGE, 0.4), (0.05 * glassStreak(px, r) + 0.05 * top) * o.alpha * inside);
+        col = mix(col, mix(D_GOLD, D_SAGE, 0.4), (0.04 * glassStreak(px, r) + 0.04 * top) * o.alpha * inside);
     }
 
     float below;
     if (reserved.x > 0.5 && atBar(px, below)) {
-        col = mix(col, MOSS * 0.6, 0.30 * step(below, 0.0));
-        col = mix(col, SAGE, (1.0 - smoothstep(0.3, 1.1, abs(below))) * 0.16);
+        col *= 1.0 - 0.18 * step(below, 0.0);
+        col = mix(col, D_SAGE, (1.0 - smoothstep(0.3, 1.1, abs(below))) * 0.10);
     }
     return vec4(col, 1.0);
 }
@@ -460,20 +461,19 @@ vec4 frame(vec2 px, Window w) {
     float flare = windowFlare(w.i, 0.5);
     float surge = clamp(abs(w.impact), 0.0, 1.0);
     vec3 outside = worldAt(px + n * 10.0).rgb;
-    vec2 toward = normalize(sunAt() - (w.rect.xy + w.rect.zw * 0.5) + vec2(1e-3));
-    float lit = max(dot(n, toward), 0.0);
+    float lit = max(dot(n, -FALL), 0.0);
 
     float edge = glassSide(d, 5.0);
-    vec3 bent = mix(outside, SUN_GOLD, 0.14 + 0.12 * lit);
-    vec3 rest = mix(vec3(0.33, 0.39, 0.37), PARCHMENT, 0.35 * lit);
-    vec3 tint = focus ? mix(SAGE, TEAL, 0.25 * (1.0 - lit)) : rest;
+    vec3 bent = mix(outside, D_GOLD, 0.10 + 0.12 * lit);
+    vec3 rest = mix(vec3(0.33, 0.39, 0.37), D_PARCHMENT, 0.35 * lit);
+    vec3 tint = focus ? mix(D_SAGE, D_TEAL, 0.25 * (1.0 - lit)) : rest;
     float line = focus
         ? (1.0 - smoothstep(0.8, 1.8, abs(d - 0.9))) * 0.95
         : (1.0 - smoothstep(0.35, 1.2, abs(d - 0.5))) * 0.72;
     float glint = line * lit * (0.30 + 0.25 * surge);
-    float halo = focus ? exp(-max(d, 0.0) / 9.0) * step(0.0, d) * (0.20 + 0.18 * flare + 0.16 * w.lift + 0.20 * surge) : surge * exp(-max(d, 0.0) / 7.0) * step(0.0, d) * 0.22;
+    float halo = focus ? exp(-max(d, 0.0) / 9.0) * step(0.0, d) * (0.18 + 0.16 * flare + 0.14 * w.lift + 0.20 * surge) : surge * exp(-max(d, 0.0) / 7.0) * step(0.0, d) * 0.22;
 
     float a = clamp(max(max(edge * 0.62, line), halo), 0.0, 1.0);
-    vec3 col = bent * edge * 0.62 * (1.0 - line) + tint * line + SUN_GOLD * glint * 0.9 + SAGE * halo;
+    vec3 col = bent * edge * 0.62 * (1.0 - line) + tint * line + D_GOLD * glint * 0.9 + D_SAGE * halo;
     return vec4(min(col, vec3(a)), a);
 }
