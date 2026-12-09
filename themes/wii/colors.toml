@@ -43,7 +43,7 @@ bright_magenta = "#7c4ab8"
 # backdrop, matching the real Wii System Menu (film.lua, plugin/main.cpp).
 glass = "1"
 # Glazed porcelain: a clearcoat lobe from the key light and a rolled
-# 12 px bevel glint round each pane (plugin/main.cpp, MATERIALS).
+# 12 px bevel glint round each pane (materials/porcelain.toml).
 material = "porcelain"
 
 # Reaches furthest (contract.glsl, REACH): its lift's light, exp(-d / 120).

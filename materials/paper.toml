@@ -1,0 +1,10 @@
+# Paper: a matte sheet with fibre tooth and a crisp, slightly sunk edge.
+glass = "0.85"
+frost = "2"
+tooth = "0.45"
+tooth_scale = "3"
+tooth_stretch = "0.15"
+rim = "-0.1"
+rim_width = "6"
+elevation = "bevel"
+motion = "glide"

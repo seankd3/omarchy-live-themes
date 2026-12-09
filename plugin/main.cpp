@@ -16,6 +16,7 @@
 #include <hyprland/src/desktop/view/window/WindowEffectsController.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/ipc/s1/S1.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
@@ -55,8 +56,10 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <numbers>
 #include <numeric>
+#include <print>
 #include <regex>
 #include <sstream>
 #include <unordered_map>
@@ -95,48 +98,63 @@ namespace {
     // (amplitude, cell px, stretch across the light, order toward a
     // lattice), its specular and gloss, its rim (+ glint, - falloff) and rim
     // width in px, the key light's angle (degrees counterclockwise from the
-    // right), and how far the frost splits at the rim (refract).
+    // right), how far the frost splits at the rim (refract), and how much
+    // its ground glows in the accent (emission). Without a key, flat. Its
+    // values are data: the theme's settings over its material's
+    // (materials.hpp, materials/*.toml).
     struct SMaterial {
-        float tooth = 0, toothScale = 1, toothStretch = 0, toothOrder = 0, specular = 0, gloss = 0, rim = 0, rimWidth = 4, light = 135, refract = 0;
-        // Whether it has a surface at all, not only the frost's refraction.
-        bool surfaced() const {
-            return tooth > 0.F || specular > 0.F || rim != 0.F;
-        }
+        float tooth = 0, toothScale = 1, toothStretch = 0, toothOrder = 0, specular = 0, gloss = 0, rim = 0, rimWidth = 4, light = 135, refract = 0, emission = 0;
+        bool  operator==(const SMaterial&) const = default;
     };
-    // colors.toml's `material` picks a row; a key of the theme's own then
-    // overrides it, grain and sheen being the older names of tooth and
-    // specular. A row sets no transmission: glass and frost stay the one
-    // authority film.lua and tools/theme-build.py read too.
-    constexpr std::array<std::pair<std::string_view, SMaterial>, 8> MATERIALS{{
-        {"flat", {}},
-        {"paper", {.tooth = 0.45F, .toothScale = 3, .toothStretch = 0.15F, .rim = -0.1F, .rimWidth = 6}},
-        {"porcelain", {.tooth = 0.05F, .specular = 0.6F, .gloss = 0.55F, .rim = 0.5F, .rimWidth = 12}},
-        {"metal", {.tooth = 0.35F, .toothStretch = 0.9F, .specular = 0.15F, .gloss = 0.2F, .rim = 0.7F, .rimWidth = 1}},
-        {"phosphor", {.tooth = 0.2F, .toothScale = 2, .toothStretch = 1, .toothOrder = 1, .rim = -0.2F, .rimWidth = 10}},
-        {"smoked", {.tooth = 0.45F, .specular = 0.1F, .gloss = 0.3F, .rim = -0.6F, .rimWidth = 24}},
-        {"crystal", {.specular = 0.75F, .gloss = 0.7F, .rim = 0.4F, .rimWidth = 3}},
-        {"lacquer", {.specular = 0.5F, .gloss = 0.95F, .rim = 0.3F, .rimWidth = 2}},
-    }};
     // Each key, its field and its range.
     struct SMaterialKey {
         std::string_view key;
         float SMaterial::*field;
         float            low, high;
     };
-    constexpr std::array<SMaterialKey, 12> MATERIAL_KEYS{{
+    constexpr std::array<SMaterialKey, 11> MATERIAL_KEYS{{
         {"tooth", &SMaterial::tooth, 0, 1},
-        {"grain", &SMaterial::tooth, 0, 1},
         {"tooth_scale", &SMaterial::toothScale, 1, 32},
         {"tooth_stretch", &SMaterial::toothStretch, 0, 1},
         {"tooth_order", &SMaterial::toothOrder, 0, 1},
         {"specular", &SMaterial::specular, 0, 1},
-        {"sheen", &SMaterial::specular, 0, 1},
         {"gloss", &SMaterial::gloss, 0, 1},
         {"rim", &SMaterial::rim, -1, 1},
         {"rim_width", &SMaterial::rimWidth, 1, 64},
         {"light_angle", &SMaterial::light, 0, 360},
         {"refract", &SMaterial::refract, 0, 1},
+        {"emission", &SMaterial::emission, 0, 1},
     }};
+    // What the glass shows of a theme: its background shades and the hold
+    // its muted text needs on them (glass.glsl, cinemaLimit(): side, limit,
+    // grey), its glass, its pane's surface and its accent. A theme switch
+    // cross-fades from one to the next (SPEC.md, "Zero-hitch theme switch").
+    struct SLook {
+        std::array<std::array<float, 3>, 4> shades{};
+        std::array<float, 3>                hold{};
+        float                               glass = 0.85F;
+        SMaterial                           material;
+        std::array<float, 3>                accent{1, 1, 1};
+        bool                                operator==(const SLook&) const = default;
+    };
+    // glass.glsl's CinemaTheme block, std140: the shades of the theme shown
+    // [0, 4) and while it fades in those of the theme before it [4, 8); each
+    // palette's hold; tooth, tooth_scale, tooth_stretch, tooth_order;
+    // specular, gloss, rim, rim_width; the key light's direction, refract,
+    // emission; the accent and glass; and how many palettes the glass
+    // matches and whether the frost is read bilinear. Hyprland's shaders are
+    // GLSL ES 3.00, which cannot name a block's binding, and bind none, so
+    // every block of theirs reads binding 0: it is the theme's alone, and the
+    // films' Windows block is at 1.
+    struct SThemeBlock {
+        std::array<std::array<float, 4>, 8> shades{};
+        std::array<std::array<float, 4>, 2> holds{};
+        std::array<float, 4>                tooth{}, shine{}, key{}, ink{}, modes{};
+        bool                                operator==(const SThemeBlock&) const = default;
+    };
+    static_assert(sizeof(SThemeBlock) == 15 * 16);
+    constexpr GLuint THEME_BINDING = 0, WINDOWS_BINDING = 1;
+    constexpr double CROSS_FADE    = 0.28; // seconds
     // The most windows a monitor's scene holds: the contract's Windows block
     // has room for 192 windows, four vec4s each (12288 bytes) + 4096 bytes of
     // 32x32 tiles = 16384 bytes (WebGL2's minimum UBO size).
@@ -154,12 +172,13 @@ namespace {
     // A reading older than VOICE_STALE is silence: the feed or Voxtype stopped.
     constexpr size_t VOICE_SIZE  = 12;
     constexpr auto   VOICE_STALE = std::chrono::milliseconds(500);
-    // On AC power, animated films run at the monitor's native refresh rate
-    // (synchronized exposed backdrop and frosted glass, skipping opaque window
-    // interiors); films with no unconditional motion settle to 0 Hz at rest.
-    // On battery, idle films pace to PACED_RATE_BATTERY after REST_AFTER and
-    // settle to 0 Hz after BATTERY_IDLE_SETTLE.
-    constexpr double PACED_RATE_BATTERY  = 6.0; // Hz
+    // The governor (SPEC.md, "The governor"): a film whose world moves on
+    // its own is paced at rest, to PACED_RATE_AC on AC and PACED_RATE_BATTERY
+    // on battery, in whole vblanks, from REST_AFTER after the desktop's last
+    // change; on battery it is still after BATTERY_IDLE_SETTLE. A film with
+    // no motion of its own is still at rest.
+    constexpr double PACED_RATE_AC       = 60.0; // Hz
+    constexpr double PACED_RATE_BATTERY  = 6.0;  // Hz
     constexpr auto   REST_AFTER          = std::chrono::milliseconds(250);
     // A field (stepField()) runs at full rate this long after the desktop's
     // last change, and then sleeps with the world: long enough for the
@@ -172,6 +191,17 @@ namespace {
     constexpr auto   OWE_CHECK_EVERY = std::chrono::seconds(2);
     // How often the power supply is read, at most.
     constexpr auto   POWER_EVERY = std::chrono::seconds(5);
+    // The watchdog: the backdrop's GPU time read back without waiting, from
+    // TIMERS timer queries in flight; its median over the last MEDIAN_OF
+    // frames as a share of the frame (BUDGET_AC, BUDGET_BATTERY); HOT_FRAMES
+    // in a row over it step the backdrop down, and CALM_FRAMES in a row
+    // under half of it (doubled for each step down so far, up to 16 times)
+    // step it back up.
+    constexpr size_t TIMERS = 4, MEDIAN_OF = 15;
+    constexpr float  BUDGET_AC = 0.25F, BUDGET_BATTERY = 0.12F;
+    constexpr int    HOT_FRAMES = 10, CALM_FRAMES = 120;
+    // GL_EXT_disjoint_timer_query's names (GLES2/gl2ext.h).
+    constexpr GLenum TIME_ELAPSED = 0x88BF, GPU_DISJOINT = 0x8FBB;
     // The lettering is 16 by 6 cells; anything larger than this is not an
     // atlas, and is refused from its header before it is decoded.
     constexpr uint32_t GLYPHS_MAX_WIDTH = 1024, GLYPHS_MAX_HEIGHT = 512;
@@ -217,6 +247,9 @@ void main() {
         ;
     const char* FROST =
 #include "frost.inc"
+        ;
+    const char* SMALL_WORLD =
+#include "small-world.inc"
         ;
     // How far outside a window its frame may draw, in logical px.
     constexpr double FRAME_BAND = 48.0;
@@ -281,7 +314,25 @@ void main() {
         uint64_t                              window   = 0; // the stable id of the window it happened to, 0 for none
     };
 
+    // What the plugin draws on a monitor of its own accord (governor()).
+    enum class EMonitorState { Off, Still, Paced, Live };
+    // How far the watchdog has stepped a monitor's backdrop down: the world
+    // drawn small and stretched (small-world.glsl), then at half the rate,
+    // then still.
+    enum eStep : int { STEP_FULL, STEP_SMALL, STEP_HALF_RATE, STEP_STILL };
+
+    // A monitor's watchdog (judge()): its step, the frames in a row over and
+    // under budget, how often it stepped down, and the last MEDIAN_OF GPU
+    // times of its backdrop, in ms, and their median.
+    struct SWatchdog {
+        int                            step = STEP_FULL, hot = 0, calm = 0, strikes = 0;
+        std::array<float, MEDIAN_OF>   times{};
+        size_t                         count = 0, next = 0;
+        float                          median = 0;
+    };
+
     struct SMonitor {
+        SWatchdog                             watchdog;
         SScene                                pending; // read for the frame being drawn
         SScene                                drawn;
         SAnswer                               answer; // read for the frame being drawn
@@ -358,6 +409,11 @@ void main() {
         // The glass's texture holding the frost, as its levels were made.
         WP<Render::ITexture>                 frosted;
         std::tuple<Vector2D, DRMFormat, int> frostedAs;
+        // The watchdog's timer queries, a ring: which are in flight, and the
+        // next to start.
+        std::array<GLuint, TIMERS> timers{};
+        std::array<bool, TIMERS>   timing{};
+        size_t                     timer = 0;
 
         GLuint world() const {
             return textures.empty() ? 0 : textures[0];
@@ -392,8 +448,9 @@ void main() {
     // program or texture unit it believes is still current, so a pass holds
     // one of these from its first GL call to its last, uploads included, and
     // leaves all it changes as it found it: the program, the vertex array,
-    // the textures on the films' units 4 to 7, the active unit and the
-    // uniform buffer bindings.
+    // the textures on the films' units 4 to 8, the active unit and the
+    // uniform buffer bindings (the films' Windows block's, at 1; the
+    // theme's, at 0, is never moved).
     struct SGuest {
         GLint                program = 0, vao = 0, unit = 0, uniforms = 0, block = 0;
         std::array<GLint, 5> textures{};
@@ -414,7 +471,7 @@ void main() {
             glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
             glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
             glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &uniforms);
-            glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, 0, &block);
+            glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING, WINDOWS_BINDING, &block);
             for (int i = 0; i < int(textures.size()); i++) {
                 glActiveTexture(GL_TEXTURE4 + i);
                 glGetIntegerv(GL_TEXTURE_BINDING_2D, &textures[i]);
@@ -423,7 +480,7 @@ void main() {
         ~SGuest() {
             glBindVertexArray(vao);
             glUseProgram(program);
-            glBindBufferBase(GL_UNIFORM_BUFFER, 0, block);
+            glBindBufferBase(GL_UNIFORM_BUFFER, WINDOWS_BINDING, block);
             glBindBuffer(GL_UNIFORM_BUFFER, uniforms);
             for (int i = 0; i < int(textures.size()); i++) {
                 glActiveTexture(GL_TEXTURE4 + i);
@@ -471,6 +528,8 @@ void main() {
             glDeleteTextures(2, coarse.fieldTex.data());
         if (coarse.fieldFbo[0])
             glDeleteFramebuffers(2, coarse.fieldFbo.data());
+        if (coarse.timers[0])
+            glDeleteQueries(TIMERS, coarse.timers.data());
     }
 
     // The windows' uniform block as contract.glsl's Windows lays it out.
@@ -491,8 +550,7 @@ void main() {
     struct SGpu {
         GLuint   vao = 0, vbo = 0, windows = 0, glyphs = 0;
         bool     glyphsUploaded = false;
-        SProgram                backdrop, frame, field;
-        std::array<SProgram, 4> frost;
+        SProgram backdrop, frame, field;
         std::unordered_map<MONITORID, SCoarse> coarse;
         // What the windows' buffer and the programs' impulses hold now, so a
         // frame that would upload the same skips it. One buffer serves every
@@ -513,7 +571,7 @@ void main() {
         // layers them.
         std::array<std::optional<std::array<float, 3>>, SHADES.size()> shades;
         float                                   glass = 0.85F;
-        SMaterial                               material; // the panes' surface (MATERIALS)
+        SMaterial                               material; // the panes' surface (the theme's settings, materials.hpp)
         uint64_t                                generation = 1;
         uint64_t                                compiled   = 0;
         bool                                    framed      = false; // the film's shader defines frame()
@@ -524,6 +582,20 @@ void main() {
         std::optional<double>                   restRateOverride;    // optional colors.toml rest_fps override
         float                                   reach       = INFINITY; // colors.toml's, in px (contract.glsl, REACH)
         SGpu                                    gpu;
+        // The programs no film changes, linked once a session: the frost's
+        // four kernels and the small world.
+        std::array<SProgram, 4>                 frost;
+        SProgram                                smallWorld;
+        // The glass's look (SLook): the theme's, the one it fades from and
+        // when the fade began (none once it has landed); the CinemaTheme
+        // block's buffer and what it holds; how many times the glass was
+        // loaded with Hyprland's reloadShaders.
+        SLook                                   look, lookFrom;
+        Clock::time_point                       fadeStart;
+        GLuint                                  themeBuffer = 0;
+        std::optional<SThemeBlock>              themeUploaded;
+        uint64_t                                glassLoads = 0;
+        SP<IPC::Socket1::SCommand>              command;
         // Each monitor's frames shown, and its sleep and wake, which can pass
         // without a frame.
         std::vector<CHyprSignalListener>        watches;
@@ -539,7 +611,7 @@ void main() {
         Clock::time_point                       clocked;
         std::unordered_map<MONITORID, SMonitor> monitors;
         // When some monitor's scene last changed, and the power supply as last
-        // read (onBattery()), for pacing().
+        // read (onBattery()), for the governor.
         Clock::time_point                       changed;
         Clock::time_point                       powerRead;
         bool                                    battery = false;
@@ -611,7 +683,11 @@ void main() {
     void        redraw(PHLMONITOR monitor, bool whole = true);
     void        ownWords();
     bool        answering();
-    bool        pacing(Clock::time_point now);
+    bool        glassAttached();
+    SLook       lookOf();
+    void        lookAt(const SLook& look);
+    EMonitorState governor(const PHLMONITOR& monitor, Clock::time_point now);
+    bool          onBattery(Clock::time_point now);
     SBoxExtents decorations(const PHLWINDOW& w);
     std::string contractOf(std::string_view line);
 
@@ -620,6 +696,8 @@ void main() {
         HyprlandAPI::addNotification(g->handle, "[backdrop] " + text, CHyprColor{1.0, 0.2, 0.2, 1.0}, 15000);
     }
 
+#include "materials.hpp"
+#include "glass.hpp"
 #include "theme.hpp"
 #include "feed.hpp"
 
@@ -640,9 +718,11 @@ void main() {
         return shader;
     }
 
+    // The film's programs and what they draw with, deleted for the next
+    // film's; the engine's own programs stay.
     void deleteProgram() {
         auto& gpu = g->gpu;
-        for (const auto program : {gpu.backdrop.id, gpu.frame.id, gpu.field.id, gpu.frost[0].id, gpu.frost[1].id, gpu.frost[2].id, gpu.frost[3].id})
+        for (const auto program : {gpu.backdrop.id, gpu.frame.id, gpu.field.id})
             if (program)
                 glDeleteProgram(program);
         for (const auto buffer : {gpu.vbo, gpu.windows})
@@ -690,31 +770,50 @@ void main() {
 #define FIND(name) p.name = glGetUniformLocation(p.id, #name);
         UNIFORMS(FIND)
         if (const GLuint block = glGetUniformBlockIndex(p.id, "Windows"); block != GL_INVALID_INDEX)
-            glUniformBlockBinding(p.id, block, 0);
+            glUniformBlockBinding(p.id, block, WINDOWS_BINDING);
+        return true;
+    }
+
+    // The engine's own programs, linked once a session: the frost's kernels
+    // and the small world. Whether they are.
+    bool enginePrograms() {
+        if (g->smallWorld.id)
+            return true;
+        const std::string_view frostSrc{FROST};
+        const auto             frostBody = frostSrc.find('\n');
+        for (int k = 0; k < int(g->frost.size()); k++) {
+            const auto specialized = std::format("{}\n#define FROST_KERNEL {}\n#define FROST_HOISTED\n{}",
+                                                 frostSrc.substr(0, frostBody), k, frostSrc.substr(frostBody + 1));
+            if (!g->frost[k].id && !link(g->frost[k], specialized, "the frost"))
+                return false;
+        }
+        if (!link(g->smallWorld, SMALL_WORLD, "the small world"))
+            return false;
+        const SGuest               guest;
+        const std::array<float, 9> unitProj{2, 0, -1, 0, 2, -1, 0, 0, 1};
+        for (const auto& f : g->frost) {
+            glUseProgram(f.id);
+            glUniform1i(f.source, 4);
+            glUniformMatrix3fv(f.proj, 1, GL_TRUE, unitProj.data());
+        }
+        glUseProgram(g->smallWorld.id);
+        glUniform1i(g->smallWorld.drawnWorld, 4);
         return true;
     }
 
     // Builds the film's programs once per theme read; called with the render
     // context current. A backdrop that does not compile leaves the plugin
     // idle until the theme is read again; a frame that does not compile
-    // leaves the windows without one.
+    // leaves the windows without one. A new film starts at its full step.
     bool program() {
         if (g->compiled == g->generation)
             return g->gpu.backdrop.id != 0;
         g->compiled = g->generation;
         deleteProgram();
-        if (g->source.empty() || !link(g->gpu.backdrop, g->source + BACKDROP_MAIN, std::filesystem::path(g->shaderPath).filename().c_str()))
+        for (auto& [id, state] : g->monitors)
+            state.watchdog = {};
+        if (g->source.empty() || !enginePrograms() || !link(g->gpu.backdrop, g->source + BACKDROP_MAIN, std::filesystem::path(g->shaderPath).filename().c_str()))
             return false;
-        const std::string_view frostSrc{FROST};
-        const auto             frostBody = frostSrc.find('\n');
-        for (int k = 0; k < int(g->gpu.frost.size()); k++) {
-            const auto specialized = std::format("{}\n#define FROST_KERNEL {}\n#define FROST_HOISTED\n{}",
-                                                 frostSrc.substr(0, frostBody), k, frostSrc.substr(frostBody + 1));
-            if (!link(g->gpu.frost[k], specialized, "the frost")) {
-                deleteProgram();
-                return false;
-            }
-        }
         if (g->framed)
             link(g->gpu.frame, g->source + FRAME_MAIN, "the theme's frame()");
         if (g->hasField)
@@ -734,12 +833,6 @@ void main() {
                 glUniform1i(p->field, 8);
                 glUniform3fv(p->accent, 1, g->accent.data());
                 glUniform3fv(p->background, 1, g->shades[0].value_or(std::array<float, 3>{}).data());
-            }
-            const std::array<float, 9> unitProj{2, 0, -1, 0, 2, -1, 0, 0, 1};
-            for (const auto& f : gpu.frost) {
-                glUseProgram(f.id);
-                glUniform1i(f.source, 4);
-                glUniformMatrix3fv(f.proj, 1, GL_TRUE, unitProj.data());
             }
         }
         GLint vao = 0, buffer = 0;
@@ -771,13 +864,19 @@ void main() {
     // own frames after that.
     bool covered(PHLMONITOR monitor);
 
-    // Whether the world moves on this monitor now: a theme with a backdrop,
-    // animations on (Hyprland's animations:enabled is the one authority), the
-    // session unlocked, and the monitor awake and not showing a fullscreen
-    // window. Time stands still while it moves on no monitor.
+    // Whether the world can be seen on this monitor: a theme with a
+    // backdrop, the session unlocked, and the monitor awake and not showing a
+    // fullscreen window. Where it cannot, the monitor is Off (governor()).
+    bool seen(const PHLMONITOR& monitor) {
+        return g && !g->source.empty() && !g_pSessionLockManager->isSessionLocked() && monitor->m_enabled && monitor->m_dpmsStatus && !covered(monitor);
+    }
+
+    // Whether the world moves on this monitor now: seen, with animations on
+    // (Hyprland's animations:enabled is the one authority). Time stands still
+    // while it moves on no monitor.
     bool moves(const PHLMONITOR& monitor) {
         static auto ANIMATIONS = CConfigValue<Config::INTEGER>("animations:enabled");
-        return g && !g->source.empty() && *ANIMATIONS && !g_pSessionLockManager->isSessionLocked() && monitor->m_enabled && monitor->m_dpmsStatus && !covered(monitor);
+        return *ANIMATIONS && seen(monitor);
     }
 
     // Whether the world answers the desktop now, read at the moment it is
@@ -1265,105 +1364,138 @@ void main() {
         }
     }
 
-    // The material's terms glass.glsl compiles in, only those it uses: a
-    // theme pays for nothing it does not have.
-    std::string materialDefines(const SMaterial& m) {
-        const float angle = m.light * std::numbers::pi_v<float> / 180.F;
-        std::string out;
-        const auto  define = [&](std::string_view name, float value) { out += std::format("#define CINEMA_{} {:.4f}\n", name, value); };
-        if (m.tooth > 0.F) {
-            define("TOOTH", m.tooth);
-            define("TOOTH_SCALE", m.toothScale);
-            define("TOOTH_STRETCH", m.toothStretch);
-            define("TOOTH_ORDER", m.toothOrder);
-        }
-        if (m.specular > 0.F) {
-            define("SPECULAR", m.specular);
-            define("GLOSS", m.gloss);
-        }
-        if (m.rim != 0.F) {
-            define("RIM", m.rim);
-            define("RIM_WIDTH", m.rimWidth);
-        }
-        if (m.surfaced())
-            out += std::format("#define CINEMA_SURFACE\n#define CINEMA_LIGHT vec2({:.4f}, {:.4f})\n", std::cos(angle), -std::sin(angle));
-        if (m.refract > 0.F)
-            define("REFRACT", m.refract);
+    // The hold muted text needs on a background (glass.glsl, cinemaLimit()):
+    // which side of it muted is (1 lighter, -1 darker), the luminance past
+    // which a pixel would leave muted under 4.5:1, and that luminance's grey.
+    std::array<float, 3> holdOf(const std::array<float, 3>& muted, const std::array<float, 3>& background) {
+        const auto  linear = [](float v) { return v <= 0.04045F ? v / 12.92F : std::pow((v + 0.055F) / 1.055F, 2.4F); };
+        const auto  luma   = [&](const std::array<float, 3>& c) { return 0.2126F * linear(c[0]) + 0.7152F * linear(c[1]) + 0.0722F * linear(c[2]); };
+        const auto  encode = [](float l) { return l <= 0.0031308F ? l * 12.92F : 1.055F * std::pow(l, 1.0F / 2.4F) - 0.055F; };
+        const float m = luma(muted), b = luma(background);
+        const float side  = m > b ? 1.F : m < b ? -1.F : 0.F;
+        const float limit = side > 0.F ? (m + 0.05F) / 4.5F - 0.05F : 4.5F * (m + 0.05F) - 0.05F;
+        return {side, limit, encode(std::max(limit, 0.F))};
+    }
+
+    // The theme just read, as the glass shows it; a shade it does not name is
+    // its background's.
+    SLook lookOf() {
+        SLook look{.hold = holdOf(g->muted, *g->shades[0]), .glass = g->glass, .material = g->material, .accent = g->accent};
+        for (size_t i = 0; i < SHADES.size(); i++)
+            look.shades[i] = g->shades[i].value_or(*g->shades[0]);
+        return look;
+    }
+
+    // How far the cross-fade has come, eased: 1 once it has landed.
+    float faded(Clock::time_point now) {
+        return g->fadeStart == Clock::time_point{} ? 1.F : easeOut(std::min(1.F, float(seconds(now - g->fadeStart) / CROSS_FADE)));
+    }
+
+    // `to`'s palette, with the glass, surface, accent and light `t` of the
+    // way from `from`'s to its own; the light turns the short way round.
+    SLook between(const SLook& from, const SLook& to, float t) {
+        const auto mix = [t](float a, float b) { return a + (b - a) * t; };
+        SLook      out = to;
+        out.glass      = mix(from.glass, to.glass);
+        for (size_t i = 0; i < 3; i++)
+            out.accent[i] = mix(from.accent[i], to.accent[i]);
+        for (const auto& key : MATERIAL_KEYS)
+            out.material.*(key.field) = mix(from.material.*(key.field), to.material.*(key.field));
+        const float a = from.material.light * std::numbers::pi_v<float> / 180.F, b = to.material.light * std::numbers::pi_v<float> / 180.F;
+        const float x = mix(std::cos(a), std::cos(b)), y = mix(std::sin(a), std::sin(b));
+        out.material.light = std::hypot(x, y) < 1e-3F ? to.material.light : std::atan2(y, x) * 180.F / std::numbers::pi_v<float>;
         return out;
     }
 
-    // The glass (SPEC.md, "Glass"): Hyprland's own surface shader from this
-    // build, with cinemaGlass() after the window's pixel is read and
-    // cinemaHold() where the frost is composited (blur variant), or
-    // cinemaSolid() (the other), for a pane with no frost. Hyprland reads
-    // shaders from a directory before its built-in ones, so it is written to
-    // one of the plugin's and loaded with reloadShaders. A film with nothing
-    // to change (opaque, no surface) keeps Hyprland's own.
+    // A theme read: the glass fades to its look over CROSS_FADE from what it
+    // shows now, matching the palette before it as well as its own until it
+    // lands, so a window an app has not yet redrawn stays glass, and each
+    // pixel is held for the muted text of the palette it is in. With
+    // animations off, or no glass shown yet, it is there at once.
+    void lookAt(const SLook& look) {
+        static auto ANIMATIONS = CConfigValue<Config::INTEGER>("animations:enabled");
+        if (look == g->look)
+            return;
+        const auto now  = Clock::now();
+        const bool fade = *ANIMATIONS && glassAttached();
+        g->lookFrom     = fade ? between(g->lookFrom, g->look, faded(now)) : look;
+        g->look         = look;
+        g->fadeStart    = fade ? now : Clock::time_point{};
+    }
+
+    // The CinemaTheme block for `now`, landing the cross-fade once it is
+    // over.
+    SThemeBlock themeBlock(Clock::time_point now) {
+        const float t = faded(now);
+        if (t >= 1.F)
+            g->fadeStart = {};
+        const auto  shown = between(g->lookFrom, g->look, t);
+        const auto& m     = shown.material;
+        const float light = m.light * std::numbers::pi_v<float> / 180.F;
+        const auto  four  = [](const std::array<float, 3>& c) { return std::array{c[0], c[1], c[2], 0.F}; };
+        SThemeBlock block{.holds = {four(g->look.hold), four(g->lookFrom.hold)},
+                          .tooth = {m.tooth, m.toothScale, m.toothStretch, m.toothOrder},
+                          .shine = {m.specular, m.gloss, m.rim, m.rimWidth},
+                          .key   = {std::cos(light), -std::sin(light), m.refract, m.emission},
+                          .ink   = {shown.accent[0], shown.accent[1], shown.accent[2], shown.glass},
+                          .modes = {t < 1.F ? 2.F : 1.F, frostLevel() >= 2 ? 1.F : 0.F, 0.F, 0.F}};
+        for (size_t i = 0; i < 4; i++) {
+            block.shades[i]     = four(g->look.shades[i]);
+            block.shades[i + 4] = four(g->lookFrom.shades[i]);
+        }
+        return block;
+    }
+
+    // The block filled for `now` and bound at THEME_BINDING, with the
+    // render context current: a few hundred bytes, written only when they
+    // differ from what GL holds (at rest, never), into a new buffer, not one
+    // the last frame's draws may still read.
+    void uploadTheme(Clock::time_point now) {
+        const bool landing = g->fadeStart != Clock::time_point{} && faded(now) >= 1.F;
+        const auto block   = themeBlock(now);
+        if (landing)
+            for (const auto& monitor : State::monitorState()->monitors())
+                redraw(monitor);
+        GLint      bound = 0;
+        glGetIntegerv(GL_UNIFORM_BUFFER_BINDING, &bound);
+        if (!g->themeBuffer)
+            glGenBuffers(1, &g->themeBuffer);
+        glBindBuffer(GL_UNIFORM_BUFFER, g->themeBuffer);
+        if (g->themeUploaded != block) {
+            glBufferData(GL_UNIFORM_BUFFER, sizeof(block), &block, GL_DYNAMIC_DRAW);
+            g->themeUploaded = block;
+        }
+        glBindBufferBase(GL_UNIFORM_BUFFER, THEME_BINDING, g->themeBuffer);
+        glBindBuffer(GL_UNIFORM_BUFFER, bound);
+    }
+
+    // The glass (glass.hpp, glassSources()) as this Hyprland's shaders take
+    // it. Every theme value it reads is in the CinemaTheme block
+    // (uploadTheme()), so it is the same for every film and is compiled once
+    // a session: Hyprland reads shaders from a directory before its built-in
+    // ones, so it is written to one of the plugin's and loaded with
+    // reloadShaders when a film first needs it, and again only when Hyprland
+    // replaced its shaders. A theme that is no film keeps Hyprland's own.
     std::string glassShaderSource(std::string& vertex) {
-        const auto glass = g->glass;
-        if (g->source.empty() || !g->shades[0] || (glass >= 1.F && !g->material.surfaced()))
+        if (g->source.empty() || !g->shades[0])
             return "";
-        const auto surface = materialDefines(g->material);
-        const auto found = std::ranges::find(SHADERS, std::string_view{"surface.frag"}, [](const auto& pair) { return pair.first; });
-        if (found == SHADERS.end())
+        const auto shader = [](std::string_view name) {
+            const auto found = std::ranges::find(SHADERS, name, [](const auto& pair) { return pair.first; });
+            return found == SHADERS.end() ? std::string() : std::string(found->second);
+        };
+        const auto surface = shader("surface.frag");
+        if (surface.empty())
             return "";
-        std::string source{found->second};
-        const std::string output = "layout(location = 0) out vec4 fragColor;";
-        const std::string read   = "#if USE_DISCARD && !USE_BLUR";
-        const std::string frost  = "pixColor += blurredPixColor * pixBlurBgAlpha;";
-        const auto        at     = source.find(output);
-        if (at == std::string::npos || source.find(output, at + 1) != std::string::npos || source.find(read) == std::string::npos ||
-            source.find(frost) == std::string::npos) {
+        // The two levels of Hyprland's blur texture the frosts are made in
+        // (frost()), the same for every film.
+        const int  level   = frostLevel();
+        const auto sources = glassSources(surface, shader("tex300.vert"), std::string(DITHER) + GLASS, level >= 2 ? level - 1 : level);
+        if (!sources) {
             HyprlandAPI::addNotification(g->handle, "[backdrop] this Hyprland's window shader has changed shape; windows stay solid", CHyprColor{1.0, 0.6, 0.2, 1.0}, 10000);
             return "";
         }
-        const auto vec3   = [](const std::array<float, 3>& c) { return std::format("vec3({:.6f}, {:.6f}, {:.6f})", c[0], c[1], c[2]); };
-        const auto toLin  = [](float v) { return v <= 0.04045F ? v / 12.92F : std::pow((v + 0.055F) / 1.055F, 2.4F); };
-        const auto lumaOf = [&](const std::array<float, 3>& c) { return 0.2126F * toLin(c[0]) + 0.7152F * toLin(c[1]) + 0.0722F * toLin(c[2]); };
-        const auto toSrgb = [](float l) { return l <= 0.0031308F ? l * 12.92F : 1.055F * std::pow(l, 1.0F / 2.4F) - 0.055F; };
-        const float mLum  = lumaOf(g->muted);
-        const float bLum  = lumaOf(*g->shades[0]);
-        const float side  = mLum > bLum ? 1.0F : (mLum < bLum ? -1.0F : 0.0F);
-        const float limit = side > 0.0F ? (mLum + 0.05F) / 4.5F - 0.05F : 4.5F * (mLum + 0.05F) - 0.05F;
-        const float grey  = toSrgb(std::max(limit, 0.0F));
-        std::string keys;
-        for (const auto& c : g->shades)
-            keys += (keys.empty() ? "" : ", ") + vec3(c.value_or(*g->shades[0]));
-        const int  level      = frostLevel();
-        const bool preUpsample = level >= 2;
-        const int  outLevel    = preUpsample ? level - 1 : level;
-        if (!preUpsample) {
-            const auto        texVertex = std::ranges::find(SHADERS, std::string_view{"tex300.vert"}, [](const auto& pair) { return pair.first; });
-            const std::string entry     = "void main() {";
-            if (texVertex != SHADERS.end()) {
-                vertex = texVertex->second;
-                if (const auto pos = vertex.find(entry); pos != std::string::npos)
-                    vertex.replace(pos, entry.size(), std::format(R"(uniform sampler2D blurredBG;
-flat out highp vec4 cinemaFrostSizes;
-void main() {{
-    ivec2 cinemaBase = textureSize(blurredBG, 0);
-    cinemaFrostSizes = vec4(max(cinemaBase >> {}, ivec2(1)), max(cinemaBase >> {}, ivec2(1)));)", outLevel, outLevel + 1));
-                else
-                    vertex.clear();
-            }
-        }
-        source.insert(at, std::format(R"(// omarchy-cinema glass: see the backdrop plugin.
-const vec3  CINEMA_BACKGROUNDS[{}] = vec3[]({});
-const float CINEMA_GLASS = {:.4f};
-const int   CINEMA_FROST_LEVEL = {}, CINEMA_FROST_DEEP_LEVEL = {};
-const vec3  CINEMA_BACKGROUND = {}, CINEMA_MUTED = {};
-#define CINEMA_GREY {:.6f}
-const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
-)",
-                                      SHADES.size(), keys, glass, outLevel, outLevel + 1, vec3(*g->shades[0]), vec3(g->muted), grey, side, limit) +
-                              (preUpsample ? "#define CINEMA_BILINEAR_FROST\n" : (vertex.empty() ? "" : "#define CINEMA_VERTEX_FROST\n")) + surface + DITHER + GLASS);
-        source.insert(source.find(read), "float cinemaOwn = pixColor.a, cinemaCard = 1.0;\n#if USE_BLUR\n    int cinemaLayer;\n#if USE_DISCARD\n    if (discardAlpha) cinemaCard = smoothstep(discardAlphaValue, 0.95, cinemaOwn);\n#endif\n    pixColor = mix(pixColor, cinemaGlass(pixColor, cinemaLayer), cinemaCard);\n#elif defined(CINEMA_SURFACE)\n    pixColor = cinemaSolid(pixColor);\n#endif\n\n");
-        source = std::regex_replace(source, std::regex(R"(\w+\.a <= discardAlphaValue)"), "cinemaOwn <= discardAlphaValue");
-        // The frost is held where Hyprland composites it, for the window's
-        // pixel and, when it mirrors, the mirror's.
-        static const std::regex COMPOSITE(R"((pixColor|mirrorColor) \+= (blurred\w+) \* (\w+);)");
-        source = std::regex_replace(source, COMPOSITE, "$1 = cinemaComposite($1, blurUV, $3 * cinemaCard, cinemaLayer);");
-        return source;
+        vertex = sources->vertex;
+        return sources->fragment;
     }
 
     std::string glassDir() {
@@ -1381,8 +1513,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         std::filesystem::remove(glassDir() + "/tex300.vert", ec);
     }
 
-    // Loads the glass shader the theme asks for, or Hyprland's own, when that
-    // changed or Hyprland replaced its prepared shader bundle (reloadshaders).
+    // Loads the glass shader a film needs, or Hyprland's own for a theme that
+    // is no film, when that changed or Hyprland replaced its prepared shader
+    // bundle (reloadshaders): never for a switch from one film to another.
+    // The theme's block is filled and bound before the glass first draws.
     void applyGlass() {
         std::string vertex;
         const auto  wanted  = glassShaderSource(vertex);
@@ -1403,7 +1537,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             std::ofstream(glassDir() + "/surface.frag") << wanted;
         }
         clearProgram();
+        if (!wanted.empty())
+            uploadTheme(Clock::now());
         if (g_pHyprRenderer->reloadShaders(wanted.empty() ? "" : glassDir())) {
+            g->glassLoads++;
             g->glassShader = wanted;
             g->glassVertex = vertex;
             if (wanted.empty() || !g_pHyprOpenGL)
@@ -1451,7 +1588,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             glActiveTexture(GL_TEXTURE4 + unit);
             glBindTexture(GL_TEXTURE_2D, textures[unit]);
         }
-        glBindBufferBase(GL_UNIFORM_BUFFER, 0, gpu.windows);
+        glBindBufferBase(GL_UNIFORM_BUFFER, WINDOWS_BINDING, gpu.windows);
         set();
         glBindVertexArray(gpu.vao);
     }
@@ -1508,7 +1645,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         const std::array read{sized(outLevel), sized(outLevel + 1)};
         int              bound = -1;
         for (const auto& step : plan.steps) {
-            const auto& p    = g->gpu.frost[step.kernel];
+            const auto& p    = g->frost[step.kernel];
             const auto  size = step.to < 0 ? read[READ - step.to] : plan.sizes[step.to];
             if (step.kernel != bound) {
                 glUseProgram(p.id);
@@ -1526,6 +1663,102 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
     }
+
+    // Whether this GL can time the GPU without waiting for it.
+    bool timerQueries() {
+        static const bool has = [] {
+            GLint count = 0;
+            glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+            for (GLint i = 0; i < count; i++)
+                if (std::string_view(reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i))) == "GL_EXT_disjoint_timer_query")
+                    return true;
+            return false;
+        }();
+        return has;
+    }
+
+    constexpr std::array<std::string_view, 4> STEPS{"full", "small", "half-rate", "still"};
+
+    // One more of the backdrop's GPU times on `monitor`, in ms: its median
+    // as a share of the frame (two frames from the half-rate step) against
+    // the budget, HOT_FRAMES in a row over it stepping down and CALM_FRAMES
+    // in a row under half of it stepping up. Each step is said once on
+    // Hyprland's stderr (the journal, in a session) and draws the monitor
+    // whole.
+    void judge(SWatchdog& dog, const PHLMONITOR& monitor, float ms) {
+        dog.times[dog.next] = ms;
+        dog.next            = (dog.next + 1) % MEDIAN_OF;
+        dog.count           = std::min(dog.count + 1, MEDIAN_OF);
+        auto sorted         = dog.times;
+        std::nth_element(sorted.begin(), sorted.begin() + dog.count / 2, sorted.begin() + dog.count);
+        dog.median          = sorted[dog.count / 2];
+        const float frame   = 1000.F / std::max(monitor->m_refreshRate, 1.F) * (dog.step >= STEP_HALF_RATE ? 2.F : 1.F);
+        const float budget  = (onBattery(Clock::now()) ? BUDGET_BATTERY : BUDGET_AC) * frame;
+        dog.hot             = dog.median > budget ? dog.hot + 1 : 0;
+        dog.calm            = dog.median < budget / 2 ? dog.calm + 1 : 0;
+        int to              = dog.step;
+        if (dog.hot >= HOT_FRAMES && dog.step < STEP_STILL)
+            to = dog.step + 1;
+        else if (dog.calm >= CALM_FRAMES << std::min(dog.strikes, 4) && dog.step > STEP_FULL)
+            to = dog.step - 1;
+        if (to == dog.step)
+            return;
+        std::println(stderr, "[backdrop] {}: the backdrop takes {:.2f} ms of a {:.2f} ms budget; {} -> {}", monitor->m_name, dog.median, budget, STEPS[dog.step], STEPS[to]);
+        std::fflush(stderr);
+        dog.strikes += to > dog.step;
+        dog = {.step = to, .strikes = dog.strikes};
+        redraw(monitor);
+    }
+
+    // The backdrop's GPU time on a monitor, from its construction to its end,
+    // by a timer query of the monitor's ring; the times of those that have
+    // finished are read first, oldest first, without waiting, and judged
+    // unless the GPU's clock jumped meanwhile. With every query of the ring
+    // still in flight, this frame is not timed.
+    class CTimed {
+      public:
+        CTimed(SCoarse& coarse, SWatchdog& dog, const PHLMONITOR& monitor) : m_coarse(coarse) {
+            if (!timerQueries())
+                return;
+            if (!coarse.timers[0])
+                glGenQueries(TIMERS, coarse.timers.data());
+            std::array<float, TIMERS> done{};
+            size_t                    count = 0;
+            for (size_t k = 0; k < TIMERS; k++) {
+                const size_t i = (coarse.timer + k) % TIMERS;
+                if (!coarse.timing[i])
+                    continue;
+                GLuint ready = 0, ns = 0;
+                glGetQueryObjectuiv(coarse.timers[i], GL_QUERY_RESULT_AVAILABLE, &ready);
+                if (!ready)
+                    break;
+                glGetQueryObjectuiv(coarse.timers[i], GL_QUERY_RESULT, &ns);
+                coarse.timing[i] = false;
+                done[count++]    = float(ns) / 1e6F;
+            }
+            GLint disjoint = 0;
+            glGetIntegerv(GPU_DISJOINT, &disjoint);
+            for (size_t k = 0; !disjoint && k < count; k++)
+                judge(dog, monitor, done[k]);
+            if (coarse.timing[coarse.timer])
+                return;
+            glBeginQuery(TIME_ELAPSED, coarse.timers[coarse.timer]);
+            m_started = true;
+        }
+        ~CTimed() {
+            if (!m_started)
+                return;
+            glEndQuery(TIME_ELAPSED);
+            m_coarse.timing[m_coarse.timer] = true;
+            m_coarse.timer                  = (m_coarse.timer + 1) % TIMERS;
+        }
+        CTimed(const CTimed&)            = delete;
+        CTimed& operator=(const CTimed&) = delete;
+
+      private:
+        SCoarse& m_coarse;
+        bool     m_started = false;
+    };
 
     // What the plugin's passes share: they read no blur of Hyprland's, and
     // they are drawn as Hyprland draws any custom element.
@@ -1565,7 +1798,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             // frost made this frame.
             auto&      coarse    = gpu.coarse[monitor->m_id];
             using EContents = SCoarse::EContents;
-            state.stale = replan(coarse, monitor) || state.stale;
+            // Stepped down, the backdrop is the world drawn small and
+            // stretched, so the world is drawn again for any frame drawn.
+            const bool small = state.watchdog.step >= STEP_SMALL;
+            state.stale      = replan(coarse, monitor) || state.stale || (small && !ctx.m_data.damage.empty());
             if (state.stale)
                 coarse.contents = EContents::Stale;
             const auto resources = monitor->resources();
@@ -1573,11 +1809,12 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             const auto scene     = ctx.sceneResources();
             const bool readers   = scene ? scene->blurQueued() : monitor->m_blurFBShouldRender;
             const bool frosting  = glassAttached() && blur && readers && (coarse.contents != EContents::Frost || !frosts(coarse, blur));
-            const bool drawWorld = coarse.contents == EContents::Stale && (frosting || (g->framed && g->usesWorldAt && !state.drawn.shapes.empty()));
+            const bool drawWorld = coarse.contents == EContents::Stale && (frosting || small || (g->framed && g->usesWorldAt && !state.drawn.shapes.empty()));
             if (ctx.m_data.damage.empty() && !frosting && !gpu.frame.id)
                 return {};
             // The textures and windows for this frame, read by the passes after it.
             const SGuest guest;
+            const CTimed timed(coarse, state.watchdog, monitor);
             glBindBuffer(GL_UNIFORM_BUFFER, gpu.windows);
             uploadShapes(monitor, state.drawn.shapes);
             if (!g->glyphPixels.empty()) {
@@ -1649,7 +1886,7 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                 }
                 // Settled, it sleeps where it stands, however the world's
                 // own clock runs on.
-                const bool   awake  = !pacing(Clock::now());
+                const bool   awake  = governor(monitor, Clock::now()) == EMonitorState::Live;
                 const double behind = std::fmod(state.answered.time - coarse.fieldTime + 3600.0, 3600.0);
                 const int    steps  = awake ? std::min(int(behind / FIELD_STEP), 4) : 0;
                 coarse.fieldTime    = !awake || behind > 4 * FIELD_STEP ? state.answered.time : coarse.fieldTime + steps * FIELD_STEP;
@@ -1717,8 +1954,14 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
                 glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
             }
             // At full native physical resolution over the damage Hyprland
-            // leaves it: all of it but what frosted/solid windows cover.
-            drawSquare(ctx, coarse, ctx.m_data.damage, set);
+            // leaves it: all of it but what frosted/solid windows cover; or,
+            // stepped down, the small world stretched over it.
+            if (small)
+                drawSquare(ctx, coarse, ctx.m_data.damage, [&] {
+                    setUniforms(g->smallWorld, monitor, state.drawn, state.answered, proj, CBox{0, 0, monitor->m_size.x, monitor->m_size.y});
+                });
+            else
+                drawSquare(ctx, coarse, ctx.m_data.damage, set);
             return {};
         }
 
@@ -1972,15 +2215,6 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return g->battery;
     }
 
-    // Whether the world is paced now: desktop at rest (no scene changed for
-    // REST_AFTER, or for FIELD_SETTLE in a film with a field; no impulse
-    // alive, no voice). Anything active draws at the panel's full refresh
-    // rate on the very frame it starts.
-    bool pacing(Clock::time_point now) {
-        const bool voice = g->voice > 0 && now - g->voiceReceived <= VOICE_STALE;
-        return now - g->changed >= (g->hasField ? FIELD_SETTLE : REST_AFTER) && g->impulses.empty() && !voice;
-    }
-
     bool continuousMotion() {
         static const bool always = [] {
             const char* v = getenv("OMARCHY_CINEMA_CONTINUOUS");
@@ -1997,30 +2231,49 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return freeze;
     }
 
-    double targetRestRate(Clock::time_point now) {
+    // Whether the desktop is active: a scene changed within REST_AFTER (a
+    // drag, a window's animation; FIELD_SETTLE in a film with a field, so its
+    // ripples die out), an impulse or voice alive, or the glass cross-fading.
+    bool active(Clock::time_point now) {
+        const bool voice = g->voice > 0 && now - g->voiceReceived <= VOICE_STALE;
+        return now - g->changed < (g->hasField ? FIELD_SETTLE : REST_AFTER) || !g->impulses.empty() || voice || g->fadeStart != Clock::time_point{};
+    }
+
+    // The rate a world moving of its own is paced to at rest, 0 for none: a
+    // film with motion of its own (or colors.toml's rest_fps), on battery or
+    // with OMARCHY_CINEMA_IDLE_FREEZE until BATTERY_IDLE_SETTLE after the last
+    // change, unless OMARCHY_CINEMA_CONTINUOUS.
+    double restRate(Clock::time_point now) {
         if (!g->restMoves && !g->restRateOverride)
             return 0.0;
         const bool battery = onBattery(now);
-        if (!continuousMotion()) {
-            if (battery && now - g->changed >= BATTERY_IDLE_SETTLE)
-                return 0.0;
-            if (!battery && idleFreezeOnAC() && now - g->changed >= BATTERY_IDLE_SETTLE)
-                return 0.0;
-        }
-        if (g->restRateOverride)
-            return *g->restRateOverride;
-        return battery ? PACED_RATE_BATTERY : INFINITY;
+        if (!continuousMotion() && (battery || idleFreezeOnAC()) && now - g->changed >= BATTERY_IDLE_SETTLE)
+            return 0.0;
+        return g->restRateOverride.value_or(battery ? PACED_RATE_BATTERY : PACED_RATE_AC);
     }
 
-    // How many of the monitor's vblanks a paced frame lasts: 0 means static
-    // at rest (no timer armed); otherwise a whole number of vblanks.
-    int pacedVblanks(const PHLMONITOR& monitor, Clock::time_point now) {
-        const double rate = targetRestRate(now);
-        if (rate <= 0.0)
-            return 0;
-        if (!std::isfinite(rate))
-            return 1;
-        return std::max(1, int(std::floor(monitor->m_refreshRate / rate + 0.05)));
+    // What the plugin draws on a monitor of its own accord, the first rule
+    // that holds (SPEC.md, "The governor"): Off where the world cannot be
+    // seen; Still with animations off or the watchdog's last step; Live while
+    // the desktop is active; Paced while a world that moves of its own rests;
+    // else Still. Off and Still ask for no frame.
+    EMonitorState governor(const PHLMONITOR& monitor, Clock::time_point now) {
+        static auto ANIMATIONS = CConfigValue<Config::INTEGER>("animations:enabled");
+        if (!seen(monitor))
+            return EMonitorState::Off;
+        if (!*ANIMATIONS || g->monitors[monitor->m_id].watchdog.step >= STEP_STILL)
+            return EMonitorState::Still;
+        if (active(now))
+            return EMonitorState::Live;
+        return restRate(now) > 0.0 ? EMonitorState::Paced : EMonitorState::Still;
+    }
+
+    // How many of the monitor's vblanks a frame it asks for lasts: 1 when
+    // Live, whole vblanks down to the rest rate when Paced, and twice that
+    // from the watchdog's half-rate step.
+    int vblanksOf(const PHLMONITOR& monitor, EMonitorState mode, Clock::time_point now) {
+        const int vblanks = mode == EMonitorState::Live ? 1 : std::max(1, int(std::floor(monitor->m_refreshRate / restRate(now) + 0.05)));
+        return g->monitors[monitor->m_id].watchdog.step >= STEP_HALF_RATE ? 2 * vblanks : vblanks;
     }
 
     // Asks for a frame of the world moving here.
@@ -2041,43 +2294,40 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         return 0;
     }
 
-    // A frame shown asks for the next wherever the world moves: at once at
-    // full rate; paced, from a timer a quarter vblank after the vblank before
-    // the one it is drawn for, late enough not to be shown at that one and
-    // early enough to be drawn for the next. A frame shown meanwhile for a
-    // client's damage leaves the timer as it is, so the steps stay even.
-    // Otherwise nothing asks.
+    // A frame shown asks for the next as the governor says: none Off or
+    // Still; at once for a frame a vblank; else from a timer a quarter vblank
+    // after the vblank before the one it is drawn for, late enough not to be
+    // shown at that one and early enough to be drawn for the next. A frame
+    // shown meanwhile for a client's damage leaves the timer as it is, so
+    // the steps stay even.
     void onPresented(const PHLMONITOR& monitor, Time::steady_tp shown) {
         if (!g || g->source.empty())
             return;
-        if (!moves(monitor)) {
-            standStill();
-            return;
-        }
-        auto&      state   = g->monitors[monitor->m_id];
-        const auto now     = Clock::now();
-        const auto period  = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / std::max(monitor->m_refreshRate, 1.F)));
-        const bool rest    = pacing(now);
-        const int  vblanks = rest ? pacedVblanks(monitor, now) : 1;
-        if (rest && vblanks == 0) {
+        auto&      state  = g->monitors[monitor->m_id];
+        const auto now    = Clock::now();
+        const auto mode   = governor(monitor, now);
+        const auto disarm = [&] {
             if (state.armed)
                 wl_event_source_timer_update(state.pace, 0);
             state.armed = false;
+        };
+        if (mode == EMonitorState::Off || mode == EMonitorState::Still) {
+            disarm();
             standStill();
             return;
         }
-        if (vblanks < 2 || !rest) {
-            if (state.armed)
-                wl_event_source_timer_update(state.pace, 0);
-            state.armed = false;
+        const int vblanks = vblanksOf(monitor, mode, now);
+        if (vblanks < 2) {
+            disarm();
             ask(monitor, state);
             return;
         }
         if (state.armed)
             return;
         // The frame's own vblank, when the backend says it plainly.
-        const auto at   = shown <= now && now - shown < period ? shown : now;
-        const auto wait = std::chrono::ceil<std::chrono::milliseconds>(at + period * (vblanks - 1) + period / 4 - now).count();
+        const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / std::max(monitor->m_refreshRate, 1.F)));
+        const auto at     = shown <= now && now - shown < period ? shown : now;
+        const auto wait   = std::chrono::ceil<std::chrono::milliseconds>(at + period * (vblanks - 1) + period / 4 - now).count();
         if (!state.pace)
             state.pace = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, onPace, reinterpret_cast<void*>(intptr_t(monitor->m_id)));
         if (wait <= 0 || !state.pace) {
@@ -2106,15 +2356,17 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
             g->changed = now;
         // The world's clock runs on while it moves here, each frame at its
         // render.pre, just after the vblank before the one it is shown at;
-        // paced, only on the frames the plugin asked for, so a client's
-        // frame between shows the world as it was.
+        // when not Live, only on the frames the plugin asked for, so a
+        // client's frame between shows the world as it was.
         const bool wasAsked = std::exchange(state.asked, false);
-        if (moves(monitor) && (wasAsked || !pacing(now)))
+        const auto mode     = governor(monitor, now);
+        if (moves(monitor) && (wasAsked || (mode == EMonitorState::Live && state.watchdog.step < STEP_HALF_RATE)))
             advance(now);
         state.answer = readAnswer();
-        // A scene change damages the whole monitor; a clock/answer change on a
-        // frame not already asked by ask() damages exposed + frosted surfaces.
-        if (state.pending != state.drawn)
+        // A scene change, or the glass cross-fading, damages the whole
+        // monitor; a clock/answer change on a frame not already asked by
+        // ask() damages exposed + frosted surfaces.
+        if (state.pending != state.drawn || g->fadeStart != Clock::time_point{})
             redraw(monitor, true);
         else if (state.answer != state.answered && !wasAsked)
             redraw(monitor, false);
@@ -2126,6 +2378,10 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
     void onStage(const Event::SRenderStageEvent& event) {
         if (!g || event.stage != RENDER_POST_WALLPAPER || !event.context || !event.monitor)
             return;
+        // The theme the glass reads in every window drawn after this, a
+        // capture's or a snapshot's too.
+        if (glassAttached())
+            uploadTheme(Clock::now());
         // A theme that is no film (or one that does not compile) gives the
         // glass back to Hyprland here, on its first frame (program()).
         auto& ctx = event.context->get();
@@ -2148,6 +2404,24 @@ const float CINEMA_SIDE = {:.1f}, CINEMA_LIMIT = {:.6f};
         Render::IHyprRenderer::addPassElement(ctx, makeUnique<CBackdropPass>(event.monitor));
     }
 
+    // `hyprctl cinema`: what the engine is doing, as JSON: how many times
+    // the glass was loaded, the glass and palettes its theme block holds, and
+    // each monitor's governor state, watchdog step and median backdrop GPU
+    // time.
+    std::string describe() {
+        constexpr std::array<std::string_view, 4> STATES{"off", "still", "paced", "live"};
+        const auto                                now   = Clock::now();
+        const auto&                               block = g->themeUploaded;
+        std::string                               out   = std::format(R"({{"glass_loads": {}, "glass": {:.4f}, "palettes": {}, "monitors": [)", g->glassLoads,
+                                                                      block ? block->ink[3] : 0.F, block ? int(block->modes[0]) : 0);
+        for (const auto& monitor : State::monitorState()->monitors()) {
+            const auto& dog = g->monitors[monitor->m_id].watchdog;
+            out += std::format(R"({}{{"name": "{}", "state": "{}", "step": "{}", "gpu_ms": {:.3f}}})", out.ends_with('[') ? "" : ", ", monitor->m_name,
+                               STATES[size_t(governor(monitor, now))], STEPS[dog.step], dog.median);
+        }
+        return out + "]}\n";
+    }
+
 } // namespace
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
@@ -2160,8 +2434,10 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("[backdrop] version mismatch");
     }
 
-    g         = makeUnique<SState>();
-    g->handle = handle;
+    g          = makeUnique<SState>();
+    g->handle  = handle;
+    g->command = HyprlandAPI::registerHyprCtlCommand(
+        handle, {.name = "cinema", .match = IPC::Socket1::COMMAND_MATCH_EXACT, .handler = [](const IPC::Socket1::SRequest&) { return IPC::Socket1::SResponse(describe()); }});
     openFeed();
     readTheme();
     claimFadeouts();
@@ -2243,7 +2519,13 @@ APICALL EXPORT void PLUGIN_EXIT() {
     if (!g->glassShader.empty())
         g_pHyprRenderer->reloadShaders("");
     g_pHyprRenderer->context().m_pass.removeAllOfType("CBackdropPass");
+    HyprlandAPI::unregisterHyprCtlCommand(g->handle, g->command);
     deleteProgram();
+    for (const auto program : {g->frost[0].id, g->frost[1].id, g->frost[2].id, g->frost[3].id, g->smallWorld.id})
+        if (program)
+            glDeleteProgram(program);
+    if (g->themeBuffer)
+        glDeleteBuffers(1, &g->themeBuffer);
     if (g->wallpaper)
         glDeleteTextures(1, &g->wallpaper);
     g.reset();

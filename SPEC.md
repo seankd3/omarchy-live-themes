@@ -124,8 +124,9 @@ background image `<stem>.png` in `backgrounds/` (or in the user's
    window shadows and a hairline frame, and nothing that moves on its own,
    so a resting desktop draws no frames.
 
-A theme is a film when it has a `backdrop.frag` or its `colors.toml` names a
-`lens` or a `material`; any other theme gets nothing from the engine.
+A theme is a film when it has a `backdrop.frag` or a `material.toml`, or its
+settings name a `lens` or a `material`; any other theme gets nothing from the
+engine.
 Super+Ctrl+Space changes the background and the rule picks again. A lens
 reads the theme's `accent` and `background` for the colours it shares with
 the theme, so one lens serves any theme; the four in `lenses/` came from
@@ -153,10 +154,13 @@ plugin reads with the palette) and everything drawn over
 it keeps its opacity. The step runs only in the shader's blur variant, which
 `render:use_shader_blur_blend` selects for windows Hyprland blurs; glass
 windows are 0.999 opaque to be blurred, browsers stay at 1 and are never
-touched. The patched shader is loaded with Hyprland's `reloadShaders`, only
-when it changes; Hyprland's own returns when the theme has no backdrop or the
-plugin unloads, and a Hyprland whose shader no longer has the expected shape
-gets solid windows and a notice. Glassy mode's 0.75 fade on Files is replaced
+touched. The patched shader (plugin/glass.hpp) holds no theme value: it reads
+the theme from a uniform block (see "Zero-hitch theme switch"), so it is loaded
+with Hyprland's `reloadShaders` once a session, when a film first needs it, and
+again only after Hyprland replaced its shaders (`hyprctl reloadshaders`);
+Hyprland's own returns when the theme is no film or the plugin unloads, and a
+Hyprland whose shader no longer has the expected shape gets solid windows and
+a notice. Glassy mode's 0.75 fade on Files is replaced
 by the same glass. The session's `film.lua` sets glass and frost from the
 film's `colors.toml`, and how its windows stand and move: `line_width` as the
 border, `radius` as the rounding, `elevation` as the shadow (flat none, bevel
@@ -176,7 +180,7 @@ specular faces it and its rim is brightest on the edge facing it
 light: contract 18 gives it no `light_angle`.
 
 **Layers of glass.** Each background shade in `colors.toml` is its own layer
-(plugin/glass.glsl, `CINEMA_GLASSES` and `CINEMA_FROSTS`). `background` and
+(plugin/glass.glsl, `cinemaGlassOf()` and `cinemaFrostOf()`). `background` and
 `lighter_background` are the film's `glass`. `dark_background`, where apps
 put sidebars (T3 Code's, Files'), is 35% of the way from it to opaque, and
 `darker_background`, the shell's menu and launcher, is 72% of the way. Both dark shades sit over a frost
@@ -189,9 +193,8 @@ not name is the background's layer.
 **The pane's surface.** A pane has a material of its own, in the window's
 own coordinates so it moves with it, laid on its ground pixels (the theme's
 background shades) and never on its ink, whether the pane is glass or
-opaque. `colors.toml`'s `material` picks a row (plugin/main.cpp,
-`MATERIALS`: paper, porcelain, metal, phosphor, smoked, crystal, lacquer;
-flat without one) and any key of the theme's own overrides it: `tooth` (or
+opaque. Its terms are the theme's settings (see "Materials"; flat without
+any): `tooth` (or
 `grain`), up to 7% of a pixel's light either way, in cells of `tooth_scale`
 px, drawn out across the light into streaks by `tooth_stretch` and toward a
 lattice of scanlines by `tooth_order`; `specular` (or `sheen`), up to 9%
@@ -200,10 +203,71 @@ toward white, from the key light, broad at `gloss` 0 and a tight streak at
 glint above 0 and a falloff below, full on the edge facing the key light and
 a quarter on the far edge; and `refract`, on glass
 only, the frost's red and blue read a texel or two apart outward from the
-pane's middle. A row sets no transmission: `glass` and `frost` stay the one
-authority. Each term runs before the hold below, so it never takes muted
-text under 4.5:1, and each is compiled in only when it is used; an opaque
-film with no surface keeps Hyprland's own shader.
+pane's middle (or `dispersion`); and `emission`, up to 5% of the accent added
+to the ground, a phosphor's glow. Each term runs before the hold below, so
+it never takes muted text under 4.5:1, and each runs only when it is above 0,
+a branch every pixel of a draw takes alike.
+
+**Materials.** A material is data: a file of `colors.toml`'s own flat
+`key = "value"` lines, any key a `colors.toml` takes (the surface terms above,
+`glass`, `frost`, `elevation`, `motion`, `density`, `line`, ...). A theme's
+settings are four layers, the later winning key by key:
+1. the engine's `materials/<name>.toml` (paper, porcelain, metal, phosphor,
+   smoked, crystal, lacquer, liquid-glass, frosted, etched);
+2. the user's `~/.config/omarchy/materials/<name>.toml`, a material of their
+   own or their change to a built-in one;
+3. the theme's own `material.toml`, on the material its `base` names;
+4. the theme's `colors.toml`, which always wins.
+
+`<name>` is `colors.toml`'s `material`, else `material.toml`'s `base`, and is
+read only as `[a-z0-9-]+`: a name that is a path reads no file. `grain`, `sheen`
+and `dispersion` are the older names of `tooth`, `specular` and `refract`. The
+plugin (plugin/materials.hpp), `film.lua` (materials.lua, installed beside it)
+and the tools (tools/materials.py: theme-build, preview, film, check-film)
+each resolve it, and `tools/check-materials` holds the three to one answer on
+every theme. So anyone can make a material, or a theme a new one, with no
+code.
+
+**Zero-hitch theme switch.** Every theme value the glass reads (the
+background shades, each palette's hold, the surface, the light, the accent,
+the glass) is in one std140 uniform block, `CinemaTheme`, which the plugin
+rewrites (a few hundred bytes, into a new buffer, only when it differs) at
+each frame's render stage. Hyprland's shaders are GLSL ES 3.00, which cannot
+name a block's binding, and use none, so every block of theirs reads binding
+0: it is the theme's, and the films' `Windows` block is at 1. A switch from
+one film to another compiles nothing of Hyprland's; the glass cross-fades to
+the new look over 280 ms, eased out, while the block holds both palettes, so
+a window its app has not yet redrawn in the new colours stays glass instead
+of turning to a solid slab, and each pixel is held for the muted text of the
+palette it is in: 4.5:1 at every frame of the fade. With animations off it
+switches at once. The frost's and the small world's programs are linked once
+a session too; only the film's own shader is compiled for a new film.
+`hyprctl cinema` says how many times the glass was loaded, and
+`tools/check-shader-reload` holds a switch to none.
+
+**The governor.** What the plugin draws on each monitor of its own accord is
+one of four states, the first rule that holds:
+1. **Off** where the world cannot be seen (no film, the session locked, the
+   monitor asleep, or a fullscreen window over it): no frame asked for.
+2. **Still** with animations off, or at the watchdog's last step.
+3. **Live** while the desktop is active: a scene changed within 250 ms (a drag,
+   a window's animation; 11.6 s for a film with a field), an impulse or voice
+   alive, or the glass cross-fading. Every frame.
+4. **Paced** while a world that moves of its own rests: 60 Hz on AC, 6 Hz on
+   battery (colors.toml's `rest_fps` over either), in whole vblanks; on battery
+   Still after 15 s.
+5. **Still** otherwise: no frame asked for.
+
+`hyprctl cinema` reports each monitor's state, and `tools/check-governor`
+holds Off, Still and Live on a real Hyprland. A watchdog times the backdrop's
+GPU work with timer queries it reads a few frames later, never waiting
+(`GL_EXT_disjoint_timer_query`). When the median of its last 15 frames takes
+more than 25% of the frame on AC (12% on battery) for 10 frames in a row, it
+steps the backdrop down: the world drawn small and stretched, then half the
+rate, then Still. 120 frames in a row under half the budget step it back up,
+twice as many after each step down, up to 16 times. Each step goes once to
+Hyprland's stderr, and a new film starts at the full step. So a heavy or
+hostile shader never wedges the desktop (`tools/check-watchdog`).
 
 The same step holds the glass to the palette, so a film draws its world at
 full strength behind it: where a pixel composited over Hyprland's frost
@@ -267,6 +331,8 @@ PKGBUILD       the engine as one Arch package in /usr/lib/omarchy-cinema,
 osd/           FilmOsd.qml (each film's dictation popup builds on it), the
                stock themes' voxtype-osd.toml template
 lenses/        the worlds a theme names with `lens`, installed with the plugin
+materials/     the materials a theme's settings rest on, installed with the
+               plugin beside materials.lua, film.lua's resolver
 themes/<slug>/ colors.toml, backdrop.frag or a lens, backgrounds/,
                voxtype-osd.toml and voxtype-osd-<slug>.qml, ...
 install        the developer's install: the engine into ~/.local/lib/omarchy-cinema

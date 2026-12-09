@@ -1,0 +1,10 @@
+# Frosted: sandblasted glass, a wide frost, fine grain and a soft lit edge.
+glass = "0.6"
+frost = "5"
+tooth = "0.1"
+specular = "0.2"
+gloss = "0.15"
+rim = "0.25"
+rim_width = "6"
+elevation = "shadow"
+motion = "glide"

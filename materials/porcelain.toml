@@ -1,0 +1,10 @@
+# Porcelain: an opaque glaze, a soft broad highlight and a rolled rim.
+glass = "1"
+tooth = "0.05"
+specular = "0.6"
+gloss = "0.55"
+rim = "0.5"
+rim_width = "12"
+elevation = "shadow"
+motion = "spring"
+density = "airy"

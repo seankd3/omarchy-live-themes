@@ -93,10 +93,11 @@ inline void readGlyphs(const std::string& path) {
     cairo_surface_destroy(image);
 }
 
-// The lenses installed beside this plugin (plugin/Makefile's install).
-inline std::string lensesDir() {
+// The engine's directory: this plugin's, with the lenses and materials
+// installed beside it (plugin/Makefile's install).
+inline std::string engineDir() {
     Dl_info info{};
-    return dladdr(reinterpret_cast<void*>(&lensesDir), &info) && info.dli_fname ? (std::filesystem::path(info.dli_fname).parent_path() / "lenses").string() : "";
+    return dladdr(reinterpret_cast<void*>(&engineDir), &info) && info.dli_fname ? std::filesystem::path(info.dli_fname).parent_path().string() : "";
 }
 
 // A theme's shaders for a wallpaper with none of its own, in the order they
@@ -113,9 +114,9 @@ inline std::vector<std::string> filmShaders(const std::string& dir, const std::s
         return {};
     std::vector<std::string> films;
     if (named)
-        films.push_back(lensesDir() + "/" + lens + ".frag");
+        films.push_back(engineDir() + "/lenses/" + lens + ".frag");
     films.push_back(dir + "/backdrop.frag");
-    films.push_back(lensesDir() + "/still.frag");
+    films.push_back(engineDir() + "/lenses/still.frag");
     return films;
 }
 
@@ -264,57 +265,45 @@ inline void readWallpaper() {
 
 inline void readTheme() {
     const auto              dir = themeDir();
-    static const std::regex PALETTE(R"re(^\s*([a-z_]+)\s*=\s*"#([0-9a-fA-F]{6})")re");
-    static const std::regex SETTING(R"re(^\s*([a-z_]+)\s*=\s*"\s*([^"\s]*)\s*")re");
-    std::istringstream      colors(readFile(dir + "/colors.toml"));
-    g->shades = {};
-    g->glass  = 0.85F;
-    g->reach  = INFINITY;
+    static const std::regex HEX("#([0-9a-fA-F]{6})");
+    const auto [settings, named] = settingsOf(dir, engineDir() + "/materials");
+    g->shades   = {};
+    g->accent   = {1, 1, 1};
+    g->muted    = {1, 1, 1};
+    g->glass    = 0.85F;
+    g->reach    = INFINITY;
+    g->material = {};
     g->restRateOverride.reset();
-    // The material's row, then the theme's own keys over it, in either order.
-    std::string_view                                 material = "flat";
-    std::string                                      lens;
-    bool                                             named = false;
-    std::vector<std::pair<const SMaterialKey*, float>> own;
-    for (std::string line; std::getline(colors, line);) {
+    std::string lens;
+    for (const auto& [key, value] : settings) {
         std::smatch match;
-        if (std::regex_search(line, match, SETTING)) {
-            const auto key = match[1].str();
-            const auto surface = std::ranges::find(MATERIAL_KEYS, key, &SMaterialKey::key);
-            if (key == "glass")
-                g->glass = glassOf(match[2]);
-            else if (key == "lens")
-                lens = match[2];
-            else if (key == "material") {
-                named = true;
-                if (const auto row = std::ranges::find(MATERIALS, match[2].str(), &std::pair<std::string_view, SMaterial>::first); row != MATERIALS.end())
-                    material = row->first;
-            } else if (surface != MATERIAL_KEYS.end()) {
-                if (const auto value = numberOf(match[2]))
-                    own.emplace_back(&*surface, std::clamp(*value, surface->low, surface->high));
-            } else if (key == "rest_fps") {
-                if (const float fps = amountOf(match[2], -1.F); fps >= 0.F)
-                    g->restRateOverride = double(fps);
-            } else if (key == "reach")
-                g->reach = amountOf(match[2], INFINITY);
+        if (const auto surface = std::ranges::find(MATERIAL_KEYS, key, &SMaterialKey::key); surface != MATERIAL_KEYS.end()) {
+            if (const auto number = numberOf(value))
+                g->material.*(surface->field) = std::clamp(*number, surface->low, surface->high);
+        } else if (key == "glass")
+            g->glass = glassOf(value);
+        else if (key == "lens")
+            lens = value;
+        else if (key == "rest_fps") {
+            if (const float fps = amountOf(value, -1.F); fps >= 0.F)
+                g->restRateOverride = double(fps);
+        } else if (key == "reach")
+            g->reach = amountOf(value, INFINITY);
+        else if (std::regex_match(value, match, HEX)) {
+            const auto color = hexColor(match[1]);
+            if (key == "accent")
+                g->accent = color;
+            else if (key == "muted")
+                g->muted = color;
+            if (const auto shade = std::ranges::find(SHADES, key); shade != SHADES.end())
+                g->shades[shade - SHADES.begin()] = color;
         }
-        if (!std::regex_search(line, match, PALETTE))
-            continue;
-        const auto name  = match[1].str();
-        const auto value = hexColor(match[2]);
-        if (name == "accent")
-            g->accent = value;
-        else if (name == "muted")
-            g->muted = value;
-        if (const auto shade = std::ranges::find(SHADES, name); shade != SHADES.end())
-            g->shades[shade - SHADES.begin()] = value;
     }
-    g->material = std::ranges::find(MATERIALS, material, &std::pair<std::string_view, SMaterial>::first)->second;
-    for (const auto& [key, value] : own)
-        g->material.*(key->field) = value;
 
     std::error_code error;
     g->films = filmShaders(dir, lens, named);
+    if (g->shades[0])
+        lookAt(lookOf());
     loadShader(dir, resolveShaderPath(g->films, std::filesystem::canonical(stateDir() + "/current/background", error).string()), true);
 
     readGlyphs(dir + "/glyphs.png");

@@ -1,0 +1,12 @@
+# Metal: brushed across the light, a hard chamfer that glints.
+glass = "0.9"
+frost = "1"
+tooth = "0.35"
+tooth_stretch = "0.9"
+specular = "0.15"
+gloss = "0.2"
+rim = "0.7"
+rim_width = "1"
+elevation = "flat"
+motion = "snap"
+density = "tight"

@@ -44,7 +44,7 @@ glass = "0.84"
 frost = "2"
 grain = "0.5"
 # Drafting paper: a fibre tooth three pixels across and a soft falloff
-# at each sheet's edge (plugin/main.cpp, MATERIALS).
+# at each sheet's edge (materials/paper.toml).
 material = "paper"
 
 # Shadows, dimension lines and the centre line in a gap reach 64 px.
