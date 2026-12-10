@@ -380,9 +380,10 @@ function lightAngle() { return term("light_angle"); }
 
 // The CinemaTheme block as main.cpp's themeBlock() fills it at rest: one
 // palette (both halves alike), its hold, the surface, the key light, the
-// accent and glass, and whether the frost is read bilinear.
+// accent and glass, whether the frost is read bilinear, and the focused
+// pane's box as Hyprland's topLeft and fullSize give it (everywhere with none).
 function uploadTheme(bilinear) {
-  const block = new Float32Array(60);
+  const block = new Float32Array(68);
   const pal = palette();
   const shades = Scene.shades(pal);
   shades.forEach((c, i) => { block.set(c, 4 * i); block.set(c, 4 * (i + 4)); });
@@ -394,7 +395,9 @@ function uploadTheme(bilinear) {
   const a = lightAngle() * Math.PI / 180;
   block.set([Math.cos(a), -Math.sin(a), term("refract"), term("emission")], 48);
   block.set([...(pal.accent || [1, 1, 1]), clamp(num(state.settings, "glass", 0.85), 0, 1)], 52);
-  block.set([1, bilinear ? 1 : 0, 0, 0], 56);
+  block.set([1, bilinear ? 1 : 0, 1, 0], 56);
+  const focused = byId(focusedId), lit = focused ? onScreen(paneBox(focused)) : [-1e6, -1e6, 2e6, 2e6];
+  block.set([...lit, ...lit], 60);
   gl.bindBuffer(gl.UNIFORM_BUFFER, themeUbo);
   gl.bufferData(gl.UNIFORM_BUFFER, block, gl.DYNAMIC_DRAW);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, THEME_BINDING, themeUbo);
@@ -776,12 +779,17 @@ const drawQuad = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
 // A pane of the plugin's glass over the frost: `box` in logical px, its
 // rounding as Hyprland clips it, at the theme's rounding_power.
+const onScreen = box => [box[0] * scale, (size[1] - box[1] - box[3]) * scale, box[2] * scale, box[3] * scale];
+function paneBox(w) {
+  const r = w.rect, k = w.closed ? 1 - 0.1 * (1 - w.alpha) : 0.85 + 0.15 * Math.min(1, w.alpha);
+  return [r[0] + r[2] * (1 - k) / 2, r[1] + r[3] * (1 - k) / 2, r[2] * k, r[3] * k];
+}
 function glassBox(tex, box, alpha, rounding) {
   const prog = opaque(state.settings) ? glassProg.solid : glassProg.glass;
+  const [x, y, w, h] = onScreen(box);
   gl.useProgram(prog.p);
   setUniforms(prog, {
-    resolution: size, area: box, alpha, tex: 0, blurredBG: 1,
-    topLeft: [box[0] * scale, (size[1] - box[1] - box[3]) * scale], fullSize: [box[2] * scale, box[3] * scale],
+    resolution: size, area: box, alpha, tex: 0, blurredBG: 1, topLeft: [x, y], fullSize: [w, h],
     radius: Math.min(rounding, box[2] / 2, box[3] / 2) * scale, roundingPower: roundingPower(),
   });
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -847,8 +855,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
   const rounding = radius(), width = border();
   const key = look(), ink = inks(k => setting(k));
   order.map(byId).forEach((w, i) => {
-    const r = w.rect, k = w.closed ? 1 - 0.1 * (1 - w.alpha) : 0.85 + 0.15 * Math.min(1, w.alpha);
-    const box = [r[0] + r[2] * (1 - k) / 2, r[1] + r[3] * (1 - k) / 2, r[2] * k, r[3] * k];
+    const r = w.rect, box = paneBox(w);
     const lit = w.id === focusedId;
     shadowOf(box, lit, w.alpha);
     glassBox(appTex(w, ink, key), box, 0.999 * w.alpha, rounding);

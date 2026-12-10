@@ -78,6 +78,10 @@ namespace {
     using enum Desktop::View::IGeometric::eGeometricValueType;
 
     constexpr double FOCUS_EASE  = 0.32; // seconds
+    // The glass settles onto a newly focused window over this long; with
+    // nothing focused, the focused box is everywhere, so every pane is.
+    constexpr double               FOCUS_GLASS = 0.16; // seconds
+    constexpr std::array<float, 4> EVERYWHERE{-1e6F, -1e6F, 2e6F, 2e6F};
     // A window's velocity eases over this long, so one late frame does not
     // spike it.
     constexpr double VELOCITY_EASE = 0.08; // seconds
@@ -142,7 +146,9 @@ namespace {
     // palette's hold; tooth, tooth_scale, tooth_stretch, tooth_order;
     // specular, gloss, rim, rim_width; the key light's direction, refract,
     // emission; the accent and glass; and how many palettes the glass
-    // matches and whether the frost is read bilinear. Hyprland's shaders are
+    // matches, whether the frost is read bilinear and how far the focus has
+    // moved to the focused window's surface box from the one before it
+    // (physical px, as Hyprland's topLeft and fullSize). Hyprland's shaders are
     // GLSL ES 3.00, which cannot name a block's binding, and bind none, so
     // every block of theirs reads binding 0: it is the theme's alone, and the
     // films' Windows block is at 1.
@@ -150,9 +156,10 @@ namespace {
         std::array<std::array<float, 4>, 8> shades{};
         std::array<std::array<float, 4>, 2> holds{};
         std::array<float, 4>                tooth{}, shine{}, key{}, ink{}, modes{};
+        std::array<std::array<float, 4>, 2> focus{};
         bool                                operator==(const SThemeBlock&) const = default;
     };
-    static_assert(sizeof(SThemeBlock) == 15 * 16);
+    static_assert(sizeof(SThemeBlock) == 17 * 16);
     constexpr GLuint THEME_BINDING = 0, WINDOWS_BINDING = 1;
     constexpr double CROSS_FADE    = 0.28; // seconds
     // The most windows a monitor's scene holds: the contract's Windows block
@@ -278,6 +285,10 @@ void main() {
         int                  focusedIndex = -1;
         Rect                 focus{};
         float                focusAlpha = 0; // how present the focus is (contract.glsl)
+        // The glass's focus (SThemeBlock): the focused surface's box, the one
+        // before it, and how far it has moved from that one.
+        std::array<std::array<float, 4>, 2> glassFocus{EVERYWHERE, EVERYWHERE};
+        float                               glassFocusAmount = 1;
         Rect                 reserved{};     // room the bar and other panels keep: top, right, bottom, left
         float                roundingPower = 2; // the windows' corner curve (decoration:rounding_power)
         std::array<float, 2> parallax{};     // workspace slide offset in logical px
@@ -348,6 +359,8 @@ void main() {
         Rect                                  focusFrom{};
         float                                 alphaFrom = 0;
         Clock::time_point focusMoved;
+        uint64_t                              glassSource = 0;
+        Clock::time_point                     glassMoved;
         bool                                  seen = false;
         // Whether the world changed since its coarse world was drawn here.
         bool                                  stale = true;
@@ -1028,6 +1041,7 @@ void main() {
         scene.focusedIndex = -1;
         const auto focused = Desktop::focusState()->window();
         PHLWINDOW  focusedHere;
+        auto       glassFocus = EVERYWHERE;
         // Each shape's place in the order Hyprland draws it, lowest first
         // (Hyprland 0.57.0 src/render/Renderer.cpp:354-575, 1294-1330): the
         // normal workspace, then each special one in workspace-list order,
@@ -1081,8 +1095,11 @@ void main() {
             }
             const auto [position, size] = drawnBox(w, drawn, monitor);
             if (w == focused) {
-                scene.focusedIndex = scene.shapes.size();
-                focusedHere        = w;
+                scene.focusedIndex   = scene.shapes.size();
+                focusedHere          = w;
+                const auto [at, box] = surfaceBox(w, drawn, monitor);
+                const auto onScreen  = CBox{at, box}.scale(monitor->m_scale).round();
+                glassFocus           = {float(onScreen.x), float(onScreen.y), float(onScreen.w), float(onScreen.h)};
             }
             auto& motion = g->motion[w->metadata().stableID()];
             if (stepMotion(motion, position + monitor->m_position, size, w == focused, now))
@@ -1155,6 +1172,14 @@ void main() {
         for (size_t i = 0; i < 4; i++)
             scene.focus[i] = state.focusFrom[i] + (target[i] - state.focusFrom[i]) * k;
         scene.focusAlpha = scene.focusedIndex >= 0 ? scene.shapes[scene.focusedIndex].alpha : state.alphaFrom * (1.F - k);
+        if (const uint64_t lit = focusedHere ? focusedHere->metadata().stableID() : 0; lit != state.glassSource) {
+            scene.glassFocus[1] = state.drawn.glassFocus[0];
+            state.glassSource   = lit;
+            state.glassMoved    = now;
+        }
+        static auto ANIMATIONS = CConfigValue<Config::INTEGER>("animations:enabled");
+        scene.glassFocus[0]    = glassFocus;
+        scene.glassFocusAmount = *ANIMATIONS ? easeOut(std::min(1.F, float(seconds(now - state.glassMoved) / FOCUS_GLASS))) : 1.F;
         const auto& area = monitor->m_reservedArea;
         scene.reserved   = {float(area.top()), float(area.right()), float(area.bottom()), float(area.left())};
         static auto ROUNDING_POWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
@@ -1428,7 +1453,7 @@ void main() {
 
     // The CinemaTheme block for `now`, landing the cross-fade once it is
     // over.
-    SThemeBlock themeBlock(Clock::time_point now) {
+    SThemeBlock themeBlock(Clock::time_point now, const SScene& scene) {
         const float t = faded(now);
         if (t >= 1.F)
             g->fadeStart = {};
@@ -1441,7 +1466,8 @@ void main() {
                           .shine = {m.specular, m.gloss, m.rim, m.rimWidth},
                           .key   = {std::cos(light), -std::sin(light), m.refract, m.emission},
                           .ink   = {shown.accent[0], shown.accent[1], shown.accent[2], shown.glass},
-                          .modes = {t < 1.F ? 2.F : 1.F, frostLevel() >= 2 ? 1.F : 0.F, 0.F, 0.F}};
+                          .modes = {t < 1.F ? 2.F : 1.F, frostLevel() >= 2 ? 1.F : 0.F, scene.glassFocusAmount, 0.F},
+                          .focus = scene.glassFocus};
         for (size_t i = 0; i < 4; i++) {
             block.shades[i]     = four(g->look.shades[i]);
             block.shades[i + 4] = four(g->lookFrom.shades[i]);
@@ -1449,13 +1475,13 @@ void main() {
         return block;
     }
 
-    // The block filled for `now` and bound at THEME_BINDING, with the
+    // The block filled for `now` and `scene`'s focus and bound at THEME_BINDING, with the
     // render context current: a few hundred bytes, written only when they
     // differ from what GL holds (at rest, never), into a new buffer, not one
     // the last frame's draws may still read.
-    void uploadTheme(Clock::time_point now) {
+    void uploadTheme(Clock::time_point now, const SScene& scene = {}) {
         const bool landing = g->fadeStart != Clock::time_point{} && faded(now) >= 1.F;
-        const auto block   = themeBlock(now);
+        const auto block   = themeBlock(now, scene);
         if (landing)
             for (const auto& monitor : State::monitorState()->monitors())
                 redraw(monitor);
@@ -2385,7 +2411,7 @@ void main() {
         // The theme the glass reads in every window drawn after this, a
         // capture's or a snapshot's too.
         if (glassAttached())
-            uploadTheme(Clock::now());
+            uploadTheme(Clock::now(), g->monitors[event.monitor->m_id].pending);
         // A theme that is no film (or one that does not compile) gives the
         // glass back to Hyprland here, on its first frame (program()).
         auto& ctx = event.context->get();

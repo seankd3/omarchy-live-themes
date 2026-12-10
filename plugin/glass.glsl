@@ -31,7 +31,8 @@ layout(std140) uniform CinemaTheme {
     vec4 shine;     // specular, gloss, rim, rim_width
     vec4 key;       // the key light's direction (xy), refract, emission
     vec4 ink;       // accent (rgb), glass
-    vec4 modes;     // palettes matched (1 or 2), the frost read bilinear (1)
+    vec4 modes;     // palettes matched (1 or 2), the frost read bilinear (1), focus moved
+    vec4 focus[2];  // the focused surface's box and the one before it (topLeft, fullSize)
 } cinemaTheme;
 #define CINEMA_PALETTES      int(cinemaTheme.modes.x)
 #define CINEMA_BILINEAR      (cinemaTheme.modes.y > 0.5)
@@ -181,6 +182,33 @@ float cinemaInside() {
     return min(min(p.x, p.y), min(size.x - p.x, size.y - p.y));
 #endif
 }
+// How focused the pane is, 0 to 1: its surface inside the focused window's
+// box, easing from the box before it. A surface Hyprland does not round (a
+// popup, a layer, a fullscreen window) is always focused, and so is every
+// pane while nothing is (main.cpp, EVERYWHERE).
+float cinemaFocusOn(vec4 box) {
+#if USE_ROUNDING
+    return float(all(greaterThan(topLeft, box.xy - 2.0)) && all(lessThan(topLeft + fullSize, box.xy + box.zw + 2.0)));
+#else
+    return 1.0;
+#endif
+}
+float cinemaFocus() {
+    float moved = cinemaTheme.modes.z;
+    return max(cinemaFocusOn(cinemaTheme.focus[0]) * moved, cinemaFocusOn(cinemaTheme.focus[1]) * (1.0 - moved));
+}
+// The pane's outward normal at a pixel, in cinemaInside()'s space: across a
+// corner, the squircle's own gradient at Hyprland's rounding power.
+vec2 cinemaOutward() {
+#if USE_ROUNDING
+    vec2 half_ = fullSize * 0.5, p = gl_FragCoord.xy - topLeft - half_;
+    vec2 d = abs(p) - half_, q = max(d + radius, 0.0);
+#else
+    vec2 half_ = vec2(textureSize(tex, 0)) * 0.5, p = (v_texcoord - 0.5) * half_ * 2.0;
+    vec2 d = abs(p) - half_, q = vec2(0.0);
+#endif
+    return sign(p) * (q.x > 0.0 && q.y > 0.0 ? normalize(pow(q, vec2(max(roundingPower - 1.0, 0.01)))) : d.x > d.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+}
 // How much the pane's edge nearest a pixel faces the key light, 0 to 1: its
 // outward normal (rounded over a corner wider than the rim, so it turns
 // smoothly) against CINEMA_LIGHT, in the buffer's coordinates as the
@@ -202,6 +230,8 @@ float cinemaPale(vec4 c) {
 const vec3 CINEMA_SHADE_TINT = vec3(1.0, 0.94, 0.8);
 // `c` premultiplied, a ground pixel as composited.
 vec4 cinemaSurface(vec4 c) {
+    // An unfocused pane's light is softer, so the eye lands on the focused one.
+    float shine = CINEMA_SPECULAR > 0.0 || CINEMA_RIM != 0.0 ? mix(0.35, 1.0, cinemaFocus()) : 1.0;
     if (CINEMA_TOOTH > 0.0)
         c.rgb *= 1.0 + cinemaTooth(v_texcoord * vec2(textureSize(tex, 0))) * CINEMA_TOOTH * 0.14;
     float pale = CINEMA_SPECULAR > 0.0 || CINEMA_RIM != 0.0 ? cinemaPale(c) : 0.0;
@@ -211,7 +241,7 @@ vec4 cinemaSurface(vec4 c) {
         // gloss 1. On a pale ground the glaze falls away into shade from the
         // middle to the side turned from it.
         float toward = dot(v_texcoord - 0.5, CINEMA_LIGHT);
-        c.rgb       += (c.a - c.rgb) * pow(clamp(0.5 + toward, 0.0, 1.0), mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.09;
+        c.rgb       += (c.a - c.rgb) * pow(clamp(0.5 + toward, 0.0, 1.0), mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * shine * 0.09;
         c.rgb       *= 1.0 - CINEMA_SHADE_TINT * (pale * pow(clamp(-2.0 * toward, 0.0, 1.0), mix(1.0, 3.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.08);
     }
     if (CINEMA_RIM != 0.0) {
@@ -222,7 +252,7 @@ vec4 cinemaSurface(vec4 c) {
         // face, a shade either way.
         float edge = 1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside());
         float lit  = cinemaFacing();
-        float band = edge * CINEMA_RIM * 0.06 * mix(0.25, 1.0, lit);
+        float band = edge * CINEMA_RIM * shine * 0.06 * mix(0.25, 1.0, lit);
         c.rgb      = band > 0.0 ? c.rgb + (c.a - c.rgb) * band : c.rgb * (1.0 + band);
         c.rgb     *= 1.0 - CINEMA_SHADE_TINT * (pale * edge * abs(CINEMA_RIM) * 0.12 * smoothstep(0.5, 0.1, lit));
     }
@@ -288,17 +318,26 @@ vec4 cinemaHold(vec4 pix, vec2 uv, float k, int own) {
     }
     bool  shade = own >= 0;
     int   level = shade ? cinemaFrostOf(own & 3) : CINEMA_FROST_LEVEL;
-    vec4  c     = pix + cinemaFrost(uv, level) * k;
+    vec4  frost = cinemaFrost(uv, level);
+    vec4  c     = pix + frost * k;
     c          += vec4(vec3(cinemaDither() * min(k * 255.0 - 1.0, 1.0)), 0.0);
 #ifdef CINEMA_THEME_UBO
-    if (CINEMA_REFRACT > 0.0) {
-        // Light bends apart at the pane's curved edge: the frost's red and
-        // blue read a texel or two apart, outward from the pane's middle, so
-        // a bright seam behind the glass splits into a fine fringe and flat
-        // frost stays.
-        vec2 bend  = (v_texcoord - 0.5) * CINEMA_REFRACT * 3.0 / vec2(max(textureSize(blurredBG, 0) >> level, ivec2(1)));
-        vec3 split = textureLod(blurredBG, uv + bend, float(level)).rgb - textureLod(blurredBG, uv - bend, float(level)).rgb;
-        c.rgb      = max(c.rgb + vec3(split.r, 0.0, -split.b) * 0.5 * k, 0.0);
+    float bulb = max(CINEMA_RIM_WIDTH * 4.0, 24.0), inside = CINEMA_REFRACT > 0.0 ? cinemaInside() : bulb;
+    if (inside < bulb) {
+        // The pane's edge is a curved lens: across its bevel the frost is
+        // read from further out along the squircle's normal, red a little
+        // further than blue, so the world behind bends in over the rim and a
+        // bright seam splits into a fine fringe; a caustic gathers inside
+        // the curve on the side facing the key light. Flat frost stays.
+        float progress = clamp(inside / bulb, 0.0, 1.0);
+        float lens     = smoothstep(0.0, 0.08, progress) * (1.0 - smoothstep(0.16, 1.0, progress));
+        vec2  texel    = 1.0 / vec2(textureSize(blurredBG, 0));
+        vec2  bend     = cinemaOutward() * lens * CINEMA_REFRACT * bulb * 0.5 * texel;
+        vec2  lo = 0.5 * texel, hi = 1.0 - lo;
+        vec3  bent     = vec3(textureLod(blurredBG, clamp(uv + bend * 1.15, lo, hi), float(level)).r, textureLod(blurredBG, clamp(uv + bend, lo, hi), float(level)).g,
+                              textureLod(blurredBG, clamp(uv + bend * 0.85, lo, hi), float(level)).b);
+        c.rgb          = max(c.rgb + (bent - frost.rgb) * lens * k, 0.0);
+        c.rgb         += (c.a - c.rgb) * lens * CINEMA_REFRACT * cinemaFacing() * 0.05 * k;
     }
     if (shade && cinemaSurfaced()) c = cinemaSurface(c);
 #endif
@@ -336,7 +375,13 @@ vec4 cinemaGlass(vec4 c, out int layer) {
     if (off > CINEMA_SHADE_EDGE)
         return vec4(rgb * c.a, c.a);
     float background = (1.0 - smoothstep(0.5 / 255.0, CINEMA_SHADE_EDGE, off)) * smoothstep(0.1, 0.2, c.a);
-    float a          = mix(c.a, cinemaGlassOf(own & 3), background);
+#ifdef CINEMA_THEME_UBO
+    // An unfocused pane settles a little toward its shade drawn solid.
+    float glass      = min(cinemaGlassOf(own & 3) + 0.08 * (1.0 - cinemaFocus()), 1.0);
+#else
+    float glass      = cinemaGlassOf(own & 3);
+#endif
+    float a          = mix(c.a, glass, background);
     return vec4(rgb * a, a);
 }
 vec4 cinemaGlass(vec4 c) {
