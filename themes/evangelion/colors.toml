@@ -60,3 +60,7 @@ label_weight = "700"
 alert = "red"
 motion = "step"
 density = "tight"
+
+# The material (materials/phosphor.toml): NERV's displays; lit from above, a little left.
+material = "phosphor"
+light_angle = "110"

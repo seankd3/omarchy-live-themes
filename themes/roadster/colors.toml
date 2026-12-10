@@ -61,3 +61,7 @@ label_tracking = "0.14"
 label_weight = "600"
 alert = "accent"
 motion = "snap"
+
+# The material (materials/etched.toml): a cockpit's HUD glass; shadows fall straight down.
+material = "etched"
+light_angle = "90"

@@ -61,3 +61,6 @@ label_weight = "400"
 alert = "orange"
 motion = "glide"
 density = "airy"
+
+# The material (materials/liquid-glass.toml): flint glass that splits the light at its rim.
+material = "liquid-glass"

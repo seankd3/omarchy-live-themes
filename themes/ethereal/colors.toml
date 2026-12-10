@@ -65,3 +65,6 @@ motion = "glide"
 material = "crystal"
 sheen = "0.45"
 density = "airy"
+
+# The key light, degrees counterclockwise from the right: overhead, as the backdrop's shadows fall.
+light_angle = "90"

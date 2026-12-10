@@ -63,3 +63,6 @@ label_weight = "400"
 alert = "red"
 motion = "snap"
 density = "tight"
+
+# The key light, degrees counterclockwise from the right: the desk lamp, up and left.
+light_angle = "118"

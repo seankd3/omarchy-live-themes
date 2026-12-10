@@ -60,3 +60,7 @@ label_tracking = "0.01"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+
+# The material (materials/lacquer.toml): an espresso's glossy coat; the cafe lamp hangs above and right.
+material = "lacquer"
+light_angle = "79"

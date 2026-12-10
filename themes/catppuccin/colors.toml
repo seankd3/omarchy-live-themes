@@ -63,3 +63,7 @@ label_weight = "600"
 alert = "red"
 motion = "spring"
 density = "airy"
+
+# The material (materials/frosted.toml): velvet glass; the backdrop's shadows fall straight down.
+material = "frosted"
+light_angle = "90"

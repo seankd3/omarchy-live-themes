@@ -67,6 +67,6 @@ alert = "accent"
 motion = "snap"
 density = "tight"
 
-# The key light, degrees counterclockwise from the right: a high key, just left of overhead.
+# The key light, degrees counterclockwise from the right: the soft-box, up and to the left.
 # Window shadows, sheen and rim all fall from it.
-light_angle = "110"
+light_angle = "126"

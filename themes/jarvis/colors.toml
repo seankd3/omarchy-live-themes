@@ -59,3 +59,7 @@ label_tracking = "0.08"
 label_weight = "400"
 alert = "yellow"
 motion = "snap"
+
+# The material (materials/crystal.toml): hologram glass; the arc reactor lights it from below.
+material = "crystal"
+light_angle = "270"

@@ -63,3 +63,7 @@ label_weight = "500"
 alert = "foreground"
 motion = "glide"
 density = "airy"
+
+# The material (materials/porcelain.toml): gallery porcelain; the skylight is up and left.
+material = "porcelain"
+light_angle = "108"

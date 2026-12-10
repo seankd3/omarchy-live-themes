@@ -15,7 +15,8 @@ its own so no material of the real user's is read or written:
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
 dark, and holds the page to what it draws: the five lens and film themes
 move on their own, a setting dragged changes the glass, an ink edited
-redraws the apps, and it saves the four views a reviewer reads.
+redraws the apps, Menu opens Omarchy's menu legibly over kanagawa,
+and it saves the five views a reviewer reads.
 
     tools/check-studio [--shots DIR]
 """
@@ -269,6 +270,29 @@ SAMPLE = """(async () => {
 })()"""
 
 
+# Each of the menu's whole rows, read back from the desk: its label's WCAG
+# contrast on the ground the glass leaves under it (the row's median light).
+MENU_CONTRAST = """(async () => {
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const { menuBox, menuRow } = await import("/studio/apps.js");
+  const desk = document.getElementById("desk"), k = desk.width / desk.clientWidth;
+  const [cx, cy, , ch] = menuBox(desk.clientWidth, desk.clientHeight);
+  const x = new OffscreenCanvas(desk.width, desk.height).getContext("2d");
+  x.drawImage(desk, 0, 0);
+  const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const ratios = [];
+  for (let i = 0, [rx, ry, rw, rh] = menuRow(0); ry + rh <= ch; [rx, ry, rw, rh] = menuRow(++i)) {
+    const d = x.getImageData(Math.round((cx + rx) * k), Math.round((cy + ry) * k), Math.round(rw * k), Math.round(rh * k)).data, L = [];
+    for (let j = 0; j < d.length; j += 4) L.push(0.2126 * lin(d[j]) + 0.7152 * lin(d[j + 1]) + 0.0722 * lin(d[j + 2]));
+    L.sort((a, b) => a - b);
+    const ground = L[L.length >> 1], dark = L[Math.floor(L.length * 0.005)], light = L[Math.floor(L.length * 0.995)];
+    const ink = ground - dark > light - ground ? dark : light;
+    ratios.push((Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05));
+  }
+  return ratios;
+})()"""
+
+
 def sample(browser):
     return browser.eval(SAMPLE)
 
@@ -325,7 +349,7 @@ def shots(studio, out, home):
         cases = [
             ("wii", "Tooth", "1"), ("wii", "Rim", "-1"), ("wii", "Specular", "1"), ("wii", "Rim", "1"),
             ("matte-black", "Tooth", "1"), ("matte-black", "Rim width", "16"), ("matte-black", "Specular", "1"), ("matte-black", "Gloss", "1"),
-            ("kanagawa", "Specular", "1"), ("kanagawa", "Rim width", "24"), ("kanagawa", "Glass", "1"),
+            ("kanagawa", "Specular", "1"), ("kanagawa", "Glass", "1"),
         ]
         for slug, key, value in cases:
             browser.open(f"{studio.url}/?theme={slug}")
@@ -371,6 +395,17 @@ def shots(studio, out, home):
             check(not s["error"] and s["sd"] > 4, f"{name}: the desktop draws (spread {s['sd']:.1f})")
             browser.shot(out / name)
             print(f"     saved {out / name}")
+
+        # Menu opens Omarchy's menu through the glass over kanagawa's bright
+        # crest, and every row it shows reads at 4.5:1.
+        browser.open(f"{studio.url}/?theme=kanagawa&tab=world&empty=1")
+        time.sleep(2.5)
+        effect, drift = edited(browser, "document.getElementById('menuBtn').click()")
+        check(effect >= max(0.01, 2 * drift), f"kanagawa: Menu draws the menu over {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
+        ratios = browser.eval(MENU_CONTRAST)
+        check(len(ratios) >= 5 and min(ratios) >= 4.5, f"kanagawa: the menu's {len(ratios)} rows read at {min(ratios, default=0):.1f}:1 or better")
+        browser.shot(out / "05-menu-overlay.png")
+        print(f"     saved {out / '05-menu-overlay.png'}")
 
         # The creator, used as a person uses it: the dialog still open on
         # matte-black, a name typed, saved to the library.

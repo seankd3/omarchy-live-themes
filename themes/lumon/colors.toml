@@ -63,3 +63,7 @@ label_tracking = "0.1"
 label_weight = "500"
 alert = "cyan"
 motion = "step"
+
+# The material (materials/phosphor.toml): the MDR terminal's CRT; the fluorescent panels are overhead.
+material = "phosphor"
+light_angle = "90"
