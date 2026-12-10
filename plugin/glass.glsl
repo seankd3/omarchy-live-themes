@@ -142,7 +142,8 @@ vec4 cinemaLimit(vec4 c, vec3 safe, vec3 hold) {
 // alone: the material's terms, each run only when it is above 0. It is laid
 // on ground pixels alone, the theme's background shades, never on ink, so
 // text and controls keep their exact levels, and each term is bounded (tooth
-// 7%, specular 9%, rim 6%, emission 5%) and comes before cinemaLimit().
+// 7%, specular 9% toward white or 8% into shade, rim 6% or 12% into shade,
+// emission 5%) and comes before cinemaLimit().
 #ifdef CINEMA_THEME_UBO
 bool cinemaSurfaced() {
     return CINEMA_TOOTH > 0.0 || CINEMA_SPECULAR > 0.0 || CINEMA_RIM != 0.0 || CINEMA_EMISSION > 0.0;
@@ -190,23 +191,40 @@ float cinemaFacing() {
     vec2 n = q.x > 0.0 && q.y > 0.0 ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     return 0.5 + 0.5 * dot(n * sign(p), CINEMA_LIGHT);
 }
+// How pale a ground is, 0 on a dark theme to 1 on a light one. A lift
+// toward white is under a level on a ground within a few percent of it
+// (wii's #f4f5f7), so there the light reads by its other half: the shade on
+// the side turned from it, cooler than the light, as a shade under an open
+// sky is.
+float cinemaPale(vec4 c) {
+    return smoothstep(0.25, 0.6, cinemaLuminance(c.rgb / max(c.a, 1e-4)));
+}
+const vec3 CINEMA_SHADE_TINT = vec3(1.0, 0.94, 0.8);
 // `c` premultiplied, a ground pixel as composited.
 vec4 cinemaSurface(vec4 c) {
     if (CINEMA_TOOTH > 0.0)
         c.rgb *= 1.0 + cinemaTooth(v_texcoord * vec2(textureSize(tex, 0))) * CINEMA_TOOTH * 0.14;
+    float pale = CINEMA_SPECULAR > 0.0 || CINEMA_RIM != 0.0 ? cinemaPale(c) : 0.0;
     if (CINEMA_SPECULAR > 0.0) {
         // The key light reflected across the pane, brightest at the side
         // facing it: a broad softbox at gloss 0, a tight clearcoat streak at
-        // gloss 1.
-        float facing = clamp(0.5 + dot(v_texcoord - 0.5, CINEMA_LIGHT), 0.0, 1.0);
-        c.rgb       += (c.a - c.rgb) * pow(facing, mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.09;
+        // gloss 1. On a pale ground the glaze falls away into shade from the
+        // middle to the side turned from it.
+        float toward = dot(v_texcoord - 0.5, CINEMA_LIGHT);
+        c.rgb       += (c.a - c.rgb) * pow(clamp(0.5 + toward, 0.0, 1.0), mix(2.0, 40.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.09;
+        c.rgb       *= 1.0 - CINEMA_SHADE_TINT * (pale * pow(clamp(-2.0 * toward, 0.0, 1.0), mix(1.0, 3.0, CINEMA_GLOSS)) * CINEMA_SPECULAR * 0.08);
     }
     if (CINEMA_RIM != 0.0) {
         // The pane's edge over rim_width px: a chamfer's glint toward white
         // above 0, a varnish's falloff into shadow below, full on the side
-        // facing the key light and a quarter on the far side.
-        float band = (1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside())) * CINEMA_RIM * 0.06 * mix(0.25, 1.0, cinemaFacing());
+        // facing the key light and a quarter on the far side. On a pale
+        // ground the edges turned from the light take the bevel's other
+        // face, a shade either way.
+        float edge = 1.0 - smoothstep(0.0, CINEMA_RIM_WIDTH, cinemaInside());
+        float lit  = cinemaFacing();
+        float band = edge * CINEMA_RIM * 0.06 * mix(0.25, 1.0, lit);
         c.rgb      = band > 0.0 ? c.rgb + (c.a - c.rgb) * band : c.rgb * (1.0 + band);
+        c.rgb     *= 1.0 - CINEMA_SHADE_TINT * (pale * edge * abs(CINEMA_RIM) * 0.12 * smoothstep(0.5, 0.1, lit));
     }
     // The ground lit from within in the accent: a phosphor's glow.
     if (CINEMA_EMISSION > 0.0)

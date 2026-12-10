@@ -61,7 +61,7 @@ COLOR_KEY_ORDER = [
     ("Bright ANSI", ["bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta"]),
     ("Glass & Motion", ["glass", "frost", "reach", "rest_fps"]),
     ("Surface", ["tooth", "tooth_scale", "tooth_stretch", "tooth_order", "specular", "gloss", "rim", "rim_width", "refract", "emission"]),
-    ("Material Tokens", ["radius", "control_shape", "line", "line_width", "elevation", "density", "label_font", "label_case", "label_tracking", "label_weight", "alert", "motion"]),
+    ("Material Tokens", ["radius", "rounding_power", "control_shape", "line", "line_width", "elevation", "shadow_sharp", "density", "label_font", "label_case", "label_tracking", "label_weight", "alert", "motion"]),
 ]
 # What a material may hold: any setting that is no colour and names no
 # material or lens (SPEC.md, "Materials"), each a short word or number.
@@ -182,7 +182,7 @@ def serialize_colors_toml(existing_text, colors):
     seen = set()
     if existing_text:
         for line in existing_text.splitlines():
-            m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)"([^"]*)"(.*)$', line)
+            m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)(?:"([^"]*)"|[A-Za-z0-9_.+-]+(?=\s*(?:#|$)))(.*)$', line)
             if m:
                 indent, key, eq, _old, tail = m.groups()
                 seen.add(key)

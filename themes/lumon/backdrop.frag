@@ -1,4 +1,4 @@
-// omarchy-cinema contract 18
+// omarchy-cinema contract 19
 // Lumon: the severed floor's own wallpaper, kept razor-clear, seen on a
 // corporate CRT under the ceiling's fluorescent panels. The picture breathes
 // a little closer and back once a minute and leans toward the focused window;

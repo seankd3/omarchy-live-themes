@@ -76,6 +76,10 @@ local opaque = toggle_on("window-opaque") or solid
 local no_anim = toggle_on("no-animations")
 local corners_set = toggle_on("corners-rounded") or toggle_on("corners-sharp")
 local theme_radius = tonumber(colors.radius)
+-- How square the corners' curve is: 2 a circle's arc, higher a squircle's
+-- continuous curve (Omarchy's materials' range, 1 to 10).
+local theme_power = tonumber(colors.rounding_power)
+theme_power = theme_power and math.min(math.max(theme_power, 1), 10)
 
 -- How a film's windows stand off its world, by colors.toml's elevation (as
 -- tools/theme-build.py reads it, flat without one): flat sits on it with no
@@ -88,6 +92,13 @@ local ELEVATION = {
   glow = { enabled = true, range = 26, render_power = 3, color = glow("44"), color_inactive = glow("14") },
 }
 local elevation = ELEVATION[colors.elevation] or ELEVATION.flat
+-- shadow_sharp draws the shadow as a hard-edged card (paper, metal). Hyprland
+-- draws a sharp shadow flat over its whole range, so it spreads 2 px, a cut
+-- edge, and the lift below carries it off the window.
+if colors.shadow_sharp == "true" and elevation.enabled then
+  elevation.sharp = true
+  elevation.range = 2
+end
 -- Each shadow falls away from colors.toml's light_angle (degrees
 -- counterclockwise from the right, 135 the upper left without one, as the
 -- glass's sheen and rim take it), as far as the window stands off: 3 px on a
@@ -175,13 +186,14 @@ hl.on("monitor.layout_changed", function()
   end
 end)
 
--- Borders are colors.toml's line_width, rounding its radius unless a Corners
--- toggle is on, the shadow its elevation, and the motion its motion: all
--- before the user's config and Omarchy's toggles, which set their own after.
+-- Borders are colors.toml's line_width, rounding its radius and
+-- rounding_power unless a Corners toggle is on, the shadow its elevation,
+-- and the motion its motion: all before the user's config and Omarchy's toggles, which set their own after.
 hl.config({
   general = { border_size = tonumber(colors.line_width) },
   decoration = {
     rounding = (not corners_set and theme_radius) and theme_radius or nil,
+    rounding_power = (not corners_set and theme_power) and theme_power or nil,
     shadow = not no_anim and elevation or nil,
   },
   render = { use_shader_blur_blend = not opaque and not no_anim },

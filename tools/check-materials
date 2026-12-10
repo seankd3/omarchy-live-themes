@@ -10,7 +10,11 @@
 #   base's, and colors.toml's over both (grain read as tooth);
 # - a user file of a built-in material's name, over the built-in;
 # - colors.toml's `material` over material.toml's `base`;
-# - a name that is a path, which reads no file at all.
+# - a name that is a path, which reads no file at all;
+# - a material as Omarchy's default/materials write one, bare numbers and
+#   words, surface_alpha read as glass, and a bare value with more after it
+#   read as nothing;
+# - the engine's porcelain a squircle and its paper a sharp shadow.
 #
 #   tools/check-materials
 set -euo pipefail
@@ -33,6 +37,15 @@ glass = "0.5"
 EOF
 cat >"$XDG_CONFIG_HOME/omarchy/materials/paper.toml" <<'EOF'
 tooth = "0.2"
+EOF
+cat >"$XDG_CONFIG_HOME/omarchy/materials/omarchy-shaped.toml" <<'EOF'
+# A material as Omarchy's default/materials write one.
+rounding = 16
+rounding_power = 3.5 # a squircle
+shadow_sharp = true
+surface_alpha = 0.38
+blur_variant = "acrylic"
+motion = spring and more
 EOF
 cat >"$run/outside/evil.toml" <<'EOF'
 glass = "0.01"
@@ -65,6 +78,12 @@ material = "../../outside/evil"
 EOF
 theme absolute material.toml <<EOF
 base = "$run/outside/evil"
+EOF
+theme shaped colors.toml <<'EOF'
+material = "omarchy-shaped"
+EOF
+theme glaze colors.toml <<'EOF'
+material = "porcelain"
 EOF
 theme plain colors.toml <<'EOF'
 background = "#000000"
@@ -129,6 +148,15 @@ is traversal '.settings | del(.material) | length' 0
 is absolute .named true
 is absolute '.settings | length' 0
 is plain .named false
+is shaped .settings.rounding 16
+is shaped .settings.rounding_power 3.5
+is shaped .settings.shadow_sharp true
+is shaped .settings.glass 0.38
+is shaped '.settings | has("surface_alpha")' false
+is shaped .settings.blur_variant acrylic
+is shaped '.settings | has("motion")' false
+is glaze .settings.rounding_power 3.5
+is both .settings.shadow_sharp true
 
 ((failed)) && exit 1
 echo "check-materials: the plugin, film.lua and the tools resolve $checked themes alike, and every rule holds"

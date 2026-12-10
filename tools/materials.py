@@ -3,14 +3,16 @@
 the same rule as plugin/materials.hpp and materials.lua, which
 tools/check-materials holds them to.
 
-Each file is colors.toml's flat `key = "value"` lines. Later layers win:
+Each file is colors.toml's flat `key = "value"` lines, or a bare number or
+word as Omarchy's materials write them (`rounding_power = 3.5`). Later layers win:
 1. the engine's materials/<name>.toml,
 2. the user's ~/.config/omarchy/materials/<name>.toml,
 3. the theme's own material.toml,
 4. the theme's colors.toml.
 <name> is colors.toml's `material`, else material.toml's `base`, and only
 [a-z0-9-]+, so a name is never a path. grain, sheen and dispersion are the
-older names of tooth, specular and refract.
+older names of tooth, specular and refract, and surface_alpha Omarchy's name
+for glass.
 
     tools/materials.py <theme-dir>   prints the settings as JSON
 """
@@ -22,9 +24,9 @@ import sys
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent / "materials"
-LINE = re.compile(r'^\s*([a-z0-9_]+)\s*=\s*"([^"]*)"')
+LINE = re.compile(r'^\s*([a-z0-9_]+)\s*=\s*(?:"([^"]*)"|([A-Za-z0-9_.+-]+)\s*(?:#|$))')
 NAME = re.compile(r"[a-z0-9-]+")
-ALIASES = {"grain": "tooth", "sheen": "specular", "dispersion": "refract"}
+ALIASES = {"grain": "tooth", "sheen": "specular", "dispersion": "refract", "surface_alpha": "glass"}
 
 
 def parse(text):
@@ -34,7 +36,7 @@ def parse(text):
         if m := LINE.match(line):
             key = ALIASES.get(m.group(1), m.group(1))
             out.pop(key, None)
-            out[key] = m.group(2).strip()
+            out[key] = (m.group(2) if m.group(2) is not None else m.group(3)).strip()
     return out
 
 

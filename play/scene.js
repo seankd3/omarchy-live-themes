@@ -4,7 +4,7 @@
 // copy. A plain script (not a module) for both: it defines Scene.
 //
 // A scene: { time, size: [w, h] in logical px, reserved: [top, right, bottom,
-// left], windows: [{ rect: [x, y, w, h], alpha, rounding, lift, depth,
+// left], roundingPower (the windows' corner curve, 2 without one), windows: [{ rect: [x, y, w, h], alpha, rounding, lift, depth,
 // velocity: [x, y] }], focused: index or -1, focus: the eased rect, or none
 // for the focused window's own, focusAlpha, impulses: [{ at: [x, y], age,
 // strength, kind, window }], newest last, voice }.
@@ -134,6 +134,7 @@ var Scene = (function () {
         parallax: scene.parallax || [0, 0],
         cursor: scene.cursor || [0, 0, 0, 0],
         reserved: scene.reserved,
+        roundingPower: scene.roundingPower || 2,
         windowCount: Math.min(n, WINDOWS),
         focusedIndex: scene.focused,
         focused: scene.focus || focusedRect,

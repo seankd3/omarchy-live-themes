@@ -419,11 +419,17 @@ EOF
 
 # Emit the universal runtime contract (theme.json + theme.css) on every theme
 # switch, including stock Omarchy themes, so any app adopting the protocol
-# inherits every Omarchy theme live. Install the builder and contract template
-# into ~/.local/share/omarchy-cinema so moving this checkout does not break it.
+# inherits every Omarchy theme live. Install the builder, the settings'
+# resolver it and the foot hook read a theme through (tools/materials.py), the
+# materials beside them as in this checkout, and the contract template into
+# ~/.local/share/omarchy-cinema so moving this checkout does not break it.
 contract_hook=~/.config/omarchy/hooks/theme-set.d/omarchy-live-theme-contract
 if [[ -z $remove ]]; then
   made ~/.local/share/omarchy-cinema/tools/theme-build.py 755 <"$here/tools/theme-build.py"
+  made ~/.local/share/omarchy-cinema/tools/materials.py 755 <"$here/tools/materials.py"
+  for material in "$here"/materials/*.toml; do
+    made ~/.local/share/omarchy-cinema/materials/"${material##*/}" <"$material"
+  done
   made ~/.local/share/omarchy-cinema/templates/theme.css.tpl 644 <"$here/templates/theme.css.tpl"
   made "$contract_hook" 755 <<'EOF'
 #!/bin/bash
@@ -438,11 +444,12 @@ fi
 # Foot is glass under a film too: Hyprland blurs, and so turns to glass,
 # only a window whose background is see-through, and foot asks for blur
 # behind only a background less than opaque, which Omarchy's foot.ini leaves
-# at 1. So the applied film's foot.ini gets alpha=0.99 in both palettes —
+# at 1. So the applied glass film's foot.ini gets alpha=0.99 in both palettes —
 # 0.99 instead of 0.999 so omarchy-theme-set-foot sends 99% rather than
 # rounding to 100%, keeping already-open foot terminals glass across theme
-# switches as well. Omarchy writes the file afresh at every switch, so
-# another theme has none. The hook holds Omarchy's switch lock while editing,
+# switches as well. An opaque film (its settings' glass 1, from colors.toml or
+# its material, as film.lua reads them) keeps foot solid. Omarchy writes the
+# file afresh at every switch, so another theme has none. The hook holds Omarchy's switch lock while editing,
 # then retints running terminals. Omarchy runs no hooks headless, so the
 # install runs it itself once it has refreshed the theme.
 foot=~/.config/omarchy/hooks/theme-set.d/omarchy-cinema-foot
@@ -452,11 +459,22 @@ foot=~/.config/omarchy/hooks/theme-set.d/omarchy-cinema-foot
 theme=~/.local/state/omarchy/current/theme
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/omarchy-theme-set.lock"
 flock 9
-# A film: a backdrop.frag or material.toml, or a lens or material in colors.toml (film.lua).
-[[ -f $theme/foot.ini ]] && { [[ -f $theme/backdrop.frag || -f $theme/material.toml ]] || grep -qE '^[[:space:]]*(lens[[:space:]]*=[[:space:]]*"[a-z0-9-]+"|material[[:space:]]*=)' "$theme/colors.toml" 2>/dev/null; } || exit 0
-if [[ -f $theme/colors.toml ]] && awk -F '"' '/^[[:space:]]*glass[[:space:]]*=/ { g = $2 + 0 } END { exit (g >= 1 ? 0 : 1) }' "$theme/colors.toml"; then
-  exit 0
-fi
+[[ -f $theme/foot.ini ]] || exit 0
+# A glass film, as film.lua reads one: a backdrop.frag, a lens or a material,
+# and its settings' glass under 1.
+python3 -I - ~/.local/share/omarchy-cinema/tools "$theme" <<'PY' || exit 0
+import re, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import materials
+settings, named = materials.settings(sys.argv[2])
+film = named or re.fullmatch("[a-z0-9-]+", settings.get("lens", "")) or (Path(sys.argv[2]) / "backdrop.frag").is_file()
+try:
+    glass = float(settings.get("glass", "0.85"))
+except ValueError:
+    glass = 0.85
+sys.exit(0 if film and glass < 1 else 1)
+PY
 if ! grep -qx 'alpha=0.99' "$theme/foot.ini"; then
   awk '{ print }
     match($0, /^\[colors-(dark|light)\]/) { print "alpha=0.99"; seen[substr($0, 1, RLENGTH)] }

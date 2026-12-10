@@ -279,6 +279,7 @@ void main() {
         Rect                 focus{};
         float                focusAlpha = 0; // how present the focus is (contract.glsl)
         Rect                 reserved{};     // room the bar and other panels keep: top, right, bottom, left
+        float                roundingPower = 2; // the windows' corner curve (decoration:rounding_power)
         std::array<float, 2> parallax{};     // workspace slide offset in logical px
         std::array<float, 4> cursor{};       // pointer (x, y, vx, vy) when theme reads cursor
         bool                 operator==(const SScene&) const = default;
@@ -363,7 +364,7 @@ void main() {
     // One of the plugin's programs (the film's backdrop, frame, field, and
     // frost) and where its uniforms are; one a program lacks is -1.
 #define UNIFORMS(X)                                                                                                                                               \
-    X(proj) X(area) X(resolution) X(time) X(dt) X(parallax) X(cursor) X(accent) X(background) X(focused) X(reserved) X(windowCount) X(focusedIndex) X(focusAlpha) \
+    X(proj) X(area) X(resolution) X(time) X(dt) X(parallax) X(cursor) X(accent) X(background) X(focused) X(reserved) X(roundingPower) X(windowCount) X(focusedIndex) X(focusAlpha) \
         X(feed) X(feedCount) X(feedPos) X(glyphs) X(impulses) X(impulseKinds) X(impulseWindows) X(impulseCount) X(voice) X(frameWindow) X(frameAlpha)              \
             X(frameBorder) X(drawnWorld) X(worldProj) X(spread) X(source) X(kernel) X(along) X(sigma) X(gaussRadius) X(gaussQ) X(wallpaper) X(wallpaperSize)      \
                 X(field) X(fieldSize)
@@ -1156,6 +1157,8 @@ void main() {
         scene.focusAlpha = scene.focusedIndex >= 0 ? scene.shapes[scene.focusedIndex].alpha : state.alphaFrom * (1.F - k);
         const auto& area = monitor->m_reservedArea;
         scene.reserved   = {float(area.top()), float(area.right()), float(area.bottom()), float(area.left())};
+        static auto ROUNDING_POWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
+        scene.roundingPower        = std::clamp(float(*ROUNDING_POWER), 1.F, 10.F);
         const auto wsOff = monitor->m_activeWorkspace ? monitor->m_activeWorkspace->m_renderOffset->value() : Vector2D{};
         scene.parallax   = {float(wsOff.x), float(wsOff.y)};
         if (g->usesCursor && g_pInputManager) {
@@ -1567,6 +1570,7 @@ void main() {
         glUniform4fv(p.cursor, 1, scene.cursor.data());
         glUniform4fv(p.focused, 1, scene.focus.data());
         glUniform4fv(p.reserved, 1, scene.reserved.data());
+        glUniform1f(p.roundingPower, scene.roundingPower);
         glUniformMatrix3fv(p.worldProj, 1, GL_TRUE, kept.proj.getMatrix().data());
         glUniform1i(p.windowCount, scene.shapes.size());
         glUniform1i(p.focusedIndex, scene.focusedIndex);
