@@ -63,3 +63,6 @@ label_weight = "400"
 alert = "red"
 motion = "step"
 density = "tight"
+
+# The material (materials/phosphor.toml): the code's phosphor.
+material = "phosphor"

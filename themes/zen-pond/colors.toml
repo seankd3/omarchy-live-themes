@@ -59,3 +59,7 @@ label_weight = "400"
 alert = "orange"
 motion = "glide"
 density = "airy"
+
+# The material (materials/liquid-glass.toml): a raft of wet glass; the sun is up and left.
+material = "liquid-glass"
+light_angle = "127"

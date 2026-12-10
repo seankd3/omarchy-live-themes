@@ -63,3 +63,7 @@ label_tracking = "0.14"
 label_weight = "600"
 alert = "red"
 motion = "snap"
+
+# The material (materials/metal.toml): stainless steel; the low sun is up and to the right.
+material = "metal"
+light_angle = "66"

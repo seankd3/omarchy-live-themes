@@ -62,3 +62,6 @@ label_tracking = "0.03"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+
+# The material (materials/porcelain.toml): celadon is a glaze; its light glows up from inside the stone.
+material = "porcelain"

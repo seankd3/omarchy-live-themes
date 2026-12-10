@@ -60,3 +60,7 @@ label_tracking = "0.02"
 label_weight = "400"
 alert = "orange"
 motion = "glide"
+
+# The material (materials/smoked.toml): smoky glass; the haze's light is overhead, a little left.
+material = "smoked"
+light_angle = "96"

@@ -68,3 +68,6 @@ label_weight = "300"
 alert = "foreground"
 motion = "snap"
 density = "tight"
+
+# The key light, degrees counterclockwise from the right: up, a little left.
+light_angle = "114"

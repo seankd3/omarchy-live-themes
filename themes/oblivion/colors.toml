@@ -66,3 +66,7 @@ label_weight = "300"
 alert = "orange"
 motion = "glide"
 density = "airy"
+
+# The material (materials/crystal.toml): Tower 49's glass; the dawn sun is low on the right.
+material = "crystal"
+light_angle = "340"

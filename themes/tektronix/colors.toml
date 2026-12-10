@@ -59,3 +59,6 @@ label_weight = "400"
 alert = "orange"
 motion = "snap"
 density = "tight"
+
+# The material (materials/phosphor.toml): a P31 CRT.
+material = "phosphor"

@@ -65,3 +65,7 @@ label_weight = "500"
 alert = "red"
 motion = "snap"
 density = "tight"
+
+# The material (materials/metal.toml): machined hardware; the backdrop's light is up, a little left.
+material = "metal"
+light_angle = "112"

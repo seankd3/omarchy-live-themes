@@ -67,3 +67,7 @@ label_weight = "600"
 alert = "red"
 motion = "spring"
 density = "airy"
+
+# The material (materials/porcelain.toml): a latte-glaze bevel; the morning sun is up and left.
+material = "porcelain"
+light_angle = "110"

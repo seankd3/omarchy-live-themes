@@ -63,3 +63,7 @@ label_tracking = "0.06"
 label_weight = "600"
 alert = "red"
 motion = "spring"
+
+# The material (materials/etched.toml): Swiss precision glass; the cool light is up and left.
+material = "etched"
+light_angle = "117"

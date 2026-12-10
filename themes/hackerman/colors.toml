@@ -63,3 +63,7 @@ label_weight = "400"
 alert = "cyan"
 motion = "snap"
 density = "tight"
+
+# The material (materials/phosphor.toml): a signal bench's screens; shadows fall straight down.
+material = "phosphor"
+light_angle = "90"

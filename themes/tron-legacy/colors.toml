@@ -58,3 +58,7 @@ label_weight = "400"
 alert = "orange"
 motion = "snap"
 density = "tight"
+
+# The material (materials/lacquer.toml): black mirror glass; lit from the horizon, its tops catch it.
+material = "lacquer"
+light_angle = "90"

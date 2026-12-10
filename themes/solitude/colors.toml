@@ -66,3 +66,7 @@ label_weight = "400"
 alert = "orange"
 motion = "glide"
 density = "airy"
+
+# The material (materials/frosted.toml): overcast mist; shadows fall straight down.
+material = "frosted"
+light_angle = "90"

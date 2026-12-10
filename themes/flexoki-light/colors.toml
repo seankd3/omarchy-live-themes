@@ -40,11 +40,13 @@ bright_cyan = "#3aa99f"
 bright_blue = "#4385be"
 bright_magenta = "#ce5d97"
 
-# Ink on paper: 82% of each sheet stays, with the tooth of a paper stock
-# (grain), so the wallpaper reads through as soft graphite under the ink.
+# Ink on paper: 82% of each sheet stays, with the tooth of a crisp editorial
+# stock, so the wallpaper reads through as soft graphite under the ink, and
+# each sheet's edge pressed a shade into the desk (materials/paper.toml).
 glass = "0.82"
 frost = "3"
-grain = "0.45"
+tooth = "0.35"
+rim = "-0.12"
 
 # Reaches furthest (contract.glsl, REACH): the graphite a dragged sheet
 # smudges where its edges were 0.1 s ago.
@@ -62,3 +64,7 @@ label_tracking = "0.08"
 label_weight = "500"
 alert = "red"
 motion = "glide"
+
+# The material (materials/paper.toml): editorial stock; the sunbeam comes through the window up and left.
+material = "paper"
+light_angle = "124"

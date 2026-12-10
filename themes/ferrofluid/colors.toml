@@ -60,3 +60,7 @@ label_tracking = "0.14"
 label_weight = "400"
 alert = "orange"
 motion = "glide"
+
+# The material (materials/lacquer.toml): a wet obsidian mirror; the studio key is up and left.
+material = "lacquer"
+light_angle = "123"

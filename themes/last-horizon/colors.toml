@@ -65,3 +65,7 @@ label_weight = "400"
 alert = "red"
 motion = "glide"
 density = "airy"
+
+# The material (materials/smoked.toml): smoked glass; the twilight rims each pane's top.
+material = "smoked"
+light_angle = "90"

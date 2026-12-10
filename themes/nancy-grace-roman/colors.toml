@@ -64,3 +64,7 @@ label_weight = "500"
 alert = "red"
 motion = "glide"
 density = "airy"
+
+# The material (materials/frosted.toml): luminous frosted glass; shadows fall straight down.
+material = "frosted"
+light_angle = "90"

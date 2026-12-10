@@ -601,6 +601,8 @@ function files(p, W, H) {
 
 // ---- The bar: workspaces, the date and the tray, on the darkest glass
 
+export const BAR = 26;
+
 export function paintBar(x, W, H, s, ink, date) {
   const p = pen(x, s, ink, 12);
   p.fill("darker_background", 0, 0, W, H);
@@ -617,6 +619,43 @@ export function paintBar(x, W, H, s, ink, date) {
   p.text("foreground", label, W / 2 + 10, y, "center");
   icon(p, "cloud", W / 2 - p.cw * label.length / 2 - 4, H / 2, k * 0.85, "foreground", 1.2);
   ["battery", "volume", "bluetooth", "wifi", "keyboard"].forEach((name, i) => icon(p, name, W - 18 - i * 24, H / 2 + (name === "wifi" ? -1 : 0), k, "foreground", 1.2));
+}
+
+// ---- Omarchy's menu at its root (shell/plugins/menu/Menu.qml), in the
+// shell's menu colours (templates/shell.toml.tpl): the deepest glass ground,
+// a 2 px line.control border, and the cursor's row in focus, its text accent.
+
+const MENU = [["\u{f003b}", "Apps"], ["\u{f03d8}", "Appearance", "›"], ["\u{f14de}", "Trigger", "›"], ["\u{e615}", "Setup", "›"], ["\u{f0249}", "Install", "›"],
+  ["\u{f0b4c}", "Remove", "›"], ["\u{f021}", "Update", "›"], ["\u{f09d1}", "Learn", "›"], ["\u{f011}", "System", "›"]];
+const PAD = 18, HEAD = 34, ROW = 50, GAP = 3, LIST = PAD + HEAD + 6;
+export const menuRow = i => [PAD, LIST + i * (ROW + GAP), 300 - 2 * PAD, ROW];
+
+// The card centred on the desk below the bar; rows past 70% of it scroll.
+export function menuBox(W, H) {
+  const h = LIST + PAD + Math.min(MENU.length * (ROW + GAP) - GAP, Math.round((H - BAR) * 0.7));
+  return [Math.round((W - 300) / 2), Math.round(BAR + Math.max(10, (H - BAR - h) / 2)), 300, h];
+}
+
+export function paintMenu(x, W, H, s, c) {
+  const p = pen(x, s, {}, 16);
+  p.fill(c.ground, 0, 0, W, H);
+  p.path(g => g.roundRect(1, 1, W - 2, H - 2, Math.max(0, c.radius - 1)), { stroke: c.border, width: 2 });
+  const line = (colour, str, tx, ty, alpha = 1, align = "left") => {
+    x.globalAlpha = alpha;
+    p.text(colour, str, tx, ty - p.lh / 2, align);
+    x.globalAlpha = 1;
+  };
+  line(c.text, "Go…", PAD, PAD + HEAD / 2, 0.58);
+  p.clip(PAD, LIST, W - 2 * PAD, H - LIST - PAD, () => MENU.forEach(([glyph, label, more], i) => {
+    const [, y, w] = menuRow(i), mid = y + ROW / 2, ink = i ? c.text : c.cursorText;
+    if (!i) p.path(g => g.roundRect(PAD, y, w, ROW, c.radius), { fill: c.cursor });
+    x.font = `18px ${MONO}`;
+    line(ink, glyph, PAD + 26, mid, 1, "center");
+    x.font = `500 16px ${MONO}`;
+    line(ink, label, PAD + 50, mid);
+    x.font = `16px ${MONO}`;
+    if (more) line(ink, more, W - PAD - 10, mid, 0.36, "right");
+  }));
 }
 
 // ---- The apps, in the order the desktop opens them

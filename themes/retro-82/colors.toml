@@ -63,3 +63,7 @@ label_weight = "600"
 alert = "red"
 motion = "step"
 density = "tight"
+
+# The material (materials/phosphor.toml): a 1982 deck's screen; the low sunset throws shadows down and right.
+material = "phosphor"
+light_angle = "107"
