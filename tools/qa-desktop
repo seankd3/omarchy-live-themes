@@ -5,9 +5,10 @@
 """Holds each film to what a person sees on a real desktop that is never on
 screen: tools/hidden-desktop --fresh (a new Omarchy user's, in a sandbox with
 no route to your session, theme or Hyprland), Hyprland drawing the film
-through the plugin at 2880x1800 and 1.25, the screen read back with grim.
+through the plugin at 2880x1800 and 1.25 (or --size and --scale), the
+screen read back with grim.
 
-    tools/qa-desktop [slug ...] [--all] [--out DIR] [--reuse]
+    tools/qa-desktop [slug ...] [--all] [--out DIR] [--size WxH] [--scale S] [--reuse]
 
 The first film is applied before the login, as Omarchy's installer applies
 one; each other film is switched to in the running session, as a person
@@ -40,7 +41,9 @@ switches. For each film:
 Exits 1 on any failure. --reuse analyses DIR's captures again without a
 desktop or the GPU. It runs in tools/yield, as every GPU tool does: while
 someone is at the screen it waits in yield's queue (exit 75), and DIR fills
-when it runs.
+when it runs. DIR is the hidden desktop's --out, the one directory the
+sandbox writes through, so the captures and the desktop's logs (desktop.log,
+hypr.*/) land in it.
 """
 import json
 import os
@@ -54,7 +57,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOOR = str(ROOT / "tools/yield")
-SIZE, SCALE = (2880, 1800), 1.25
 DENSITY = {"tight": 0.55, "balanced": 1.0, "airy": 1.25}
 CONTRAST = 4.5
 GPU_BUDGET_MS = 2.0
@@ -304,7 +306,7 @@ def check(slug, out, gpu):
         bad.append("the two tiled windows did not open")
     put("2 layout", not bad, (", ".join(bad) if bad else f"gaps {gaps}/{gaps // 2}, rounding {want['decoration:rounding']}, border {want['general:border_size']}") + measured)
 
-    s = SCALE
+    s = m0["scale"]
     before, after = load(caps / "empty-before.png"), load(caps / "empty-after.png")
     tiled, floating = load(caps / "tiled.png"), load(caps / "floating.png")
     H, W, _ = before.shape
@@ -507,9 +509,11 @@ def main():
     if args[:1] == ["--inside"]:
         inside(Path(args[1]), args[2:])
         return 0
-    out = Path(args[args.index("--out") + 1]) if "--out" in args else Path("/tmp/qa-desktop-out")
+    valued = {"--out": "/tmp/qa-desktop-out", "--size": "2880x1800", "--scale": "1.25"}
+    opt = {o: args[args.index(o) + 1] if o in args else d for o, d in valued.items()}
+    out = Path(opt["--out"])
     reuse = "--reuse" in args
-    slugs = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] != "--out")]
+    slugs = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] not in valued)]
     if "--all" in args or not slugs:
         slugs = sorted(p.name for p in (ROOT / "themes").iterdir() if film(p))
     for slug in slugs:
@@ -520,7 +524,7 @@ def main():
         within = subprocess.run([DOOR, "--within"], stdout=subprocess.PIPE, text=True)
         if within.returncode:
             os.execv(DOOR, [DOOR, sys.executable, *sys.orig_argv[1:]])
-        fits = subprocess.run([DOOR, "--within", "%dx%d" % SIZE]).returncode
+        fits = subprocess.run([DOOR, "--within", opt["--size"]]).returncode
         if fits:
             return fits
     out.mkdir(parents=True, exist_ok=True)
@@ -530,14 +534,13 @@ def main():
         gpu_file.write_text(json.dumps(gpu, indent=1))
         for slug in slugs:
             subprocess.run(["rm", "-rf", str(out / "caps" / slug)])
-        (out / "desktop").mkdir(exist_ok=True)
-        st = subprocess.run([str(ROOT / "tools/hidden-desktop"), "--fresh", "--size", "%dx%d" % SIZE, "--scale", str(SCALE),
-                             "--theme", slugs[0], "--out", str(out / "desktop"),
+        st = subprocess.run([str(ROOT / "tools/hidden-desktop"), "--fresh", "--size", opt["--size"], "--scale", opt["--scale"],
+                             "--theme", slugs[0], "--out", str(out),
                              "python3", str(ROOT / "tools/qa-desktop"), "--inside", str(out), *slugs]).returncode
         if st == 75:
             return 75
         if st:
-            print(f"qa-desktop: the hidden desktop ended with {st}; {out}/desktop/desktop.log and hypr.*/ say why", file=sys.stderr)
+            print(f"qa-desktop: the hidden desktop ended with {st}; {out}/desktop.log and hypr.*/ say why", file=sys.stderr)
     gpu = json.loads(gpu_file.read_text()) if gpu_file.exists() else {}
     results = [ordered(check(slug, out, gpu)) for slug in slugs]
     sheet(results, out)
