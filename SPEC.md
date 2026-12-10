@@ -163,8 +163,11 @@ Hyprland whose shader no longer has the expected shape gets solid windows and
 a notice. Glassy mode's 0.75 fade on Files is replaced
 by the same glass. The session's `film.lua` sets glass and frost from the
 film's `colors.toml`, and how its windows stand and move: `line_width` as the
-border, `radius` as the rounding, `elevation` as the shadow (flat none, bevel
-a tight contact shadow, shadow a wide soft one, glow an aura of the accent),
+border, `radius` as the rounding and `rounding_power` as its curve (2 a
+circle's arc, up to 10 a squircle's; the glass's rim follows it through
+Hyprland's own `roundingPower`), `elevation` as the shadow (flat none, bevel
+a tight contact shadow, shadow a wide soft one, glow an aura of the accent;
+`shadow_sharp = "true"` draws it as a hard card spread 2 px),
 `motion` as the curve and speeds of windows, layers and workspaces (glide,
 snap, spring, step), and `density` as the room round the windows (tight
 0.55, balanced 1, airy 1.25 of the screen's). A film theme holds no Lua.
@@ -177,7 +180,7 @@ stays centred), and Hyprland draws each window's shadow over the windows
 under it, so one window casts on another from the same light. The glass's
 specular faces it and its rim is brightest on the edge facing it
 (plugin/glass.glsl, `CINEMA_LIGHT`). A film's own world still draws its own
-light: contract 18 gives it no `light_angle`.
+light: the contract gives it no `light_angle`.
 
 **Layers of glass.** Each background shade in `colors.toml` is its own layer
 (plugin/glass.glsl, `cinemaGlassOf()` and `cinemaFrostOf()`). `background` and
@@ -201,7 +204,12 @@ lattice of scanlines by `tooth_order`; `specular` (or `sheen`), up to 9%
 toward white, from the key light, broad at `gloss` 0 and a tight streak at
 1; `rim`, up to 6% over `rim_width` px inside the pane's rounded edge, a
 glint above 0 and a falloff below, full on the edge facing the key light and
-a quarter on the far edge; and `refract`, on glass
+a quarter on the far edge. A lift toward white is under a level on a pale
+ground (wii's `#f4f5f7`), so there, smoothly by the ground's luminance
+(none on a dark theme), the light shows by its other half: the specular
+falls away into a cool shade toward the side turned from the light, up to
+8%, and the rim's band on the edges turned from it shades by up to 12%, a
+bevel's other face; and `refract`, on glass
 only, the frost's red and blue read a texel or two apart outward from the
 pane's middle (or `dispersion`); and `emission`, up to 5% of the accent added
 to the ground, a phosphor's glow. Each term runs before the hold below, so
@@ -209,7 +217,8 @@ it never takes muted text under 4.5:1, and each runs only when it is above 0,
 a branch every pixel of a draw takes alike.
 
 **Materials.** A material is data: a file of `colors.toml`'s own flat
-`key = "value"` lines, any key a `colors.toml` takes (the surface terms above,
+`key = "value"` lines, or bare numbers and words as Omarchy's own
+`default/materials` write them (`rounding_power = 3.5`), any key a `colors.toml` takes (the surface terms above,
 `glass`, `frost`, `elevation`, `motion`, `density`, `line`, ...). A theme's
 settings are four layers, the later winning key by key:
 1. the engine's `materials/<name>.toml` (paper, porcelain, metal, phosphor,
@@ -221,7 +230,10 @@ settings are four layers, the later winning key by key:
 
 `<name>` is `colors.toml`'s `material`, else `material.toml`'s `base`, and is
 read only as `[a-z0-9-]+`: a name that is a path reads no file. `grain`, `sheen`
-and `dispersion` are the older names of `tooth`, `specular` and `refract`. The
+and `dispersion` are the older names of `tooth`, `specular` and `refract`, and
+`surface_alpha` is Omarchy's name for `glass`, so a material file of
+Omarchy's gives its `surface_alpha`, `rounding_power` and `shadow_sharp`
+here as there. The
 plugin (plugin/materials.hpp), `film.lua` (materials.lua, installed beside it)
 and the tools (tools/materials.py: theme-build, preview, film, check-film)
 each resolve it, and `tools/check-materials` holds the three to one answer on

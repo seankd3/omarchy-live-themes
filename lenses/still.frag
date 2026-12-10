@@ -1,4 +1,4 @@
-// omarchy-cinema contract 18
+// omarchy-cinema contract 19
 // Still (lens): the wallpaper Omarchy shows, exactly as Omarchy draws it, and
 // nothing that moves on its own, so the engine draws only when a window does.
 // Each window casts a soft shadow away from the default key light (upper

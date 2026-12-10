@@ -3,19 +3,20 @@
 -- tools/check-materials holds them to. Installed beside film.lua, which runs
 -- it; the engine's materials/ sit beside it too.
 --
--- Each file is colors.toml's flat `key = "value"` lines. Later layers win:
+-- Each file is colors.toml's flat `key = "value"` lines, or a bare number or
+-- word as Omarchy's materials write them (`rounding_power = 3.5`). Later layers win:
 -- the engine's materials/<name>.toml, the user's
 -- ~/.config/omarchy/materials/<name>.toml, the theme's own material.toml,
 -- and the theme's colors.toml. <name> is colors.toml's `material`, else
 -- material.toml's `base`, and only [a-z0-9-]+, so a name is never a path.
 -- grain, sheen and dispersion are the older names of tooth, specular and
--- refract.
+-- refract, and surface_alpha Omarchy's name for glass.
 --
 --   dofile(".../materials.lua")(theme_dir [, engine_materials_dir])
 --     returns the settings table, and whether the theme names a material
 
 local here = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
-local ALIASES = { grain = "tooth", sheen = "specular", dispersion = "refract" }
+local ALIASES = { grain = "tooth", sheen = "specular", dispersion = "refract", surface_alpha = "glass" }
 
 local function read(path)
   local out = {}
@@ -25,6 +26,13 @@ local function read(path)
   end
   for line in file:lines() do
     local key, value = line:match('^%s*([%l%d_]+)%s*=%s*"([^"]*)"')
+    if not key then
+      local rest
+      key, value, rest = line:match("^%s*([%l%d_]+)%s*=%s*([%w_%.%+%-]+)%s*(.*)$")
+      if rest and rest ~= "" and rest:sub(1, 1) ~= "#" then
+        key = nil
+      end
+    end
     if key then
       out[ALIASES[key] or key] = value:match("^%s*(.-)%s*$")
     end

@@ -1,5 +1,5 @@
 #version 300 es
-// omarchy-cinema contract 18
+// omarchy-cinema contract 19
 // The backdrop contract: everything a film can know and must write. A film
 // is an Omarchy theme directory with a backdrop.frag. The engine puts this
 // file in front of it; it defines backdrop() and may define frame() (at the
@@ -26,7 +26,10 @@
 // rect (x, y, w, h), easing to a new window when focus moves and then
 // following it exactly; with none it is a rect in the middle of the screen
 // (focusAlpha says how present it is). `reserved` is the room panels keep
-// along each edge (top, right, bottom, left).
+// along each edge (top, right, bottom, left). `roundingPower` is the curve of
+// every window's corners, Hyprland's decoration:rounding_power (the film's
+// rounding_power): 2 a circle's arc, up to 10 a squircle's; rectDistance()
+// and edgeNormal() round by it, so a film's edges meet the glass's.
 //
 // `time` is the world's own clock, in seconds: it runs at the wall clock's
 // speed wherever the world is seen, and the plugin draws the world every
@@ -50,6 +53,7 @@ uniform vec3 accent;
 uniform vec3 background;
 uniform vec4 focused;
 uniform vec4 reserved;
+uniform float roundingPower;
 // Four vec4s a window, at most 192 windows: (x, y, w, h), (alpha, rounding,
 // spring lift, depth), (velocity x, y, windowFlare()'s sums), and
 // (sizeVelocity x, y, spring landing impact, 0). Read them through the window
@@ -181,11 +185,16 @@ vec2 orbit(float seconds, float radius) {
     return vec2(cos(a), sin(a)) * radius;
 }
 
-// Distance from px to a rect's edge, rounded by `radius`: negative inside it.
+// Distance from px to a rect's edge, its corners rounded by `radius` on the
+// windows' curve (roundingPower), as Hyprland's rounding.glsl rounds them:
+// negative inside it. The power's norm is taken over the larger side, so a
+// point a screen away stays finite.
 float rectDistance(vec2 px, vec4 rect, float radius) {
     vec2 half_ = rect.zw * 0.5;
-    vec2 q = abs(px - rect.xy - half_) - half_ + radius;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    vec2 q = abs(px - rect.xy - half_) - half_ + radius, o = max(q, 0.0);
+    float m = max(max(o.x, o.y), 1e-6);
+    float corner = roundingPower == 2.0 ? length(o) : m * pow(pow(o.x / m, roundingPower) + pow(o.y / m, roundingPower), 1.0 / roundingPower);
+    return corner + min(max(q.x, q.y), 0.0) - radius;
 }
 
 // Window i as the point px sees it: everything the plugin says of it, read
@@ -350,7 +359,7 @@ float impulseDistance(vec2 px, int k) {
 vec2 edgeNormal(vec2 px, vec4 rect, float radius) {
     vec2 p = px - rect.xy - rect.zw * 0.5;
     vec2 q = abs(p) - rect.zw * 0.5 + radius;
-    vec2 g = (q.x > 0.0 && q.y > 0.0) ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+    vec2 g = (q.x > 0.0 && q.y > 0.0) ? normalize(pow(q / max(q.x, q.y), vec2(roundingPower - 1.0))) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     return g * vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
 }
 

@@ -1,4 +1,4 @@
-// omarchy-cinema contract 18
+// omarchy-cinema contract 19
 // Ferrofluid: a tray of heavy, viscous black magnetic fluid under a dark
 // studio. Unlike water, ferrofluid does not ripple away: it heaves with inertia
 // toward nearby windows, sloshes and smears sideways in viscous mounds when a

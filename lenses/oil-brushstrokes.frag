@@ -1,4 +1,4 @@
-// omarchy-cinema contract 18
+// omarchy-cinema contract 19
 // Oil Brushstrokes (lens, from Gruvbox): the wallpaper Omarchy shows,
 // repainted live in oil. Whatever painting it is, each point reads which way
 // the painting's own edges run there (a structure tensor of its light) and

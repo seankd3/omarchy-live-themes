@@ -3,20 +3,22 @@
 // tools/check-materials holds them to. Standard library only, so the check
 // builds it alone; main.cpp includes it inside its namespace.
 //
-// Each file is colors.toml's flat `key = "value"` lines. Later layers win:
+// Each file is colors.toml's flat `key = "value"` lines, or a bare number or
+// word as Omarchy's materials write them (`rounding_power = 3.5`). Later layers win:
 // the engine's materials/<name>.toml, the user's
 // ~/.config/omarchy/materials/<name>.toml, the theme's own material.toml,
 // and the theme's colors.toml. <name> is colors.toml's `material`, else
 // material.toml's `base`, and only [a-z0-9-]+, so a name is never a path.
 // grain, sheen and dispersion are the older names of tooth, specular and
-// refract.
+// refract, and surface_alpha Omarchy's name for glass.
 
 using SSettings = std::map<std::string, std::string, std::less<>>;
 
 // A file's settings by their current names, and whether it is there.
 inline std::pair<SSettings, bool> readSettings(const std::string& path) {
-    static const std::regex                                                   LINE(R"re(^\s*([a-z0-9_]+)\s*=\s*"([^"]*)")re");
-    static const std::array<std::pair<std::string_view, std::string_view>, 3> ALIASES{{{"grain", "tooth"}, {"sheen", "specular"}, {"dispersion", "refract"}}};
+    static const std::regex LINE(R"re(^\s*([a-z0-9_]+)\s*=\s*(?:"([^"]*)"|([A-Za-z0-9_.+-]+)\s*(?:#|$)))re");
+    static const std::array<std::pair<std::string_view, std::string_view>, 4> ALIASES{
+        {{"grain", "tooth"}, {"sheen", "specular"}, {"dispersion", "refract"}, {"surface_alpha", "glass"}}};
     std::ifstream                                                             file(path);
     const bool                                                                there = file.is_open();
     SSettings                                                                 out;
@@ -28,7 +30,7 @@ inline std::pair<SSettings, bool> readSettings(const std::string& path) {
         const auto alias = std::ranges::find(ALIASES, key, &std::pair<std::string_view, std::string_view>::first);
         if (alias != ALIASES.end())
             key = alias->second;
-        auto       value = match[2].str();
+        auto       value = match[2].matched ? match[2].str() : match[3].str();
         const auto first = value.find_first_not_of(" \t"), last = value.find_last_not_of(" \t");
         out[key] = first == std::string::npos ? "" : value.substr(first, last - first + 1);
     }

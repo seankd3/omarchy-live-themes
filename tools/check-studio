@@ -320,11 +320,10 @@ def shots(studio, out, home):
         # A setting dragged changes the glass by twice what the world moves
         # on its own: wii's opaque porcelain, matte-black's metal and
         # kanagawa's lacquer over its lens. wii's ground is #f4f5f7, 4% from
-        # white, so its specular and a rim above 0, which move a pixel toward
-        # white, are under a level there as on the desktop: its tooth, a rim
-        # below 0 and the light hold it.
+        # white, where a lift toward white is under a level: its specular and
+        # a rim above 0 show by the shade on the side turned from the light.
         cases = [
-            ("wii", "Tooth", "1"), ("wii", "Rim", "-1"),
+            ("wii", "Tooth", "1"), ("wii", "Rim", "-1"), ("wii", "Specular", "1"), ("wii", "Rim", "1"),
             ("matte-black", "Tooth", "1"), ("matte-black", "Rim width", "16"), ("matte-black", "Specular", "1"), ("matte-black", "Gloss", "1"),
             ("kanagawa", "Specular", "1"), ("kanagawa", "Rim width", "24"), ("kanagawa", "Glass", "1"),
         ]
@@ -333,6 +332,12 @@ def shots(studio, out, home):
             time.sleep(2.5)
             effect, drift = edited(browser, slide(key, value))
             check(effect >= max(0.003, 2 * drift), f"{slug}: {key.lower()} at {value} changes {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
+        # A hard offset shadow is a flat card at the window's edge, not a
+        # soft falloff over its range.
+        browser.open(f"{studio.url}/?theme=wii")
+        time.sleep(2.5)
+        effect, drift = edited(browser, "[...document.querySelectorAll('.axis')].find(r => r.querySelector('.axis-label span').textContent === 'Shadow edge').querySelector('.seg[data-val=\"true\"]').click()")
+        check(effect >= max(0.003, 2 * drift), f"wii: a hard offset shadow changes {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
         for slug in ("wii", "matte-black", "kanagawa"):
             browser.open(f"{studio.url}/?theme={slug}&tab=world")
             time.sleep(2.5)

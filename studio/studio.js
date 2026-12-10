@@ -44,7 +44,9 @@ const MATERIAL_GROUPS = [
   ] },
   { title: "Form, Chrome & Motion", closed: true, rows: [
     range("radius", "Radius", 0, 24, 1, 0, { unit: "px" }),
+    range("rounding_power", "Squircle power", 2, 5, 0.1, 2),
     choice("seg", "elevation", "Elevation", [["flat", "Flat"], ["bevel", "Bevel"], ["shadow", "Shadow"], ["glow", "Glow"]], "flat"),
+    choice("seg", "shadow_sharp", "Shadow edge", [["false", "Soft"], ["true", "Hard offset"]], "false"),
     choice("seg", "motion", "Motion", [["glide", "Glide"], ["snap", "Snap"], ["spring", "Spring"], ["step", "Step"]], "glide"),
     choice("seg", "density", "Density", [["tight", "Tight"], ["balanced", "Balanced"], ["airy", "Airy"]], "balanced"),
     choice("seg", "control_shape", "Controls", [["match", "Match"], ["pill", "Pill"]], "match"),
@@ -62,7 +64,7 @@ const MATERIAL_GROUPS = [
 const WORLD_ROWS = [range("reach", "Shader reach", 0, 1200, 50, 600, { unit: "px" })];
 // What a new material takes from the theme: its surface and how its windows
 // stand and move, the keys the engine's own materials hold.
-const CAPTURED = new Set([...MATERIAL_GROUPS.slice(0, 3).flatMap(g => g.rows.map(r => r.key)), "elevation", "motion", "density", "line"]);
+const CAPTURED = new Set([...MATERIAL_GROUPS.slice(0, 3).flatMap(g => g.rows.map(r => r.key)), "rounding_power", "elevation", "shadow_sharp", "motion", "density", "line"]);
 
 // main.cpp's MATERIAL_KEYS: each surface term, without its key, and its range.
 const TERMS = {
@@ -72,12 +74,14 @@ const TERMS = {
 };
 // film.lua's ELEVATION and LIFT: each window's shadow (range px, render
 // power, its colour's alpha focused and not) and how far it falls from the
-// key light; a glow is the accent's and stays centred.
+// key light; a glow is the accent's and stays centred. A sharp shadow
+// (shadow_sharp) is a flat card spread SHARP_RANGE px, as film.lua sets it.
 const ELEVATION = {
   bevel: { range: 10, power: 4, rgb: "#080a0f", on: 0x55, off: 0x26, lift: 3 },
   shadow: { range: 32, power: 3, rgb: "#080a0f", on: 0x44, off: 0x1e, lift: 8 },
   glow: { range: 26, power: 3, rgb: null, on: 0x44, off: 0x14, lift: 0 },
 };
+const SHARP_RANGE = 2;
 const DENSITY = { tight: 0.55, balanced: 1, airy: 1.25 };
 const LIGHT_PRESETS = [["NW", 135], ["N", 90], ["NE", 45], ["W", 180], ["SE", 315], ["S", 270]];
 const LENS_LOOK = {
@@ -215,12 +219,15 @@ void main() {
     gl_Position = vec4(v_px.x / resolution.x * 2.0 - 1.0, 1.0 - v_px.y / resolution.y * 2.0, 0.0, 1.0);
 }`;
 
+// A rounded box's signed distance, its corners the superellipse Hyprland
+// rounds with (rounding.glsl): roundingPower 2 a circle's arc, more a squircle.
 const ROUNDED = `
+uniform float roundingPower;
 float roundedBox(vec2 p, vec4 r, float k) {
     vec2 h = r.zw * 0.5;
     float rr = min(k, min(h.x, h.y));
-    vec2 q = abs(p - r.xy - h) - (h - vec2(rr));
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - rr;
+    vec2 q = abs(p - r.xy - h) - (h - vec2(rr)), o = max(q, 0.0);
+    return pow(pow(o.x, roundingPower) + pow(o.y, roundingPower), 1.0 / roundingPower) + min(max(q.x, q.y), 0.0) - rr;
 }`;
 
 const RING = `#version 300 es
@@ -239,7 +246,8 @@ void main() {
 
 // A window's shadow as Hyprland draws one with film.lua's settings: its
 // rounded box moved `offset` away from the key light, falling off over
-// `range` px at `power`, and never under the window itself.
+// `range` px at `power`, or flat to `range` px when sharp, and never under
+// the window itself.
 const SHADOW = `#version 300 es
 precision highp float;
 in vec2 v_px;
@@ -248,12 +256,13 @@ uniform vec2 offset;
 uniform float rounding;
 uniform float range;
 uniform float power;
+uniform float sharp;
 uniform vec4 colour;
 layout(location = 0) out vec4 fragColor;
 ${ROUNDED}
 void main() {
     float d = roundedBox(v_px - offset, rect, rounding);
-    float a = pow(1.0 - smoothstep(0.0, range, max(d, 0.0)), power);
+    float a = sharp > 0.5 ? 1.0 - smoothstep(range - 0.5, range + 0.5, d) : pow(1.0 - smoothstep(0.0, range, max(d, 0.0)), power);
     fragColor = colour * a * smoothstep(-0.5, 0.5, roundedBox(v_px, rect, rounding));
 }`;
 
@@ -526,6 +535,8 @@ const byId = id => windows.find(w => w.id === id);
 document.addEventListener("visibilitychange", () => { clock.clocked = 0; });
 
 const radius = () => clamp(num(state.settings, "radius", 0), 0, 24);
+const roundingPower = () => clamp(num(state.settings, "rounding_power", 2), 1, 10);
+const sharpShadow = () => setting("shadow_sharp", "false") === "true";
 const border = () => setting("line_width", "1") === "2" ? 2 : 1;
 // film.lua's room(): 64 px for each 1440 of the screen's shorter side, times
 // the density.
@@ -666,7 +677,7 @@ function buildScene(t, empty) {
   focus.alpha = focused >= 0 ? shown[focused].alpha : focus.alphaFrom * (1 - k);
   const r = radius();
   return {
-    time: clock.time, size, reserved: [BAR, 0, 0, 0], focused, focus: focus.drawn, focusAlpha: focus.alpha, voice,
+    time: clock.time, size, reserved: [BAR, 0, 0, 0], roundingPower: roundingPower(), focused, focus: focus.drawn, focusAlpha: focus.alpha, voice,
     windows: shown.map((w, i) => ({ rect: w.rect, alpha: w.alpha, rounding: r, lift: w.lift, depth: shown.length - 1 - i, velocity: w.velocity })),
     impulses: impulses.map(e => ({ at: e.at, age: t - e.start, strength: e.strength, kind: e.kind, window: index.has(e.id) ? index.get(e.id) : -1 })),
   };
@@ -764,14 +775,14 @@ function filmProgram(prog, u, area, spread) {
 const drawQuad = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
 // A pane of the plugin's glass over the frost: `box` in logical px, its
-// rounding as Hyprland clips it (roundingPower 2, Hyprland's default).
+// rounding as Hyprland clips it, at the theme's rounding_power.
 function glassBox(tex, box, alpha, rounding) {
   const prog = opaque(state.settings) ? glassProg.solid : glassProg.glass;
   gl.useProgram(prog.p);
   setUniforms(prog, {
     resolution: size, area: box, alpha, tex: 0, blurredBG: 1,
     topLeft: [box[0] * scale, (size[1] - box[1] - box[3]) * scale], fullSize: [box[2] * scale, box[3] * scale],
-    radius: Math.min(rounding, box[2] / 2, box[3] / 2) * scale, roundingPower: 2,
+    radius: Math.min(rounding, box[2] / 2, box[3] / 2) * scale, roundingPower: roundingPower(),
   });
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, coarse.frostTex);
@@ -785,11 +796,12 @@ function shadowOf(r, lit, alpha) {
   const offset = [-Math.cos(a) * e.lift, Math.sin(a) * e.lift];
   const rgb = e.rgb ? rgb01(e.rgb) : palette().accent || [1, 1, 1];
   const k = (lit ? e.on : e.off) / 255 * alpha;
-  const pad = e.range + e.lift + 2;
+  const sharp = sharpShadow(), range = sharp ? SHARP_RANGE : e.range;
+  const pad = range + e.lift + 2;
   gl.useProgram(shadowProg.p);
   setUniforms(shadowProg, {
     resolution: size, area: [r[0] - pad, r[1] - pad, r[2] + 2 * pad, r[3] + 2 * pad],
-    rect: r, offset, rounding: radius(), range: e.range, power: e.power, colour: [...rgb.map(v => v * k), k],
+    rect: r, offset, rounding: radius(), roundingPower: roundingPower(), range, power: e.power, sharp: sharp ? 1 : 0, colour: [...rgb.map(v => v * k), k],
   });
   drawQuad();
 }
@@ -843,7 +855,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
     gl.useProgram(ringProg.p);
     setUniforms(ringProg, {
       resolution: size, area: [box[0] - width - 1, box[1] - width - 1, box[2] + 2 * width + 2, box[3] + 2 * width + 2],
-      rect: box, width, rounding, colour: accent.map(v => v * (lit ? 1 : 0.45) * w.alpha).concat(w.alpha),
+      rect: box, width, rounding, roundingPower: roundingPower(), colour: accent.map(v => v * (lit ? 1 : 0.45) * w.alpha).concat(w.alpha),
     });
     drawQuad();
     if (film.frame) {
@@ -1147,7 +1159,7 @@ function drawSwatches() {
       const e = ELEVATION[elevation], a = lightAngle() * Math.PI / 180;
       x.save();
       x.shadowColor = elevation === "glow" ? accent + "aa" : "rgba(0,0,0,0.6)";
-      x.shadowBlur = e.range / 2;
+      x.shadowBlur = s.shadow_sharp === "true" ? 0 : e.range / 2;
       x.shadowOffsetX = -Math.cos(a) * e.lift;
       x.shadowOffsetY = Math.sin(a) * e.lift;
       path();
