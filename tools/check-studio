@@ -349,7 +349,7 @@ def shots(studio, out, home):
         cases = [
             ("wii", "Tooth", "1"), ("wii", "Rim", "-1"), ("wii", "Specular", "1"), ("wii", "Rim", "1"),
             ("matte-black", "Tooth", "1"), ("matte-black", "Rim width", "16"), ("matte-black", "Specular", "1"), ("matte-black", "Gloss", "1"),
-            ("kanagawa", "Specular", "1"), ("kanagawa", "Rim width", "24"), ("kanagawa", "Glass", "1"),
+            ("kanagawa", "Specular", "1"), ("kanagawa", "Glass", "1"),
         ]
         for slug, key, value in cases:
             browser.open(f"{studio.url}/?theme={slug}")

@@ -1843,7 +1843,10 @@ void main() {
             if (ctx.m_data.damage.empty() && !frosting && !gpu.frame.id)
                 return {};
             // The textures and windows for this frame, read by the passes after it.
+            // Every write here (the RGBA16F physics field, coarse world, frost
+            // and opaque backdrop) replaces its target; Hyprland leaves blend on.
             const SGuest guest;
+            g_pHyprRenderer->blend(false);
             const CTimed timed(coarse, state.watchdog, monitor);
             glBindBuffer(GL_UNIFORM_BUFFER, gpu.windows);
             uploadShapes(monitor, state.drawn.shapes);
