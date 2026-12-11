@@ -9,7 +9,8 @@ import qs.Ui
 // Theme Studio: the applied theme's material, light, lens and palette,
 // docked on the right over the desktop it changes. Every read and write goes
 // through studio-ctl (tools/studio-ctl), which answers with the theme's whole
-// state; the panel draws that state and nothing else.
+// state; the panel draws that state, and a control's value from when it is
+// moved until the answer to it comes.
 //   omarchy-shell shell summon cinema.studio
 Item {
   id: root
@@ -25,7 +26,17 @@ Item {
   property string snapshotSlug: ""
   property string problem: ""
   property bool savingMaterial: false
+
+  // Calls wait in `queue` and run one at a time, in the order asked; the
+  // settings of controls being dragged wait in `pendingPreview`, the latest
+  // of each, and run when no call waits, so a preview never lands after the
+  // call it would undo. `held` is each moved control's value until the
+  // answer to its call (seq) comes; 0 while it is dragged.
   property var queue: []
+  property var pendingPreview: null
+  property var running: null
+  property var held: ({})
+  property int seq: 0
 
   property string ctl: Quickshell.env("HOME") + "/.local/share/omarchy-cinema/tools/studio-ctl"
   readonly property color ink: Commons.Color.popups.text
@@ -62,25 +73,76 @@ Item {
     else root.close()
   }
 
-  // Calls run one at a time, in the order asked, so a quick run of edits
-  // lands as made.
   function run(args) {
-    root.queue = root.queue.concat([args])
+    root.seq += 1
+    root.queue = root.queue.concat([{ args: args, seq: root.seq }])
     root.pump()
+    return root.seq
   }
 
   function pump() {
-    if (ctlProcess.running || root.queue.length === 0) return
-    ctlProcess.command = ["python3", root.ctl].concat(root.queue[0])
-    root.queue = root.queue.slice(1)
+    if (ctlProcess.running) return
+    if (root.queue.length > 0) {
+      root.running = root.queue[0]
+      root.queue = root.queue.slice(1)
+      ctlProcess.command = ["python3", root.ctl].concat(root.running.args)
+    } else if (root.pendingPreview) {
+      root.running = null
+      ctlProcess.command = ["python3", root.ctl, "preview", "--json", JSON.stringify(root.pendingPreview)]
+      root.pendingPreview = null
+    } else return
     ctlProcess.running = true
   }
 
   function apply(patch) {
-    root.run(["apply", "--theme", root.studio.slug, "--json", JSON.stringify(patch)])
+    return root.run(["apply", "--theme", root.studio.slug, "--json", JSON.stringify(patch)])
   }
 
-  function received(exitCode, out, err) {
+  function heldValue(key, otherwise) {
+    var h = root.held[key]
+    return h ? h.value : otherwise
+  }
+
+  function hold(key, value, seq) {
+    var next = Object.assign({}, root.held)
+    if (seq === undefined) delete next[key]
+    else next[key] = { value: value, seq: seq }
+    root.held = next
+  }
+
+  // A control moved: shown at once on the desktop.
+  function preview(key, value) {
+    root.hold(key, value, 0)
+    var next = Object.assign({}, root.pendingPreview || {})
+    next[key] = value
+    root.pendingPreview = next
+    root.pump()
+  }
+
+  // A control let go: applied, or, where the theme already has it, its
+  // preview put back.
+  function release(key, value, current) {
+    if (value === current) {
+      root.preview(key, value)
+      root.hold(key)
+      return
+    }
+    if (root.pendingPreview && key in root.pendingPreview) {
+      var next = Object.assign({}, root.pendingPreview)
+      delete next[key]
+      root.pendingPreview = Object.keys(next).length > 0 ? next : null
+    }
+    var p = {}
+    p[key] = value
+    root.hold(key, value, root.apply(p))
+  }
+
+  // The answer to call `seq`: every control it applied shows the theme again.
+  function received(seq, exitCode, out, err) {
+    var next = {}
+    for (var key in root.held)
+      if (root.held[key].seq === 0 || root.held[key].seq > seq) next[key] = root.held[key]
+    root.held = next
     if (exitCode !== 0) {
       root.problem = String(err || "").trim().replace(/^studio-ctl: /, "")
       return
@@ -115,7 +177,8 @@ Item {
     stdout: StdioCollector { id: ctlOut; waitForEnd: true }
     stderr: StdioCollector { id: ctlErr; waitForEnd: true }
     onExited: function(exitCode) {
-      root.received(exitCode, ctlOut.text, ctlErr.text)
+      if (root.running) root.received(root.running.seq, exitCode, ctlOut.text, ctlErr.text)
+      else if (exitCode !== 0) root.problem = String(ctlErr.text || "").trim().replace(/^studio-ctl: /, "")
       root.pump()
     }
   }
@@ -410,11 +473,8 @@ Item {
                   width: Style.space(132)
                   height: width
 
-                  // Held from the press until studio-ctl answers, so the
-                  // sun stays where it was let go.
-                  property bool held: false
-                  property real dragAngle: 0
-                  readonly property real angle: held ? dragAngle : (root.studio ? root.studio.lightAngle : 135)
+                  readonly property real current: root.studio ? root.studio.lightAngle : 135
+                  readonly property real angle: root.heldValue("light_angle", current)
                   readonly property real knob: Style.space(9)
 
                   function angleAt(x, y) {
@@ -482,16 +542,10 @@ Item {
                   MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onPressed: function(mouse) { compass.dragAngle = compass.angleAt(mouse.x, mouse.y); compass.held = true }
-                    onPositionChanged: function(mouse) { compass.dragAngle = compass.angleAt(mouse.x, mouse.y) }
-                    onReleased: root.apply({ light_angle: compass.dragAngle })
-                    onCanceled: compass.held = false
-                  }
-
-                  Connections {
-                    target: root
-                    function onStudioChanged() { compass.held = false }
-                    function onProblemChanged() { if (root.problem !== "") compass.held = false }
+                    onPressed: function(mouse) { root.preview("light_angle", compass.angleAt(mouse.x, mouse.y)) }
+                    onPositionChanged: function(mouse) { root.preview("light_angle", compass.angleAt(mouse.x, mouse.y)) }
+                    onReleased: root.release("light_angle", compass.angle, compass.current)
+                    onCanceled: root.release("light_angle", compass.current, compass.current)
                   }
                 }
               }
@@ -506,10 +560,13 @@ Item {
 
               PanelSectionHeader { text: strings.t("surface"); foreground: root.ink }
 
+              // By index, so an answer that comes while a slider is
+              // dragged keeps that slider, and the drag.
               Repeater {
-                model: root.studio ? root.studio.controls : []
+                model: root.studio ? root.studio.controls.length : 0
                 delegate: Column {
-                  required property var modelData
+                  required property int index
+                  readonly property var modelData: root.studio.controls[index]
                   width: content.width
                   spacing: Style.spacing.xxs
 
@@ -564,15 +621,11 @@ Item {
                     maximum: modelData.max
                     step: modelData.step
                     integer: modelData.step >= 1
-                    value: modelData.value
+                    value: root.heldValue(modelData.key, modelData.value)
                     fillColor: Commons.Color.accent
                     knobColor: root.ink
-                    onReleased: function(value) {
-                      if (value === modelData.value) return
-                      var p = {}
-                      p[modelData.key] = value
-                      root.apply(p)
-                    }
+                    onMoved: function(value) { root.preview(modelData.key, value) }
+                    onReleased: function(value) { root.release(modelData.key, value, modelData.value) }
                   }
                 }
               }

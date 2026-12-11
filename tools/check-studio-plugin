@@ -7,12 +7,21 @@ theme folder of its own, so nothing of the real user's is read or written:
   omarchy-plugin-validate's verdict where Omarchy is installed, and every
   string the panel shows in i18n/en.json;
 - the panel shows no text as rich text, animates only for Style.duration(),
-  and starts no shell;
+  and starts no shell; a slider and the light preview while dragged and
+  hold the value they were let go at;
 - state is the theme as tools/materials.py and theme-build.py read it;
 - apply picks a material whole, sets a slider (on its step), an ink and a
   lens, gives a key back to the material, keeps colors.toml's comments,
   order and older key names, and refuses a value out of its span, an ink that is no colour,
   a name that is a path, and a key the panel never sets;
+- preview puts a dragged setting into the applied theme as Omarchy staged
+  it, keeping its older key name, tells Hyprland (`cinema live`, a config
+  reload where the plugin is older, the corners and frost by Lua unless a
+  Corners toggle holds the corners), and refuses what apply refuses and any
+  setting but the surface's;
+- apply of the surface alone restages the theme's files Omarchy staged and
+  reloads Hyprland's config, with no omarchy-theme-refresh and no folder
+  icons; an ink, a material, or glass turning solid refreshes every app;
 - save-material writes the user's material and puts the theme on it;
   revert puts colors.toml back as it was, byte for byte;
 - an Omarchy theme is never written: its colors.toml is copied into the
@@ -29,9 +38,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,6 +95,10 @@ def plugin():
     check(not re.search(r"\b(ba)?sh\b[\"',\s]+-c\b", qml), "the panel starts no shell")
     commands = re.findall(r"command\s*=\s*([^\n]*)", qml)
     check(commands and all(c.strip().startswith("[") for c in commands), "every command is an argv list")
+    check("value: root.heldValue(modelData.key, modelData.value)" in qml and "onMoved: function(value) { root.preview(modelData.key, value) }" in qml
+          and "onReleased: function(value) { root.release(modelData.key, value, modelData.value) }" in qml,
+          "a slider previews while dragged and holds where it was let go")
+    check(qml.count('root.preview("light_angle"') == 2 and 'root.release("light_angle", compass.angle' in qml, "the light previews while dragged and holds where it was let go")
 
     strings = json.loads((PLUGIN / "i18n/en.json").read_text())
     check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
@@ -96,6 +111,32 @@ def plugin():
 def run(env, *args):
     done = subprocess.run([sys.executable, str(CTL), *args], env=env, capture_output=True, text=True)
     return done.returncode, (json.loads(done.stdout) if done.returncode == 0 else None), done.stderr.strip()
+
+
+class Hyprland:
+    """A Hyprland socket that writes down each request and answers `cinema
+    live` as the plugin loaded does: "ok", or, from one older, "unknown
+    request"."""
+
+    def __init__(self, runtime):
+        self.requests, self.live = [], "ok\n"
+        (runtime / "hypr/check").mkdir(parents=True)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(runtime / "hypr/check/.socket.sock"))
+        self.server.listen()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            conn, _ = self.server.accept()
+            with conn:
+                request = conn.recv(65536).decode()
+                self.requests.append(request)
+                conn.sendall((self.live if request == "/cinema live" else "ok").encode())
+
+    def take(self):
+        taken, self.requests = self.requests, []
+        return taken
 
 
 def digest(folder):
@@ -190,9 +231,63 @@ def door(strings, used):
         code, s, err = run(env, "revert", "--no-refresh", "--json", json.dumps({"snapshot": original}))
         check(code == 0 and colors.read_text() == original and s["material"] == "smoked", f"revert puts colors.toml back byte for byte {err}")
 
-        colors.write_text(original.replace('glass = "0.7"', 'glass = "clear"'))
+        colors.write_text(re.sub(r'^glass = "[^"]*"', 'glass = "clear"', original, flags=re.M))
         code, s, err = run(env, "state")
         check(code == 0 and next(c for c in s["controls"] if c["key"] == "glass")["value"] == 0.85, f"a setting that is no number reads as its default {err}")
+        colors.write_text(original)
+
+        hypr = Hyprland(Path(tmp))
+        bin_ = Path(tmp) / "bin"
+        bin_.mkdir()
+        refreshed = Path(tmp) / "refreshed"
+        (bin_ / "omarchy-theme-refresh").write_text(f"#!/bin/sh\necho >>{refreshed}\n")
+        (bin_ / "omarchy-theme-refresh").chmod(0o755)
+        env |= {"XDG_RUNTIME_DIR": tmp, "HYPRLAND_INSTANCE_SIGNATURE": "check", "PATH": f"{bin_}:{env['PATH']}"}
+        staged = home / ".local/state/omarchy/current/theme"
+        run(env, "apply", "--no-refresh", "--json", '{"glass": 0.6}')
+        staged.mkdir()
+        for name in ("colors.toml", "theme.json", "theme.css"):
+            shutil.copyfile(themes / "gruvbox" / name, staged / name)
+        held, mine = colors.read_text(), (staged / "colors.toml").read_text()
+
+        hypr.live = "unknown request"
+        code, out, err = run(env, "preview", "--json", '{"tooth": 0.3}')
+        text = (staged / "colors.toml").read_text()
+        check(code == 0 and out == {"ok": True} and 'grain = "0.3"' in text.splitlines() and text.count("grain") == mine.count("grain") and not re.search(r"^tooth\b", text, re.M),
+              f"preview sets the staged theme's setting under its older name {err}")
+        check(colors.read_text() == held, "preview leaves the theme's own folder")
+        check(hypr.take() == ["/cinema live", "/reload"], "an older plugin reads a preview with a config reload")
+        hypr.live = "ok\n"
+        code, _, err = run(env, "preview", "--json", '{"glass": 0.5, "radius": 7.6, "frost": 2.3}')
+        check(code == 0 and materials.read(staged / "colors.toml")["glass"] == "0.5", f"preview sets several settings at once {err}")
+        check(hypr.take() == ["/eval hl.config({ decoration = { rounding = 8, blur = { size = 2.25 } } })", "/cinema live"],
+              "preview sets the corners and frost by Lua and has the plugin read the theme at once")
+        toggle = home / ".local/state/omarchy/toggles/hypr/corners-sharp.lua"
+        toggle.parent.mkdir(parents=True)
+        toggle.touch()
+        code, _, _ = run(env, "preview", "--json", '{"radius": 12}')
+        check(code == 0 and hypr.take() == [], "a Corners toggle holds the corners through a preview")
+        toggle.unlink()
+        mine = (staged / "colors.toml").read_text()
+        for patch, why in (({"glass": 5}, "a slider out of its span"), ({"accent": "#000000"}, "an ink"), ({"glass": None}, "a setting taken out"),
+                           ({"lens": "still"}, "a lens"), ([], "a patch that is no object")):
+            code, _, err = run(env, "preview", "--json", json.dumps(patch))
+            check(code == 1 and err.startswith("studio-ctl: ") and (staged / "colors.toml").read_text() == mine and hypr.take() == [], f"preview refuses {why}")
+
+        shutil.rmtree(themes / "gruvbox/icons", ignore_errors=True)
+        code, s, err = run(env, "apply", "--json", '{"glass": 0.65, "light_angle": 200}')
+        check(code == 0 and s["raw"]["glass"] == "0.65" and s["lightAngle"] == 200, f"apply sets the surface {err}")
+        check(all((staged / n).read_text() == (themes / "gruvbox" / n).read_text() for n in ("colors.toml", "theme.json", "theme.css")),
+              "a surface change restages the theme's files")
+        check(not (staged / "gtk.css").exists(), "a file Omarchy did not stage stays out")
+        check(hypr.take() == ["/reload"] and not refreshed.exists() and not (themes / "gruvbox/icons").exists(),
+              "a surface change reloads Hyprland's config, with no omarchy-theme-refresh and no folder icons")
+        for patch, why in (({"glass": 1}, "glass turning solid"), ({"glass": 0.6}, "glass turning back from solid"),
+                           ({"accent": "#aabbcc"}, "an ink"), ({"material": "frosted"}, "a material")):
+            refreshed.unlink(missing_ok=True)
+            code, _, err = run(env, "apply", "--json", json.dumps(patch))
+            check(code == 0 and refreshed.exists() and hypr.take() == [], f"{why} refreshes every app {err}")
+        check((themes / "gruvbox/icons").is_dir(), "a full refresh draws the folder icons")
         colors.write_text(original)
 
         stocked = digest(stock)

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent / "materials"
@@ -38,6 +39,68 @@ def parse(text):
             out.pop(key, None)
             out[key] = (m.group(2) if m.group(2) is not None else m.group(3)).strip()
     return out
+
+
+def serialize(existing_text, colors, groups=()):
+    """colors.toml's text with colors' settings: each line it has kept in
+    place under the name it uses, a setting it lacks added in groups' order
+    (name, keys) and then by name, and one cleared to none or "" taken out."""
+    remaining = {k: str(v) for k, v in colors.items() if v is not None and str(v) != ""}
+    out = []
+    if existing_text:
+        for line in existing_text.splitlines():
+            m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)(?:"([^"]*)"|[A-Za-z0-9_.+-]+(?=\s*(?:#|$)))(.*)$', line)
+            if m:
+                indent, key, eq, _old, tail = m.groups()
+                name = ALIASES.get(key, key)
+                if name in remaining:
+                    val = remaining.pop(name).replace('"', '\\"')
+                    out.append(f'{indent}{key}{eq}"{val}"{tail}')
+                # If key was cleared (e.g. frost removed when glass=1), drop the line.
+                continue
+            out.append(line)
+        if remaining:
+            if out and out[-1].strip() != "":
+                out.append("")
+            for _, keys in groups:
+                for key in keys:
+                    if key in remaining:
+                        val = remaining.pop(key).replace('"', '\\"')
+                        out.append(f'{key} = "{val}"')
+            for key, val in sorted(remaining.items()):
+                out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
+        return "\n".join(out).rstrip() + "\n"
+
+    # Fresh canonical colors.toml for newly created themes.
+    for _, keys in groups:
+        section = []
+        for key in keys:
+            if key in remaining:
+                val = remaining.pop(key).replace('"', '\\"')
+                section.append(f'{key} = "{val}"')
+        if section:
+            if out:
+                out.append("")
+            out.extend(section)
+    for key, val in sorted(remaining.items()):
+        out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
+    return "\n".join(out) + "\n"
+
+
+def write_atomic(path, content):
+    """path's text made content in one step: a reader sees the old or the new."""
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def read(path):

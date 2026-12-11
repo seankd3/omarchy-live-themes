@@ -263,7 +263,10 @@ inline void readWallpaper() {
         redraw(monitor);
 }
 
-inline void readTheme() {
+// The theme read from where Omarchy stages it. `instant` is a control being
+// dragged (`hyprctl cinema live`): its look lands with no cross-fade, and the
+// film is not compiled again unless its shader changed.
+inline void readTheme(bool instant = false) {
     const auto              dir = themeDir();
     static const std::regex HEX("#([0-9a-fA-F]{6})");
     const auto [settings, named] = settingsOf(dir, engineDir() + "/materials");
@@ -303,8 +306,8 @@ inline void readTheme() {
     std::error_code error;
     g->films = filmShaders(dir, lens, named);
     if (g->shades[0])
-        lookAt(lookOf());
-    loadShader(dir, resolveShaderPath(g->films, std::filesystem::canonical(stateDir() + "/current/background", error).string()), true);
+        lookAt(lookOf(), instant);
+    loadShader(dir, resolveShaderPath(g->films, std::filesystem::canonical(stateDir() + "/current/background", error).string()), !instant);
 
     readGlyphs(dir + "/glyphs.png");
     if (!g->source.empty())

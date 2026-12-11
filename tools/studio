@@ -174,51 +174,6 @@ def active_lens(theme_dir, settings):
     return "backdrop.frag" if (theme_dir / "backdrop.frag").is_file() else "still"
 
 
-def serialize_colors_toml(existing_text, colors):
-    """Updates existing colors.toml preserving comments/order where possible,
-    appending any newly set keys and removing keys explicitly cleared to empty."""
-    remaining = {k: str(v) for k, v in colors.items() if v is not None and str(v) != ""}
-    out = []
-    if existing_text:
-        for line in existing_text.splitlines():
-            m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)(?:"([^"]*)"|[A-Za-z0-9_.+-]+(?=\s*(?:#|$)))(.*)$', line)
-            if m:
-                indent, key, eq, _old, tail = m.groups()
-                name = materials.ALIASES.get(key, key)
-                if name in remaining:
-                    val = remaining.pop(name).replace('"', '\\"')
-                    out.append(f'{indent}{key}{eq}"{val}"{tail}')
-                # If key was cleared (e.g. frost removed when glass=1), drop the line.
-                continue
-            out.append(line)
-        if remaining:
-            if out and out[-1].strip() != "":
-                out.append("")
-            for _, keys in COLOR_KEY_ORDER:
-                for key in keys:
-                    if key in remaining:
-                        val = remaining.pop(key).replace('"', '\\"')
-                        out.append(f'{key} = "{val}"')
-            for key, val in sorted(remaining.items()):
-                out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
-        return "\n".join(out).rstrip() + "\n"
-
-    # Fresh canonical colors.toml for newly created themes.
-    for _, keys in COLOR_KEY_ORDER:
-        section = []
-        for key in keys:
-            if key in remaining:
-                val = remaining.pop(key).replace('"', '\\"')
-                section.append(f'{key} = "{val}"')
-        if section:
-            if out:
-                out.append("")
-            out.extend(section)
-    for key, val in sorted(remaining.items()):
-        out.append(f'{key} = "{val.replace(chr(34), chr(92) + chr(34))}"')
-    return "\n".join(out) + "\n"
-
-
 def wallpaper_dirs(theme_dir):
     """Where a theme's backgrounds are: its own, the user's for it, and the
     stock theme's of its name (SPEC.md, "The wallpaper")."""
@@ -262,7 +217,7 @@ def build_theme_dir(theme_dir):
             files.pop(name, None)
             (theme_dir / name).unlink(missing_ok=True)
     for name, content in files.items():
-        TB.write_atomic(theme_dir / name, content)
+        materials.write_atomic(theme_dir / name, content)
     return list(files.keys())
 
 
@@ -396,7 +351,7 @@ def save_and_build(slug, colors, scenes=None):
         raise ValueError(f"Theme '{slug}' does not exist")
     toml_path = theme_dir / "colors.toml"
     existing = toml_path.read_text() if toml_path.is_file() else ""
-    toml_path.write_text(serialize_colors_toml(existing, colors))
+    toml_path.write_text(materials.serialize(existing, colors, COLOR_KEY_ORDER))
 
     if isinstance(scenes, dict):
         for rel, src in scenes.items():
@@ -462,7 +417,7 @@ def save_material(body):
     if target.resolve().parent != folder.resolve():
         raise ValueError("Refused: outside the materials folder")
     folder.mkdir(parents=True, exist_ok=True)
-    TB.write_atomic(target, head + lines)
+    materials.write_atomic(target, head + lines)
     return {"ok": True, "path": str(target), "scope": scope, "name": name, "materials": material_catalog()}
 
 

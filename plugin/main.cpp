@@ -699,7 +699,7 @@ void main() {
     bool        answering();
     bool        glassAttached();
     SLook       lookOf();
-    void        lookAt(const SLook& look);
+    void        lookAt(const SLook& look, bool instant = false);
     EMonitorState governor(const PHLMONITOR& monitor, Clock::time_point now);
     bool          onBattery(Clock::time_point now);
     SBoxExtents decorations(const PHLWINDOW& w);
@@ -1439,13 +1439,13 @@ void main() {
     // shows now, matching the palette before it as well as its own until it
     // lands, so a window an app has not yet redrawn stays glass, and each
     // pixel is held for the muted text of the palette it is in. With
-    // animations off, or no glass shown yet, it is there at once.
-    void lookAt(const SLook& look) {
+    // animations off, no glass shown yet, or `instant`, it is there at once.
+    void lookAt(const SLook& look, bool instant) {
         static auto ANIMATIONS = CConfigValue<Config::INTEGER>("animations:enabled");
         if (look == g->look)
             return;
         const auto now  = Clock::now();
-        const bool fade = *ANIMATIONS && glassAttached();
+        const bool fade = !instant && *ANIMATIONS && glassAttached();
         g->lookFrom     = fade ? between(g->lookFrom, g->look, faded(now)) : look;
         g->look         = look;
         g->fadeStart    = fade ? now : Clock::time_point{};
@@ -2455,6 +2455,22 @@ void main() {
         return out + "]}\n";
     }
 
+    // `hyprctl cinema` is describe(); `hyprctl cinema live` reads the theme
+    // again at once, for a control being dragged (tools/studio-ctl preview).
+    std::string answer(std::string_view request) {
+        if (const auto at = request.find("cinema"); at != std::string_view::npos)
+            request.remove_prefix(at + std::string_view("cinema").size());
+        const auto start = request.find_first_not_of(" \t\r\n");
+        request          = start == std::string_view::npos ? std::string_view() : request.substr(start, request.find_last_not_of(" \t\r\n") - start + 1);
+        if (request.empty())
+            return describe();
+        if (request == "live") {
+            readTheme(true);
+            return "ok\n";
+        }
+        return "unknown\n";
+    }
+
 } // namespace
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
@@ -2470,7 +2486,9 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g          = makeUnique<SState>();
     g->handle  = handle;
     g->command = HyprlandAPI::registerHyprCtlCommand(
-        handle, {.name = "cinema", .match = IPC::Socket1::COMMAND_MATCH_EXACT, .handler = [](const IPC::Socket1::SRequest&) { return IPC::Socket1::SResponse(describe()); }});
+        handle, {.name    = "cinema",
+                 .match   = IPC::Socket1::COMMAND_MATCH_PREFIX,
+                 .handler = [](const IPC::Socket1::SRequest& request) { return IPC::Socket1::SResponse(answer(request.command)); }});
     openFeed();
     readTheme();
     claimFadeouts();
