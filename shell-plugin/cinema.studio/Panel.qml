@@ -27,13 +27,16 @@ Item {
   property string problem: ""
   property bool savingMaterial: false
 
-  // Calls wait in `queue` and run one at a time, in the order asked; the
-  // settings of controls being dragged wait in `pendingPreview`, the latest
-  // of each, and run when no call waits, so a preview never lands after the
-  // call it would undo. `held` is each moved control's value until the
-  // answer to its call (seq) comes; 0 while it is dragged.
+  // Calls wait in `queue` and run one at a time, in the order asked, each
+  // once no preview is in flight. The settings of controls being dragged go
+  // down studio-ctl's live pipe one line at a time: while one is in flight
+  // the next wait in `pendingPreview`, the latest of each, and a call takes
+  // out those it sets, so a preview never lands after the call it would undo.
+  // `held` is each moved control's value until the answer to its call (seq)
+  // comes; 0 while it is dragged.
   property var queue: []
   property var pendingPreview: null
+  property bool liveBusy: false
   property var running: null
   property var held: ({})
   property int seq: 0
@@ -55,6 +58,21 @@ Item {
   property string paletteKey: ""
   readonly property var paletteCore: root.studio ? root.studio.palette.core : []
   readonly property var paletteSemantic: root.studio ? root.studio.palette.semantic : []
+  readonly property var swatches: paletteCore.concat(paletteSemantic)
+
+  // The grade: the whole palette turned, spread and lit as one in OKLCH,
+  // from `paletteBase`, the palette as it was when the grade was last at
+  // zero, so turns add up across drags until a theme is switched, reverted
+  // or a colour picked.
+  readonly property var grades: [
+    { key: "hue", min: -180, max: 180, unit: "°" },
+    { key: "contrast", min: -50, max: 50, unit: "%" },
+    { key: "brightness", min: -30, max: 30, unit: "%" }
+  ]
+  property var grade: ({ hue: 0, contrast: 0, brightness: 0 })
+  property var paletteBase: ({})
+  readonly property bool grading: grade.hue !== 0 || grade.contrast !== 0 || grade.brightness !== 0
+  readonly property var graded: root.shifted(paletteBase, grade)
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -69,6 +87,7 @@ Item {
   function close() {
     root.opened = false
     root.savingMaterial = false
+    root.pendingPreview = null
   }
 
   function requestClose() {
@@ -77,29 +96,57 @@ Item {
     else root.close()
   }
 
-  function run(args) {
+  // A call that `anchors` gives the palette a new base: the grade starts
+  // again from zero on the palette its answer brings.
+  function run(args, anchors) {
     root.seq += 1
-    root.queue = root.queue.concat([{ args: args, seq: root.seq }])
+    root.queue = root.queue.concat([{ args: args, seq: root.seq, anchors: !!anchors }])
     root.pump()
     return root.seq
   }
 
   function pump() {
-    if (ctlProcess.running) return
-    if (root.queue.length > 0) {
-      root.running = root.queue[0]
-      root.queue = root.queue.slice(1)
-      ctlProcess.command = ["python3", root.ctl].concat(root.running.args)
-    } else if (root.pendingPreview) {
-      root.running = null
-      ctlProcess.command = ["python3", root.ctl, "preview", "--json", JSON.stringify(root.pendingPreview)]
-      root.pendingPreview = null
-    } else return
+    if (ctlProcess.running || root.liveBusy || root.queue.length === 0) return
+    root.running = root.queue[0]
+    root.queue = root.queue.slice(1)
+    ctlProcess.command = ["python3", root.ctl].concat(root.running.args)
     ctlProcess.running = true
   }
 
-  function apply(patch) {
-    return root.run(["apply", "--theme", root.studio.slug, "--json", JSON.stringify(patch)])
+  function apply(patch, anchors) {
+    root.unpend(Object.keys(patch))
+    return root.run(["apply", "--theme", root.studio.slug, "--json", JSON.stringify(patch)], anchors)
+  }
+
+  // Settings shown on the desktop at once: down the live pipe now, or, with
+  // a line in flight, merged into the next.
+  function send(patch) {
+    root.pendingPreview = Object.assign({}, root.pendingPreview || {}, patch)
+    root.flush()
+  }
+
+  function flush() {
+    if (root.liveBusy || !liveProcess.running || !root.pendingPreview) return
+    liveProcess.write(JSON.stringify(root.pendingPreview) + "\n")
+    root.pendingPreview = null
+    root.liveBusy = true
+  }
+
+  function unpend(keys) {
+    if (!root.pendingPreview) return
+    var next = Object.assign({}, root.pendingPreview)
+    keys.forEach(function(key) { delete next[key] })
+    root.pendingPreview = Object.keys(next).length > 0 ? next : null
+  }
+
+  // The live pipe's answer to the line in flight.
+  function answered(line) {
+    var answer = null
+    try { answer = JSON.parse(line) } catch (e) { }
+    if (answer && answer.ok === false) root.problem = String(answer.error || "")
+    root.liveBusy = false
+    root.flush()
+    root.pump()
   }
 
   function heldValue(key, otherwise) {
@@ -120,35 +167,30 @@ Item {
     var existing = root.held[key]
     if (existing && existing.seq === 0 && existing.value === value) return
     root.hold(key, value, 0)
-    var next = Object.assign({}, root.pendingPreview || {})
-    next[key] = value
-    root.pendingPreview = next
-    root.pump()
+    var p = {}
+    p[key] = value
+    root.send(p)
   }
 
   // A control let go: applied, or, where the theme already has it, its
   // preview put back.
-  function release(key, value, current) {
+  function release(key, value, current, anchors) {
     if (value === current) {
       root.preview(key, value)
       root.hold(key)
       return
     }
-    if (root.pendingPreview && key in root.pendingPreview) {
-      var next = Object.assign({}, root.pendingPreview)
-      delete next[key]
-      root.pendingPreview = Object.keys(next).length > 0 ? next : null
-    }
     var p = {}
     p[key] = value
-    root.hold(key, value, root.apply(p))
+    root.hold(key, value, root.apply(p, anchors))
   }
 
-  // The answer to call `seq`: every control it applied shows the theme again.
-  function received(seq, exitCode, out, err) {
+  // The answer to call `seq`: every control it applied shows the theme
+  // again, and the grade starts from its palette where nothing holds it.
+  function received(call, exitCode, out, err) {
     var next = {}
     for (var key in root.held)
-      if (root.held[key].seq === 0 || root.held[key].seq > seq) next[key] = root.held[key]
+      if (root.held[key].seq === 0 || root.held[key].seq > call.seq) next[key] = root.held[key]
     root.held = next
     if (exitCode !== 0) {
       root.problem = String(err || "").trim().replace(/^studio-ctl: /, "")
@@ -158,11 +200,126 @@ Item {
     try { answer = JSON.parse(out) } catch (e) { }
     if (!answer || typeof answer.slug !== "string") return
     root.problem = ""
+    var anchors = call.anchors || !root.grading || root.snapshotSlug !== answer.slug
     root.studio = answer
     if (root.snapshotSlug !== answer.slug) {
       root.snapshotSlug = answer.slug
       root.snapshot = answer.snapshot
     }
+    if (anchors) root.anchor()
+  }
+
+  function anchor() {
+    var base = {}
+    root.swatches.forEach(function(e) { base[e.key] = e.value })
+    root.paletteBase = base
+    root.grade = { hue: 0, contrast: 0, brightness: 0 }
+  }
+
+  // A palette colour as the panel shows it: held while picked, else graded.
+  function colorOf(key, value) {
+    return root.heldValue(key, root.graded[key] || value)
+  }
+
+  function setGrade(key, value) {
+    var next = Object.assign({}, root.grade)
+    next[key] = Math.round(value)
+    root.grade = next
+  }
+
+  // The inks the engine reads, graded, on the desktop while a grade is
+  // dragged.
+  function previewGrade() {
+    var p = {}
+    root.swatches.forEach(function(e) { if (e.preview) p[e.key] = root.graded[e.key] || e.value })
+    root.send(p)
+  }
+
+  // A grade let go: each colour that differs from the theme or from `from`
+  // (the palette before it, so an apply not yet answered is not missed)
+  // applied at once, or, with none, the inks it previewed put back.
+  function commitGrade(from) {
+    var p = {}, inks = {}
+    root.swatches.forEach(function(e) {
+      var v = root.graded[e.key] || e.value
+      if (v !== e.value || v !== (from[e.key] || e.value)) p[e.key] = v
+      if (e.preview) inks[e.key] = e.value
+    })
+    if (Object.keys(p).length > 0) root.apply(p)
+    else root.send(inks)
+  }
+
+  // The grade back at zero: the palette as it was before it.
+  function resetGrade() {
+    var from = root.graded
+    root.grade = { hue: 0, contrast: 0, brightness: 0 }
+    root.commitGrade(from)
+  }
+
+  function gradeText(g) {
+    var v = root.grade[g.key]
+    return (v > 0 ? "+" : "") + Commons.I18n.formatNumber(v, 0) + g.unit
+  }
+
+  // sRGB and OKLCH (Björn Ottosson's OKLab), and the palette graded in it.
+  function linear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }
+  function gamma(c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055 }
+
+  function oklch(hex) {
+    var n = parseInt(hex.slice(1), 16)
+    var r = root.linear((n >> 16 & 255) / 255), g = root.linear((n >> 8 & 255) / 255), b = root.linear((n & 255) / 255)
+    var l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    var m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    var s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    var a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    var z = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return { l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, c: Math.hypot(a, z), h: Math.atan2(z, a) }
+  }
+
+  // Linear sRGB of an OKLCH colour, out of [0, 1] where it is out of gamut.
+  function oklchLinear(L, C, h) {
+    var a = C * Math.cos(h), z = C * Math.sin(h)
+    var l = Math.pow(L + 0.3963377774 * a + 0.2158037573 * z, 3)
+    var m = Math.pow(L - 0.1055613458 * a - 0.0638541728 * z, 3)
+    var s = Math.pow(L - 0.0894841775 * a - 1.2914855480 * z, 3)
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]
+  }
+
+  // An OKLCH colour as #rrggbb; out of gamut, its chroma lowered until it
+  // fits, so its lightness and hue hold.
+  function oklchHex(L, C, h) {
+    L = root.clamp01(L)
+    function fits(c) { return root.oklchLinear(L, c, h).every(function(v) { return v >= -1e-4 && v <= 1 + 1e-4 }) }
+    if (!fits(C)) {
+      var lo = 0, hi = C
+      for (var i = 0; i < 20; i++) {
+        var mid = (lo + hi) / 2
+        if (fits(mid)) lo = mid
+        else hi = mid
+      }
+      C = lo
+    }
+    return "#" + root.oklchLinear(L, C, h).map(function(v) {
+      var x = Math.round(root.gamma(root.clamp01(v)) * 255).toString(16)
+      return x.length < 2 ? "0" + x : x
+    }).join("")
+  }
+
+  // Each colour of `base` with its hue turned, its lightness spread about
+  // the midpoint of background and foreground and then lifted, and its
+  // chroma following the spread.
+  function shifted(base, g) {
+    if (!(g.hue || g.contrast || g.brightness) || !base.background || !base.foreground) return base
+    var mid = (root.oklch(base.background).l + root.oklch(base.foreground).l) / 2
+    var out = {}
+    for (var key in base) {
+      var c = root.oklch(base[key])
+      out[key] = root.oklchHex(mid + (c.l - mid) * (1 + g.contrast / 100) + g.brightness / 100,
+                               c.c * (1 + g.contrast * 0.003), c.h + g.hue * Math.PI / 180)
+    }
+    return out
   }
 
   function label(key) { return strings.t(key) }
@@ -183,9 +340,8 @@ Item {
   function snap(v, step) { return step > 0 ? Math.round(Math.round(v / step) * step * 1e6) / 1e6 : v }
 
   function swatch(key) {
-    var all = root.paletteCore.concat(root.paletteSemantic)
-    for (var i = 0; i < all.length; i++)
-      if (all[i].key === key) return all[i]
+    for (var i = 0; i < root.swatches.length; i++)
+      if (root.swatches[i].key === key) return root.swatches[i]
     return null
   }
 
@@ -201,7 +357,7 @@ Item {
   // A colour let go: applied, or, where the theme already has it, put back.
   function setColor(entry, hex) {
     if (!entry.preview && hex === entry.value) root.hold(entry.key)
-    else root.release(entry.key, hex, entry.value)
+    else root.release(entry.key, hex, entry.value, true)
   }
 
   function hsvHex(h, s, v) {
@@ -237,8 +393,22 @@ Item {
     stdout: StdioCollector { id: ctlOut; waitForEnd: true }
     stderr: StdioCollector { id: ctlErr; waitForEnd: true }
     onExited: function(exitCode) {
-      if (root.running) root.received(root.running.seq, exitCode, ctlOut.text, ctlErr.text)
-      else if (exitCode !== 0) root.problem = String(ctlErr.text || "").trim().replace(/^studio-ctl: /, "")
+      root.received(root.running, exitCode, ctlOut.text, ctlErr.text)
+      root.pump()
+    }
+  }
+
+  // studio-ctl live, open as long as the panel is: a preview a line in, an
+  // answer a line out.
+  Process {
+    id: liveProcess
+    command: ["python3", "-u", root.ctl, "live"]
+    stdinEnabled: true
+    running: root.opened
+    stdout: SplitParser { onRead: function(line) { root.answered(line) } }
+    onStarted: root.flush()
+    onExited: {
+      root.liveBusy = false
       root.pump()
     }
   }
@@ -699,7 +869,83 @@ Item {
               width: parent.width
               spacing: Style.spacing.rowGap
 
-              PanelSectionHeader { text: strings.t("palette"); foreground: root.ink }
+              Item {
+                width: parent.width
+                implicitHeight: Math.max(paletteHeader.implicitHeight, gradeReset.implicitHeight)
+
+                PanelSectionHeader {
+                  id: paletteHeader
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("palette")
+                  foreground: root.ink
+                }
+                Button {
+                  id: gradeReset
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: root.grading
+                  bordered: true
+                  foreground: root.ink
+                  text: strings.t("grade.reset")
+                  tooltipText: strings.t("grade.resetTip")
+                  onClicked: root.resetGrade()
+                }
+              }
+
+              // The grade: every colour at once, on the desktop while
+              // dragged and applied when let go.
+              Repeater {
+                model: root.grades
+                delegate: Column {
+                  required property var modelData
+                  width: content.width
+                  spacing: Style.spacing.xxs
+
+                  Item {
+                    width: parent.width
+                    implicitHeight: gradeName.implicitHeight
+
+                    Text {
+                      id: gradeName
+                      textFormat: Text.PlainText
+                      anchors.left: parent.left
+                      text: strings.t("grade." + modelData.key)
+                      color: root.ink
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.body
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.right: parent.right
+                      text: root.gradeText(modelData)
+                      color: root.quiet
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.body
+                    }
+                  }
+
+                  PanelSlider {
+                    width: parent.width
+                    minimum: modelData.min
+                    maximum: modelData.max
+                    step: 1
+                    integer: true
+                    value: root.grade[modelData.key]
+                    fillColor: Commons.Color.accent
+                    knobColor: root.ink
+                    onMoved: function(value) {
+                      if (Math.round(value) === root.grade[modelData.key]) return
+                      root.setGrade(modelData.key, value)
+                      root.previewGrade()
+                    }
+                    onReleased: function(value) {
+                      root.setGrade(modelData.key, value)
+                      root.commitGrade(root.paletteBase)
+                    }
+                  }
+                }
+              }
 
               // The theme's inks, two by two: a click opens the picker on
               // one, a second click shuts it.
@@ -713,7 +959,7 @@ Item {
                   delegate: Rectangle {
                     id: coreSwatch
                     required property var modelData
-                    readonly property string shown: root.heldValue(modelData.key, modelData.value)
+                    readonly property string shown: root.colorOf(modelData.key, modelData.value)
                     readonly property bool chosen: root.paletteKey === modelData.key
                     width: (content.width - Style.spacing.controlGap) / 2
                     height: Style.space(40)
@@ -794,7 +1040,7 @@ Item {
                   delegate: Item {
                     id: semanticSwatch
                     required property var modelData
-                    readonly property string shown: root.heldValue(modelData.key, modelData.value)
+                    readonly property string shown: root.colorOf(modelData.key, modelData.value)
                     readonly property bool chosen: root.paletteKey === modelData.key
                     width: semanticRow.chip
                     height: width
@@ -837,7 +1083,7 @@ Item {
                 id: picker
                 readonly property var live: root.swatch(root.paletteKey)
                 property var entry: null
-                readonly property string shown: entry ? root.heldValue(entry.key, entry.value) : ""
+                readonly property string shown: entry ? root.colorOf(entry.key, entry.value) : ""
                 property real hue: 0
                 property real sat: 0
                 property real val: 0
@@ -944,7 +1190,7 @@ Item {
                         var p = {}
                         p[picker.entry.key] = null
                         root.hold(picker.entry.key)
-                        root.apply(p)
+                        root.apply(p, true)
                       }
                     }
                     Button {
@@ -1090,10 +1336,11 @@ Item {
                       delegate: Rectangle {
                         id: quickChip
                         required property var modelData
+                        readonly property string shown: root.colorOf(modelData.key, modelData.value)
                         width: quickRow.chip
                         height: width
                         radius: width / 2
-                        color: modelData.value
+                        color: shown
                         border.color: quickMouse.containsMouse ? root.ink : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
                         border.width: quickMouse.containsMouse ? 2 : 1
 
@@ -1102,10 +1349,10 @@ Item {
                           anchors.fill: parent
                           hoverEnabled: true
                           cursorShape: Qt.PointingHandCursor
-                          onClicked: if (picker.entry) root.setColor(picker.entry, quickChip.modelData.value)
+                          onClicked: if (picker.entry) root.setColor(picker.entry, quickChip.shown)
                           PanelToolTip {
                             visible: quickMouse.containsMouse
-                            text: strings.t("palette." + quickChip.modelData.key) + " " + quickChip.modelData.value
+                            text: strings.t("palette." + quickChip.modelData.key) + " " + quickChip.shown
                           }
                         }
                       }
@@ -1149,7 +1396,7 @@ Item {
                 opacity: enabled ? 1 : 0.4
                 foreground: root.ink
                 text: strings.t("revert")
-                onClicked: root.run(["revert", "--theme", root.snapshotSlug, "--json", JSON.stringify({ snapshot: root.snapshot })])
+                onClicked: root.run(["revert", "--theme", root.snapshotSlug, "--json", JSON.stringify({ snapshot: root.snapshot })], true)
               }
               Button {
                 bordered: true

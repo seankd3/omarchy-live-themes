@@ -6,6 +6,7 @@ the theme's state as JSON on stdout, each refusal a line on stderr and exit 1.
     studio-ctl state [--theme <slug>]
     studio-ctl apply --json '<patch>' [--theme <slug>] [--no-refresh]
     studio-ctl preview --json '<patch>'
+    studio-ctl live
     studio-ctl switch <slug>
     studio-ctl save-material --json '{"name": ..., "values": {...}}' [--theme <slug>] [--no-refresh]
     studio-ctl revert --json '{"snapshot": "..."}' [--theme <slug>] [--no-refresh]
@@ -18,7 +19,9 @@ and the light) restages the applied theme's own files and reloads Hyprland's
 config, which film.lua reads them with; any other runs omarchy-theme-refresh,
 so every app takes its palette. A preview is a control being dragged: its
 settings go into the applied theme as Omarchy staged it, and Hyprland shows
-them at once, without loading tools/studio. A theme is read where Omarchy stages it
+them at once, without loading tools/studio; `live` takes a preview a line
+on stdin and answers each on stdout, so a drag runs one process for all of
+its steps. A theme is read where Omarchy stages it
 from: the user's folder (a link into a checkout is followed and edited
 there), else this checkout's, else Omarchy's own, which is never written: its
 colors.toml is copied into the user's folder first, which Omarchy lays over
@@ -65,6 +68,7 @@ SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 WEB = ("127.0.0.1", 4173)
 SNAPSHOT_MAX = 256 * 1024
+RELOAD_EVERY = 0.12
 
 
 def number(lo, hi, step, default=0):
@@ -243,11 +247,29 @@ def hypr(request):
         return ""
 
 
+# Whether the plugin in Hyprland reads the theme on `cinema live`, asked once
+# a process; and when an older one last had Hyprland's config reloaded, which
+# is held to once each RELOAD_EVERY seconds.
+engine = {"live": True, "reloaded": -RELOAD_EVERY}
+
+
+def tell_engine():
+    """The plugin reads the staged theme again: at once where it answers
+    `cinema live`; one loaded before it, until the next login, by a config
+    reload, waited for so the latest preview always lands."""
+    if engine["live"]:
+        engine["live"] = not hypr("/cinema live").startswith("unknown")
+        if engine["live"]:
+            return
+    time.sleep(max(0, engine["reloaded"] + RELOAD_EVERY - time.monotonic()))
+    engine["reloaded"] = time.monotonic()
+    hypr("/reload")
+
+
 def show(changes):
     """Hyprland shows the staged theme's surface at once: the plugin reads it
-    again with no cross-fade (one loaded before `cinema live`, until the next
-    login, with a config reload), and the corners and frost are set as
-    film.lua sets them, the corners not while a Corners toggle holds them."""
+    again with no cross-fade, and the corners and frost are set as film.lua
+    sets them, the corners not while a Corners toggle holds them."""
     lua = []
     if "radius" in changes and not any((STATE / f"toggles/hypr/corners-{s}.lua").is_file() for s in ("rounded", "sharp")):
         lua.append(f"rounding = {changes['radius']}")
@@ -255,8 +277,8 @@ def show(changes):
         lua.append(f"blur = {{ size = {changes['frost']} }}")
     if lua:
         hypr(f"/eval hl.config({{ decoration = {{ {', '.join(lua)} }} }})")
-    if changes.keys() & ENGINE and hypr("/cinema live").startswith("unknown"):
-        hypr("/reload")
+    if changes.keys() & ENGINE:
+        tell_engine()
 
 
 def preview(patch):
@@ -277,6 +299,19 @@ def preview(patch):
         materials.write_atomic(colors, materials.serialize(text, materials.parse(text) | changes))
         show(changes)
     return {"ok": True}
+
+
+def live():
+    """The panel's previews over one pipe for as long as it is open: a JSON
+    patch a line on stdin, each answered with a line on stdout once Hyprland
+    has it, a refused one with its reason, so the panel keeps one in flight."""
+    for line in sys.stdin:
+        try:
+            answer = preview(json.loads(line))
+        except (ValueError, SystemExit) as e:
+            answer = {"ok": False, "error": str(e).removeprefix("studio-ctl: ")}
+        sys.stdout.write(json.dumps(answer) + "\n")
+        sys.stdout.flush()
 
 
 def solid(folder, text):
@@ -423,5 +458,8 @@ def command():
 
 
 if __name__ == "__main__":
-    json.dump(command(), sys.stdout)
-    sys.stdout.write("\n")
+    if sys.argv[1:] == ["live"]:
+        live()
+    else:
+        json.dump(command(), sys.stdout)
+        sys.stdout.write("\n")
