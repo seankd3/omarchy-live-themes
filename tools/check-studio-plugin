@@ -23,6 +23,11 @@ theme folder of its own, so nothing of the real user's is read or written:
   reload where the plugin is older, the corners and frost by Lua unless a
   Corners toggle holds the corners), shows the background, accent and muted
   inks the engine reads, and refuses what apply refuses and any other setting;
+- live does what preview does for a line at a time in one process, answers
+  each line (a refusal with its reason, and goes on), asks an older plugin
+  once and reloads it no more than every 120 ms; the panel sends its
+  previews down it, and grades its whole palette by hue, contrast and
+  brightness;
 - apply of the surface alone restages the theme's files Omarchy staged and
   reloads Hyprland's config, with no omarchy-theme-refresh and no folder
   icons; an ink, a material, or glass turning solid refreshes every app;
@@ -47,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -109,10 +115,20 @@ def plugin():
     check("model: root.paletteCore" in qml and qml.count("model: root.paletteSemantic") == 2 and not re.search(r'"#[0-9a-fA-F]{6}"', qml.replace('"#ffffff"', "")),
           "the palette's colours come from studio-ctl, none written into the panel")
     check(qml.count('root.preview("light_angle"') == 2 and 'root.release("light_angle", compass.angle' in qml, "the light previews while dragged and holds where it was let go")
+    live = next((b for b in blocks(qml, "Process") if "id: liveProcess" in b), "")
+    check('command: ["python3", "-u", root.ctl, "live"]' in live and "stdinEnabled: true" in live and "running: root.opened" in live
+          and "SplitParser" in live and "liveProcess.write(JSON.stringify(root.pendingPreview)" in qml,
+          "previews go down one studio-ctl live pipe, open while the panel is")
+    check("ctlProcess.command = [" in qml and '"preview", "--json"' not in qml, "no preview starts a process of its own")
+    grades = re.findall(r'\{ key: "(\w+)", min: (-?\d+), max: (-?\d+), unit: "(.)" \}', qml)
+    check(grades == [("hue", "-180", "180", "°"), ("contrast", "-50", "50", "%"), ("brightness", "-30", "30", "%")],
+          "the grade is hue ±180°, contrast ±50% and brightness ±30%")
+    check("root.previewGrade()" in qml and "root.commitGrade(root.paletteBase)" in qml and "visible: root.grading" in qml,
+          "a grade previews while dragged, applies when let go, and Reset shows while it is off zero")
 
     strings = json.loads((PLUGIN / "i18n/en.json").read_text())
     check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
-    used = set(re.findall(r'strings\.t\("([a-zA-Z0-9_.]+)"\)', qml)) | set(re.findall(r'"(mode\.[a-z]+)"', qml))
+    used = set(re.findall(r'strings\.t\("([a-zA-Z0-9_.]+)"\)', qml)) | set(re.findall(r'"(mode\.[a-z]+)"', qml)) | {f"grade.{g[0]}" for g in grades}
     return strings, used
 
 
@@ -316,6 +332,7 @@ def door(strings, used):
                            ({"lens": "still"}, "a lens"), ([], "a patch that is no object")):
             code, _, err = run(env, "preview", "--json", json.dumps(patch))
             check(code == 1 and err.startswith("studio-ctl: ") and (staged / "colors.toml").read_text() == mine and hypr.take() == [], f"preview refuses {why}")
+        pipe(env, hypr, staged, held, colors)
 
         shutil.rmtree(themes / "gruvbox/icons", ignore_errors=True)
         code, s, err = run(env, "apply", "--json", '{"glass": 0.65, "light_angle": 200}')
@@ -345,6 +362,54 @@ def door(strings, used):
         check(code == 0 and not s["stockOnly"] and copy.is_file() and 'material = "crystal"' in copy.read_text(), f"an edit to it lands in the user's copy {err}")
         check(digest(stock) == stocked, "Omarchy's folder is never written")
         check((themes / "plain-night/theme.json").is_file(), "the copy is built")
+
+
+def pipe(env, hypr, staged, held, colors):
+    """studio-ctl live: one process, a preview a line, each answered."""
+    live = subprocess.Popen([sys.executable, "-u", str(CTL), "live"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def say(line):
+        start = time.perf_counter()
+        live.stdin.write(line + "\n")
+        live.stdin.flush()
+        return json.loads(live.stdout.readline()), time.perf_counter() - start
+
+    eval_ = "/eval hl.config({{ decoration = {{ {} }} }})".format
+    for patch, requests, why in (
+            ({"glass": 0.62}, ["/cinema live"], "a slider"),
+            ({"tooth": 0.4}, ["/cinema live"], "another slider"),
+            ({"frost": 5}, [eval_("blur = { size = 5 }"), "/cinema live"], "frost"),
+            ({"radius": 9}, [eval_("rounding = 9")], "the corners"),
+            ({"background": "#111111", "accent": "#AA5500", "muted": "#808080"}, ["/cinema live"], "the inks at once")):
+        answer, _ = say(json.dumps(patch))
+        check(answer == {"ok": True} and hypr.take() == requests, f"the live pipe shows {why}")
+    shown = materials.read(staged / "colors.toml")
+    check((shown["tooth"], shown["frost"], shown["radius"], shown["accent"]) == ("0.4", "5", "9", "#aa5500") and colors.read_text() == held,
+          "the live pipe writes the staged theme only")
+    for line, why in (("not json", "a line that is no JSON"), ('{"red": "#ff0000"}', "a setting no preview shows"), ('{"glass": 5}', "a slider out of its span")):
+        answer, _ = say(line)
+        check(answer["ok"] is False and answer["error"] and hypr.take() == [], f"the live pipe answers {why} with its reason and goes on")
+    times = []
+    for i in range(60):
+        answer, took = say(json.dumps({"glass": round(0.3 + i / 100, 2)}))
+        times.append(took)
+    check(answer == {"ok": True} and materials.read(staged / "colors.toml")["glass"] == "0.89" and hypr.take() == ["/cinema live"] * 60,
+          "the live pipe stays up after a refusal and answers each line")
+    median = sorted(times)[len(times) // 2] * 1000
+    print(f"     live pipe: median {median:.2f} ms a line over {len(times)} lines")
+    live.stdin.close()
+    check(live.wait(5) == 0, "the live pipe ends with its input")
+
+    hypr.live = "unknown request"
+    live = subprocess.Popen([sys.executable, "-u", str(CTL), "live"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    say('{"glass": 0.5}')
+    _, took = say('{"glass": 0.55}')
+    check(hypr.take() == ["/cinema live", "/reload", "/reload"] and took >= 0.1, "an older plugin is asked once, and reloaded no more than every 120 ms")
+    _, took = say('{"radius": 4}')
+    check(hypr.take() == [eval_("rounding = 4")] and took < 0.1, "the corners never wait on a reload")
+    live.stdin.close()
+    live.wait(5)
+    hypr.live = "ok\n"
 
 
 MENU_USER = """{
