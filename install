@@ -86,6 +86,16 @@ take_line() {
   fi
   rewrite "$1" "$c"
 }
+# Line $2 put into JSONC file $1 once, just after its line that is only its
+# opening brace; a file with no such line is left as it is.
+put_entry() {
+  grep -qxF "$2" "$1" && return
+  if grep -qx '{' "$1"; then
+    put_line "$1" "$2" '{'
+  else
+    echo "$1 has no line that is only {, so it is left as it is; add this line inside its braces: $2" >&2
+  fi
+}
 
 hypr=~/.config/hypr/hyprland.lua
 # The engine this session loads, one of two: the package's once it is
@@ -439,6 +449,32 @@ builder=~/.local/share/omarchy-cinema/tools/theme-build.py
 [[ -f $theme/colors.toml && -f $builder ]] || exit 0
 exec python3 "$builder" --contract "$theme" >/dev/null
 EOF
+fi
+
+# Theme Studio in the shell: a panel (shell-plugin/cinema.studio) that the
+# menu's Appearance > Theme Studio summons over the desktop, and its door to
+# the theme, tools/studio-ctl, which builds with the checkout studio-root
+# names. The plugin's files are copied: the shell refuses a link in a plugin.
+# The menu entry is a line of the user's menu just after its opening brace
+# (Omarchy's JSONC drops a trailing comma), so a menu of the user's own keeps
+# every entry of theirs, and the uninstall takes out only that line. The
+# shell loads a panel of the user's once it is enabled, which only the
+# running shell does.
+menu=~/.config/omarchy/extensions/omarchy-menu.jsonc
+entry='  "appearance.theme-studio": {"icon":"󰏘","label":"Theme Studio","aliases":["studio","theme-studio","editor"],"description":"Material, light, lens and palette, live over the desktop","action":"omarchy-shell shell summon cinema.studio"},'
+if [[ -z $remove ]]; then
+  made ~/.local/share/omarchy-cinema/tools/studio-ctl 755 <"$here/tools/studio-ctl"
+  echo "$here" | made ~/.local/share/omarchy-cinema/studio-root
+  while IFS= read -r file; do
+    made ~/.config/omarchy/plugins/cinema.studio/"$file" <"$here/shell-plugin/cinema.studio/$file"
+  done < <(find "$here/shell-plugin/cinema.studio" -type f -printf '%P\n' | sort)
+  made "$menu" <<<$'{\n}'
+  put_entry "$(readlink -f "$menu")" "$entry"
+  if ! { timeout 5 omarchy-shell -q shell rescanPlugins && timeout 5 omarchy-plugin-enable cinema.studio; } >/dev/null 2>&1; then
+    echo "Theme Studio's panel waits for the shell: once logged in, run omarchy plugin enable cinema.studio" >&2
+  fi
+else
+  timeout 5 omarchy-plugin-disable cinema.studio >/dev/null 2>&1 || true
 fi
 
 # Foot is glass under a film too: Hyprland blurs, and so turns to glass,

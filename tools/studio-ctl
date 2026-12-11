@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""The Theme Studio panel's door to a theme (shell-plugin/cinema.studio):
+the web studio's own rules (tools/studio) behind a command line, each answer
+the theme's state as JSON on stdout, each refusal a line on stderr and exit 1.
+
+    studio-ctl state [--theme <slug>]
+    studio-ctl apply --json '<patch>' [--theme <slug>] [--no-refresh]
+    studio-ctl switch <slug>
+    studio-ctl save-material --json '{"name": ..., "values": {...}}' [--theme <slug>] [--no-refresh]
+    studio-ctl revert --json '{"snapshot": "..."}' [--theme <slug>] [--no-refresh]
+    studio-ctl open-web
+
+A patch is colors.toml settings: a value sets a key, "" or null takes it out
+so the material under it shows, and "_clear" lists keys to take out with it
+(a material picked lands whole). A theme is read where Omarchy stages it
+from: the user's folder (a link into a checkout is followed and edited
+there), else this checkout's, else Omarchy's own, which is never written: its
+colors.toml is copied into the user's folder first, which Omarchy lays over
+its own.
+
+It runs from a checkout's tools/, or installed in
+~/.local/share/omarchy-cinema/tools/ beside studio-root, which names the
+checkout whose templates, lenses and studio it builds with.
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent if (HERE / "studio").is_file() else Path((HERE.parent / "studio-root").read_text().strip())
+sys.path.insert(0, str(ROOT / "tools"))
+import materials  # noqa: E402
+
+_loader = importlib.machinery.SourceFileLoader("studio", str(ROOT / "tools/studio"))
+studio = importlib.util.module_from_spec(importlib.util.spec_from_loader("studio", _loader))
+_loader.exec_module(studio)
+
+USER_THEMES = Path.home() / ".config/omarchy/themes"
+STOCK = studio.STOCK_THEMES
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+HEX = re.compile(r"#[0-9a-fA-F]{6}")
+WEB = ("127.0.0.1", 4173)
+SNAPSHOT_MAX = 256 * 1024
+
+
+def number(lo, hi, step, default=0):
+    return {"min": lo, "max": hi, "step": step, "default": default}
+
+
+# The surface the panel sculpts, one slider each, in order: each the span
+# the engine clamps it to (plugin/main.cpp's MATERIAL_KEYS, glassOf, film.lua's
+# frost, theme-build.py's radius) and what it is with no setting.
+CONTROLS = {
+    "glass": number(0.2, 1, 0.01, 0.85),
+    "frost": number(0, 8, 0.25, 3),
+    "refract": number(0, 1, 0.01),
+    "specular": number(0, 1, 0.01),
+    "rim": number(-1, 1, 0.01),
+    "tooth": number(0, 1, 0.01),
+    "radius": number(0, 24, 1),
+}
+# What a patch may set, and what each value must be.
+FIELDS = CONTROLS | {
+    "light_angle": number(0, 359, 1, 135),
+    "background": HEX, "foreground": HEX, "accent": HEX,
+    "lens": materials.NAME, "material": materials.NAME,
+    "mode": re.compile("dark|light"),
+}
+# Each contrast the panel shows, and the floor theme-build.py holds it to.
+FLOORS = {"fgOnGlass": 4.5, "mutedOnGlass": 4.5, "onAccent": 4.5, "focusOnGlass": 3, "minGlassGap": 10}
+
+
+def fail(message):
+    raise SystemExit(f"studio-ctl: {message}")
+
+
+def label(slug):
+    return slug.replace("-", " ").title()
+
+
+def active_slug():
+    return studio.active_theme_slug()
+
+
+def amount(settings, key):
+    """A slider's setting as a number; one that is none, as the engine
+    reads it, is the setting's default."""
+    try:
+        return float(settings[key])
+    except (KeyError, ValueError):
+        return FIELDS[key]["default"]
+
+
+def locate(slug):
+    """(folder, stock): where a theme's colors.toml is, and whether that is
+    Omarchy's own folder, read only."""
+    if not SLUG.fullmatch(slug or ""):
+        fail(f"no theme {slug!r}")
+    for folder in ((USER_THEMES / slug).resolve(), ROOT / "themes" / slug, STOCK / slug):
+        if (folder / "colors.toml").is_file():
+            return folder, folder == STOCK / slug
+    fail(f"no theme {slug!r}")
+
+
+def editable(slug):
+    """The theme's folder to write, Omarchy's colors.toml copied into the
+    user's first when only Omarchy has it."""
+    folder, stock = locate(slug)
+    if stock:
+        mine = USER_THEMES / slug
+        mine.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(folder / "colors.toml", mine / "colors.toml")
+        folder = mine
+    return folder
+
+
+def themes():
+    active = active_slug()
+    slugs = {d.name for base in (USER_THEMES, STOCK) if base.is_dir() for d in base.iterdir() if d.is_dir() and SLUG.fullmatch(d.name)}
+    return [{"value": s, "label": label(s), "active": s == active} for s in sorted(slugs, key=label)]
+
+
+def lenses(folder):
+    own = [{"value": "", "label": "Theme Film"}] if (folder / "backdrop.frag").is_file() else []
+    return own + [{"value": lens["name"], "label": lens["title"]} for lens in studio.lenses()]
+
+
+def state(slug=None):
+    slug = slug or active_slug()
+    folder, stock = locate(slug)
+    text = (folder / "colors.toml").read_text()
+    raw = materials.parse(text)
+    own = materials.read(folder / "material.toml")
+    preview = studio.compute_preview(slug, raw, own)
+    resolved = preview["resolved_colors"]
+    name = preview["material"]
+    lens = studio.active_lens(folder, resolved)
+    return {
+        "slug": slug,
+        "displayName": label(slug),
+        "stockOnly": stock,
+        "mode": "light" if resolved.get("mode") == "light" else "dark",
+        "material": name,
+        "activeLens": "" if lens == "backdrop.frag" else lens,
+        "hasCustomFilm": (folder / "backdrop.frag").is_file(),
+        "raw": raw,
+        "resolved": resolved,
+        "sources": {k: "theme" if src in ("colors", "theme") else name for k, src in preview["sources"].items()}
+        | {k: "default" for k in CONTROLS if k not in resolved},
+        "snapshot": text,
+        "metrics": preview["metrics"],
+        "floors": FLOORS,
+        "controls": [{"key": k, **span, "value": amount(resolved, k), "set": k in raw} for k, span in CONTROLS.items()],
+        "lightAngle": amount(resolved, "light_angle"),
+        "materials": [{"name": m["name"], "label": label(m["name"]), "source": m["source"], "values": m["settings"]} for m in studio.material_catalog()],
+        "lenses": lenses(folder),
+        "themes": themes(),
+    }
+
+
+def checked(key, value):
+    """A patch's value for key as colors.toml holds it; None takes it out."""
+    rule = FIELDS.get(key)
+    if rule is None:
+        fail(f"{key!r} is not a setting the panel sets")
+    if value is None or value == "":
+        return None
+    if isinstance(rule, dict):
+        try:
+            n = float(value)
+        except (TypeError, ValueError):
+            fail(f"{key} must be a number")
+        if not rule["min"] <= n <= rule["max"]:
+            fail(f"{key} must be between {rule['min']} and {rule['max']}")
+        return f"{round(round(n / rule['step']) * rule['step'], 6):g}"
+    if not isinstance(value, str) or not rule.fullmatch(value):
+        fail(f"{key} cannot be {value!r}")
+    return value.lower() if rule is HEX else value
+
+
+def refresh(slug, wanted):
+    """The applied theme restaged from its folder, when it is this one."""
+    if not wanted or slug != active_slug():
+        return
+    subprocess.run(["omarchy-theme-refresh"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if studio.FOOT_HOOK.is_file():
+        subprocess.run(["bash", str(studio.FOOT_HOOK)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def write(slug, text, wanted):
+    folder = editable(slug)
+    studio.TB.write_atomic(folder / "colors.toml", text)
+    studio.rebuild(folder)
+    refresh(slug, wanted)
+    return state(slug)
+
+
+def apply(slug, patch, wanted):
+    if not isinstance(patch, dict):
+        fail("a patch is a JSON object")
+    clear = patch.pop("_clear", [])
+    if not isinstance(clear, list) or not all(isinstance(k, str) and re.fullmatch(r"[a-z0-9_]+", k) for k in clear):
+        fail("_clear is a list of setting names")
+    changes = {materials.ALIASES.get(k, k): None for k in clear}
+    for key, value in patch.items():
+        key = materials.ALIASES.get(key, key)
+        changes[key] = checked(key, value)
+    folder, _ = locate(slug)
+    text = (folder / "colors.toml").read_text()
+    colors = {k: v for k, v in (materials.parse(text) | changes).items() if v is not None}
+    return write(slug, studio.serialize_colors_toml(text, colors), wanted)
+
+
+def save_material(slug, body, wanted):
+    if not isinstance(body, dict) or not isinstance(body.get("values", {}), dict):
+        fail("a material is {name, base, values}")
+    current = state(slug)
+    settings = {k: v for k, v in current["resolved"].items() if k in studio.MATERIAL_KEYS} | body.get("values", {})
+    try:
+        saved = studio.save_material({"name": body.get("name", ""), "base": body.get("base") or current["material"], "scope": "user", "settings": settings})
+    except ValueError as e:
+        fail(str(e))
+    return apply(slug, {"material": saved["name"], "_clear": list(materials.material(saved["name"]))}, wanted)
+
+
+def revert(slug, body, wanted):
+    snapshot = body.get("snapshot") if isinstance(body, dict) else None
+    if not isinstance(snapshot, str) or len(snapshot) > SNAPSHOT_MAX:
+        fail("a revert is {snapshot: <colors.toml text>}")
+    return write(slug, snapshot, wanted)
+
+
+def switch(slug):
+    locate(slug)
+    done = subprocess.run(["omarchy-theme-set", slug], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        fail(done.stderr.strip() or f"omarchy-theme-set {slug} failed")
+    return state(slug)
+
+
+def listening():
+    try:
+        with socket.create_connection(WEB, timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
+def open_web():
+    if not listening():
+        subprocess.Popen([sys.executable, str(ROOT / "tools/studio"), "--no-open"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + 2
+        while not listening() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    url = f"http://{WEB[0]}:{WEB[1]}"
+    opener = next((c for c in ("omarchy-launch-webapp", "omarchy-launch-browser", "xdg-open") if shutil.which(c)), None)
+    if opener is None:
+        fail(f"nothing here opens a browser; the studio is at {url}")
+    subprocess.Popen([opener, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"url": url, "listening": listening()}
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="studio-ctl", description="The Theme Studio panel's door to a theme.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name in ("state", "apply", "save-material", "revert"):
+        p = sub.add_parser(name)
+        p.add_argument("--theme")
+        if name != "state":
+            p.add_argument("--json", required=True)
+            p.add_argument("--no-refresh", dest="refresh", action="store_false")
+    sub.add_parser("switch").add_argument("slug")
+    sub.add_parser("open-web")
+    args = ap.parse_args()
+
+    if args.command == "open-web":
+        out = open_web()
+    elif args.command == "switch":
+        out = switch(args.slug)
+    elif args.command == "state":
+        out = state(args.theme)
+    else:
+        try:
+            body = json.loads(args.json)
+        except json.JSONDecodeError as e:
+            fail(f"--json is not JSON: {e}")
+        run = {"apply": apply, "save-material": save_material, "revert": revert}[args.command]
+        out = run(args.theme or active_slug(), body, args.refresh)
+    json.dump(out, sys.stdout)
+    sys.stdout.write("\n")
+
+
+if __name__ == "__main__":
+    main()
