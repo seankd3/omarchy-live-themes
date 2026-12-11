@@ -5,6 +5,7 @@ the theme's state as JSON on stdout, each refusal a line on stderr and exit 1.
 
     studio-ctl state [--theme <slug>]
     studio-ctl apply --json '<patch>' [--theme <slug>] [--no-refresh]
+    studio-ctl preview --json '<patch>'
     studio-ctl switch <slug>
     studio-ctl save-material --json '{"name": ..., "values": {...}}' [--theme <slug>] [--no-refresh]
     studio-ctl revert --json '{"snapshot": "..."}' [--theme <slug>] [--no-refresh]
@@ -12,7 +13,12 @@ the theme's state as JSON on stdout, each refusal a line on stderr and exit 1.
 
 A patch is colors.toml settings: a value sets a key, "" or null takes it out
 so the material under it shows, and "_clear" lists keys to take out with it
-(a material picked lands whole). A theme is read where Omarchy stages it
+(a material picked lands whole). A patch of the surface alone (the sliders
+and the light) restages the applied theme's own files and reloads Hyprland's
+config, which film.lua reads them with; any other runs omarchy-theme-refresh,
+so every app takes its palette. A preview is a control being dragged: its
+settings go into the applied theme as Omarchy staged it, and Hyprland shows
+them at once, without loading tools/studio. A theme is read where Omarchy stages it
 from: the user's folder (a link into a checkout is followed and edited
 there), else this checkout's, else Omarchy's own, which is never written: its
 colors.toml is copied into the user's folder first, which Omarchy lays over
@@ -23,15 +29,12 @@ It runs from a checkout's tools/, or installed in
 checkout whose templates, lenses and studio it builds with.
 """
 
-import argparse
 import importlib.machinery
 import importlib.util
 import json
 import os
 import re
-import shutil
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -41,12 +44,23 @@ ROOT = HERE.parent if (HERE / "studio").is_file() else Path((HERE.parent / "stud
 sys.path.insert(0, str(ROOT / "tools"))
 import materials  # noqa: E402
 
-_loader = importlib.machinery.SourceFileLoader("studio", str(ROOT / "tools/studio"))
-studio = importlib.util.module_from_spec(importlib.util.spec_from_loader("studio", _loader))
-_loader.exec_module(studio)
+
+def lazy(name, path=None):
+    """A module loaded on first use, so a preview, called for each step of a
+    drag, never waits for what only the other commands need."""
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(path))) if path else importlib.util.find_spec(name)
+    spec.loader = importlib.util.LazyLoader(spec.loader)
+    module = sys.modules[name] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+argparse, shutil, subprocess = lazy("argparse"), lazy("shutil"), lazy("subprocess")
+studio = lazy("studio", ROOT / "tools/studio")
 
 USER_THEMES = Path.home() / ".config/omarchy/themes"
-STOCK = studio.STOCK_THEMES
+STATE = Path.home() / ".local/state/omarchy"
+STAGED = STATE / "current/theme"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 WEB = ("127.0.0.1", 4173)
@@ -69,9 +83,12 @@ CONTROLS = {
     "tooth": number(0, 1, 0.01),
     "radius": number(0, 24, 1),
 }
+# The surface: what the sliders and the light set, which no app's palette
+# reads, and the plugin's own settings, which it reads again at once.
+SURFACE = CONTROLS | {"light_angle": number(0, 359, 1, 135)}
+ENGINE = {"glass", "refract", "specular", "rim", "tooth", "light_angle"}
 # What a patch may set, and what each value must be.
-FIELDS = CONTROLS | {
-    "light_angle": number(0, 359, 1, 135),
+FIELDS = SURFACE | {
     "background": HEX, "foreground": HEX, "accent": HEX,
     "lens": materials.NAME, "material": materials.NAME,
     "mode": re.compile("dark|light"),
@@ -106,9 +123,10 @@ def locate(slug):
     Omarchy's own folder, read only."""
     if not SLUG.fullmatch(slug or ""):
         fail(f"no theme {slug!r}")
-    for folder in ((USER_THEMES / slug).resolve(), ROOT / "themes" / slug, STOCK / slug):
+    stock = studio.STOCK_THEMES / slug
+    for folder in ((USER_THEMES / slug).resolve(), ROOT / "themes" / slug, stock):
         if (folder / "colors.toml").is_file():
-            return folder, folder == STOCK / slug
+            return folder, folder == stock
     fail(f"no theme {slug!r}")
 
 
@@ -126,7 +144,7 @@ def editable(slug):
 
 def themes():
     active = active_slug()
-    slugs = {d.name for base in (USER_THEMES, STOCK) if base.is_dir() for d in base.iterdir() if d.is_dir() and SLUG.fullmatch(d.name)}
+    slugs = {d.name for base in (USER_THEMES, studio.STOCK_THEMES) if base.is_dir() for d in base.iterdir() if d.is_dir() and SLUG.fullmatch(d.name)}
     return [{"value": s, "label": label(s), "active": s == active} for s in sorted(slugs, key=label)]
 
 
@@ -188,6 +206,61 @@ def checked(key, value):
     return value.lower() if rule is HEX else value
 
 
+def hypr(request):
+    """Hyprland's answer on its socket, "" with no Hyprland to ask."""
+    path = Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent")) / "hypr" / os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "") / ".socket.sock"
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(2)
+            s.connect(str(path))
+            s.sendall(request.encode())
+            return b"".join(iter(lambda: s.recv(65536), b"")).decode(errors="replace")
+    except OSError:
+        return ""
+
+
+def show(changes):
+    """Hyprland shows the staged theme's surface at once: the plugin reads it
+    again with no cross-fade (one loaded before `cinema live`, until the next
+    login, with a config reload), and the corners and frost are set as
+    film.lua sets them, the corners not while a Corners toggle holds them."""
+    lua = []
+    if "radius" in changes and not any((STATE / f"toggles/hypr/corners-{s}.lua").is_file() for s in ("rounded", "sharp")):
+        lua.append(f"rounding = {changes['radius']}")
+    if "frost" in changes:
+        lua.append(f"blur = {{ size = {changes['frost']} }}")
+    if lua:
+        hypr(f"/eval hl.config({{ decoration = {{ {', '.join(lua)} }} }})")
+    if changes.keys() & ENGINE and hypr("/cinema live").startswith("unknown"):
+        hypr("/reload")
+
+
+def preview(patch):
+    """A control being dragged, shown: its settings in the applied theme as
+    Omarchy staged it, and Hyprland told. The theme's own folder is written
+    when the control is let go (apply)."""
+    if not isinstance(patch, dict) or not patch:
+        fail("a preview is a JSON object of settings")
+    changes = {}
+    for key, value in patch.items():
+        key = materials.ALIASES.get(key, key)
+        if key not in SURFACE or value is None or value == "":
+            fail(f"{key!r} is not a setting a preview shows")
+        changes[key] = checked(key, value)
+    colors = STAGED / "colors.toml"
+    if colors.is_file():
+        text = colors.read_text()
+        materials.write_atomic(colors, materials.serialize(text, materials.parse(text) | changes))
+        show(changes)
+    return {"ok": True}
+
+
+def solid(folder, text):
+    """Whether colors.toml's text makes the theme solid: glass 1, which
+    film.lua and the terminals' glass read as no glass at all."""
+    return amount(materials.merge(materials.parse(text), materials.read(folder / "material.toml")), "glass") >= 1
+
+
 def refresh(slug, wanted):
     """The applied theme restaged from its folder, when it is this one."""
     if not wanted or slug != active_slug():
@@ -197,11 +270,28 @@ def refresh(slug, wanted):
         subprocess.run(["bash", str(studio.FOOT_HOOK)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-def write(slug, text, wanted):
+def restage(slug, folder, names, wanted):
+    """The applied theme's own files that a surface change rewrote, put where
+    Omarchy staged them (each only where its staging holds one, so a file
+    Omarchy keeps out stays out), and Hyprland's config reloaded to read them."""
+    if not wanted or slug != active_slug():
+        return
+    for name in names:
+        if (STAGED / name).is_file():
+            materials.write_atomic(STAGED / name, (folder / name).read_text())
+    hypr("/reload")
+
+
+def write(slug, text, wanted, surface=False):
+    """colors.toml written and the theme's files built from it; a surface
+    change builds no folder icons and refreshes no app."""
     folder = editable(slug)
-    studio.TB.write_atomic(folder / "colors.toml", text)
-    studio.rebuild(folder)
-    refresh(slug, wanted)
+    materials.write_atomic(folder / "colors.toml", text)
+    if surface:
+        restage(slug, folder, ["colors.toml", *studio.build_theme_dir(folder)], wanted)
+    else:
+        studio.rebuild(folder)
+        refresh(slug, wanted)
     return state(slug)
 
 
@@ -218,7 +308,8 @@ def apply(slug, patch, wanted):
     folder, _ = locate(slug)
     text = (folder / "colors.toml").read_text()
     colors = {k: v for k, v in (materials.parse(text) | changes).items() if v is not None}
-    return write(slug, studio.serialize_colors_toml(text, colors), wanted)
+    after = materials.serialize(text, colors)
+    return write(slug, after, wanted, surface=changes.keys() <= SURFACE.keys() and solid(folder, text) == solid(folder, after))
 
 
 def save_material(slug, body, wanted):
@@ -271,7 +362,18 @@ def open_web():
     return {"url": url, "listening": listening()}
 
 
-def main():
+def parsed(text):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as e:
+        fail(f"--json is not JSON: {e}")
+
+
+def command():
+    """The answer to the command line. A preview, the panel's argv exactly,
+    is read before argparse loads."""
+    if len(sys.argv) == 4 and sys.argv[1:3] == ["preview", "--json"]:
+        return preview(parsed(sys.argv[3]))
     ap = argparse.ArgumentParser(prog="studio-ctl", description="The Theme Studio panel's door to a theme.")
     sub = ap.add_subparsers(dest="command", required=True)
     for name in ("state", "apply", "save-material", "revert"):
@@ -280,26 +382,22 @@ def main():
         if name != "state":
             p.add_argument("--json", required=True)
             p.add_argument("--no-refresh", dest="refresh", action="store_false")
+    sub.add_parser("preview").add_argument("--json", required=True)
     sub.add_parser("switch").add_argument("slug")
     sub.add_parser("open-web")
     args = ap.parse_args()
-
     if args.command == "open-web":
-        out = open_web()
-    elif args.command == "switch":
-        out = switch(args.slug)
-    elif args.command == "state":
-        out = state(args.theme)
-    else:
-        try:
-            body = json.loads(args.json)
-        except json.JSONDecodeError as e:
-            fail(f"--json is not JSON: {e}")
-        run = {"apply": apply, "save-material": save_material, "revert": revert}[args.command]
-        out = run(args.theme or active_slug(), body, args.refresh)
-    json.dump(out, sys.stdout)
-    sys.stdout.write("\n")
+        return open_web()
+    if args.command == "switch":
+        return switch(args.slug)
+    if args.command == "state":
+        return state(args.theme)
+    if args.command == "preview":
+        return preview(parsed(args.json))
+    run = {"apply": apply, "save-material": save_material, "revert": revert}[args.command]
+    return run(args.theme or active_slug(), parsed(args.json), args.refresh)
 
 
 if __name__ == "__main__":
-    main()
+    json.dump(command(), sys.stdout)
+    sys.stdout.write("\n")

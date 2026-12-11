@@ -18,7 +18,9 @@
 # and the reload makes the plugin load it again; the switch to the second
 # film loads nothing (the zero-hitch switch: its glass reaches the theme's
 # uniform block, which `hyprctl cinema` reads back, cross-fading through
-# both palettes). After each, the frames
+# both palettes). Then the second film's glass is changed where it is staged
+# and `hyprctl cinema live` read: it shows at once, with no cross-fade and no
+# glass loaded. After each, the frames
 # frameclock is handed change 10 times within 2 s, where a frozen screen
 # changes none (a film at rest on battery is paced to 6 Hz). It takes about 7 s and keeps nothing (tools/nested.bash); it
 # exits 0 when all of it held, else names the step that did not and prints
@@ -68,10 +70,26 @@ apply "$here/themes/$second"
 why=$(held "$from") || fail "$second, applied: $why"
 (($(loads) == 2)) || fail "$second, applied: the switch loaded the glass again ($(loads) loads), so it hitched"
 [[ $faded == true ]] || fail "$second, applied: the glass did not cross-fade (never two palettes)"
+
+cp -rs "$here/themes/$second" "$run/live"
+rm "$run/live/colors.toml"
+grep -v '^glass\b' "$here/themes/$second/colors.toml" >"$run/live/colors.toml"
+echo 'glass = "0.4321"' >>"$run/live/colors.toml"
+ln -sfn "$run/live" "$theme"
+[[ $(hyprctl cinema live) == ok ]] || fail "hyprctl cinema live did not answer ok"
+for _ in {1..100}; do
+  now=$(cinema '"\(.glass) \(.palettes)"')
+  [[ $now == *" 2" ]] && fail "cinema live cross-faded"
+  [[ $now == "0.4321 1" ]] && break
+  sleep 0.02
+done
+[[ $now == "0.4321 1" ]] || fail "cinema live did not show the staged glass: $(cinema -c .)"
+(($(loads) == 2)) || fail "cinema live loaded the glass again ($(loads) loads)"
+[[ $(hyprctl cinema nonsense) == unknown ]] || fail "hyprctl cinema nonsense did not answer unknown"
 errors=$(hyprctl configerrors)
 [[ -z ${errors//[[:space:]]/} ]] || fail "config errors: $errors"
 
 # Hyprland's own exit, for a Lua config; the trap ends what is left.
 hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true
 for _ in {1..20}; do kill -0 "$hyprland" 2>/dev/null || break; sleep 0.1; done
-echo "check-shader-reload: $first and $second hold through shader reloads, and the switch between them loads no shader"
+echo "check-shader-reload: $first and $second hold through shader reloads, the switch between them loads no shader, and cinema live shows a staged glass at once"

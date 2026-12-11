@@ -19,7 +19,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 import tomllib
 from pathlib import Path
 
@@ -1058,21 +1057,6 @@ APP_READERS = {
 }
 
 
-def write_atomic(path, content):
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-        os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def main():
     ap = argparse.ArgumentParser(description="Build and verify Omarchy Live Themes from colors.toml.")
     ap.add_argument("themes", nargs="*", help="Theme directories containing colors.toml")
@@ -1118,7 +1102,7 @@ def main():
                     files.pop(name, None)
                     (tdir / name).unlink(missing_ok=True)
             for name, content in files.items():
-                write_atomic(tdir / name, content)
+                materials.write_atomic(tdir / name, content)
             print(f"{tdir.name}: wrote {', '.join(files)}")
     sys.exit(1 if failed else 0)
 
