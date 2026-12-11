@@ -76,7 +76,7 @@ def number(lo, hi, step, default=0):
 # frost, theme-build.py's radius) and what it is with no setting.
 CONTROLS = {
     "glass": number(0.2, 1, 0.01, 0.85),
-    "frost": number(0, 8, 0.25, 3),
+    "frost": number(0, 8, 1, 3),
     "refract": number(0, 1, 0.01),
     "specular": number(0, 1, 0.01),
     "rim": number(-1, 1, 0.01),
@@ -86,10 +86,23 @@ CONTROLS = {
 # The surface: what the sliders and the light set, which no app's palette
 # reads, and the plugin's own settings, which it reads again at once.
 SURFACE = CONTROLS | {"light_angle": number(0, 359, 1, 135)}
-ENGINE = {"glass", "refract", "specular", "rim", "tooth", "light_angle"}
+# The palette the panel edits, in the order it shows them: the theme's own
+# inks, then the colours every app's syntax and terminal take. Every theme
+# has the first three; the rest, left out, are what theme-build.py makes
+# of the theme without them.
+REQUIRED_COLORS = ("background", "foreground", "accent")
+CORE_COLORS = (*REQUIRED_COLORS, "muted", "selection", "active_border_color")
+SEMANTIC_COLORS = ("red", "orange", "yellow", "green", "cyan", "blue", "magenta", "brown")
+# Where theme-build.py's flat tokens hold a colour colors.toml leaves out.
+EFFECTIVE = {"background": "glass_base", "muted": "palette_muted", "selection": "selection", "active_border_color": "palette_accent"} | {
+    k: f"palette_{k}" for k in ("foreground", "accent", *SEMANTIC_COLORS)}
+# What the engine (backdrop.so) reads from the staged colors.toml, which
+# `cinema live` has it read again; and what a drag may preview, the inks among
+# it shown on the desktop's glass as the picker moves.
+ENGINE = {"glass", "frost", "refract", "specular", "rim", "tooth", "light_angle", "background", "accent", "muted"}
+PREVIEW = SURFACE.keys() | {"background", "accent", "muted"}
 # What a patch may set, and what each value must be.
-FIELDS = SURFACE | {
-    "background": HEX, "foreground": HEX, "accent": HEX,
+FIELDS = SURFACE | {k: HEX for k in CORE_COLORS + SEMANTIC_COLORS} | {
     "lens": materials.NAME, "material": materials.NAME,
     "mode": re.compile("dark|light"),
 }
@@ -153,6 +166,15 @@ def lenses(folder):
     return own + [{"value": lens["name"], "label": lens["title"]} for lens in studio.lenses()]
 
 
+def swatches(keys, raw, resolved, flat):
+    """Each colour as the theme shows it: its own setting, else what
+    theme-build.py makes of the theme without it."""
+    def shown(k):
+        value = str(resolved.get(k, ""))
+        return value.lower() if HEX.fullmatch(value) else flat[EFFECTIVE[k]]
+    return [{"key": k, "value": shown(k), "set": k in raw, "optional": k not in REQUIRED_COLORS, "preview": k in PREVIEW} for k in keys]
+
+
 def state(slug=None):
     slug = slug or active_slug()
     folder, stock = locate(slug)
@@ -180,6 +202,8 @@ def state(slug=None):
         "floors": FLOORS,
         "controls": [{"key": k, **span, "value": amount(resolved, k), "set": k in raw} for k, span in CONTROLS.items()],
         "lightAngle": amount(resolved, "light_angle"),
+        "palette": {"core": swatches(CORE_COLORS, raw, resolved, preview["flat"]),
+                    "semantic": swatches(SEMANTIC_COLORS, raw, resolved, preview["flat"])},
         "materials": [{"name": m["name"], "label": label(m["name"]), "source": m["source"], "values": m["settings"]} for m in studio.material_catalog()],
         "lenses": lenses(folder),
         "themes": themes(),
@@ -244,7 +268,7 @@ def preview(patch):
     changes = {}
     for key, value in patch.items():
         key = materials.ALIASES.get(key, key)
-        if key not in SURFACE or value is None or value == "":
+        if key not in PREVIEW or value is None or value == "":
             fail(f"{key!r} is not a setting a preview shows")
         changes[key] = checked(key, value)
     colors = STAGED / "colors.toml"

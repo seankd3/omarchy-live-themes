@@ -459,19 +459,25 @@ fi
 # (Omarchy's JSONC drops a trailing comma), so a menu of the user's own keeps
 # every entry of theirs, and the uninstall takes out only that line. The
 # shell loads a panel of the user's once it is enabled, which only the
-# running shell does.
+# running shell does; Qt6 caches compiled QML by URL even across reloadPlugins,
+# so when an already-installed Panel.qml changes we restart the shell cleanly.
 menu=~/.config/omarchy/extensions/omarchy-menu.jsonc
 entry='  "appearance.theme-studio": {"icon":"󰏘","label":"Theme Studio","aliases":["studio","theme-studio","editor"],"description":"Material, light, lens and palette, live over the desktop","action":"omarchy-shell shell summon cinema.studio"},'
 if [[ -z $remove ]]; then
   made ~/.local/share/omarchy-cinema/tools/studio-ctl 755 <"$here/tools/studio-ctl"
   echo "$here" | made ~/.local/share/omarchy-cinema/studio-root
+  panel_before=$(sha256sum ~/.config/omarchy/plugins/cinema.studio/Panel.qml 2>/dev/null || true)
   while IFS= read -r file; do
     made ~/.config/omarchy/plugins/cinema.studio/"$file" <"$here/shell-plugin/cinema.studio/$file"
   done < <(find "$here/shell-plugin/cinema.studio" -type f -printf '%P\n' | sort)
+  panel_after=$(sha256sum ~/.config/omarchy/plugins/cinema.studio/Panel.qml 2>/dev/null || true)
   made "$menu" <<<$'{\n}'
   put_entry "$(readlink -f "$menu")" "$entry"
-  if ! { timeout 5 omarchy-shell -q shell rescanPlugins && timeout 5 omarchy-plugin-enable cinema.studio; } >/dev/null 2>&1; then
+  if ! { timeout 5 omarchy-shell -q shell rescanPlugins && timeout 5 omarchy-plugin-enable cinema.studio \
+    && timeout 5 omarchy-shell -q shell reloadPlugins; } >/dev/null 2>&1; then
     echo "Theme Studio's panel waits for the shell: once logged in, run omarchy plugin enable cinema.studio" >&2
+  elif [[ -n $panel_before && $panel_before != "$panel_after" ]] && running && command -v omarchy-restart-shell >/dev/null; then
+    omarchy-restart-shell >/dev/null 2>&1 || true
   fi
 else
   timeout 5 omarchy-plugin-disable cinema.studio >/dev/null 2>&1 || true
