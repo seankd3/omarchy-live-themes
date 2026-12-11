@@ -15,6 +15,7 @@ import colorsys
 import configparser
 import copy
 import json
+import math
 import os
 import re
 import sys
@@ -57,7 +58,7 @@ BTOP_FLOORS = {
     **dict.fromkeys(BTOP_GRAPHS, 3.0),
 }
 SYNTAX_HUES = ("red", "orange", "yellow", "green", "cyan", "blue", "magenta")
-STOCK_THEMES = Path("/usr/share/omarchy/themes")
+STOCK_THEMES = Path(os.environ.get("OMARCHY_PACKAGED_THEMES_PATH") or "/usr/share/omarchy/themes")
 # Every app theme the builder emits, rendered from templates/<name>.tpl. A row
 # marked stock-wins is left out when the stock Omarchy theme of the same name
 # ships its own copy: Omarchy stages the stock theme first and a live theme's
@@ -142,6 +143,16 @@ def normalize_hex(val, fallback):
     return fallback
 
 
+def number_of(raw, key, default):
+    """A setting as a number; one that is none is its default, as each word
+    setting falls back to its own."""
+    try:
+        n = float(raw.get(key, default))
+    except ValueError:
+        return default
+    return n if math.isfinite(n) else default
+
+
 def resolve_material(raw, slug):
     mode = "light" if raw.get("mode", "dark").strip().lower() == "light" else "dark"
     is_light = mode == "light"
@@ -160,7 +171,7 @@ def resolve_material(raw, slug):
     glass_sunken = shade("dark_background", 0.08 if is_light else 0.02)
     glass_deep = shade("darker_background", 0.14 if is_light else 0.01)
     glasses = (glass_base, glass_raised, glass_sunken, glass_deep)
-    glass_amount = float(raw.get("glass", "0.85"))
+    glass_amount = number_of(raw, "glass", 0.85)
 
     def color_key(k, default_light, default_dark):
         return normalize_hex(raw.get(k), default_light if is_light else default_dark)
@@ -175,8 +186,7 @@ def resolve_material(raw, slug):
     brown = color_key("brown", "#6e4a2b", "#b07238")
 
     # Material tokens (10 optional flat keys in colors.toml)
-    radius_present = "radius" in raw and raw["radius"].strip() != ""
-    radius = max(0, min(24, int(float(raw["radius"])))) if radius_present else 0
+    radius = max(0, min(24, int(number_of(raw, "radius", 0))))
     control_shape = raw.get("control_shape", "match").strip().lower()
     if control_shape not in ("match", "pill"):
         control_shape = "match"
@@ -193,8 +203,8 @@ def resolve_material(raw, slug):
     label_case = raw.get("label_case", "none").strip().lower()
     if label_case not in ("none", "upper"):
         label_case = "none"
-    label_tracking = max(0.0, min(0.2, float(raw.get("label_tracking", "0"))))
-    label_weight = max(300, min(800, int(float(raw.get("label_weight", "400")))))
+    label_tracking = max(0.0, min(0.2, number_of(raw, "label_tracking", 0.0)))
+    label_weight = max(300, min(800, int(number_of(raw, "label_weight", 400))))
     motion_style = raw.get("motion", "glide").strip().lower()
     if motion_style not in MOTION_PRESETS:
         motion_style = "glide"

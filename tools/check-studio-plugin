@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Holds the Theme Studio panel (shell-plugin/cinema.studio), its door
+(tools/studio-ctl) and its menu entry (./install's put_entry) to what they
+say, the door run as the panel runs it in a HOME of its own, with an Omarchy
+theme folder of its own, so nothing of the real user's is read or written:
+- the plugin is one Omarchy's shell loads: its manifest, no link in it,
+  omarchy-plugin-validate's verdict where Omarchy is installed, and every
+  string the panel shows in i18n/en.json;
+- the panel shows no text as rich text, animates only for Style.duration(),
+  and starts no shell;
+- state is the theme as tools/materials.py and theme-build.py read it;
+- apply picks a material whole, sets a slider (on its step), an ink and a
+  lens, gives a key back to the material, keeps colors.toml's comments,
+  order and older key names, and refuses a value out of its span, an ink that is no colour,
+  a name that is a path, and a key the panel never sets;
+- save-material writes the user's material and puts the theme on it;
+  revert puts colors.toml back as it was, byte for byte;
+- an Omarchy theme is never written: its colors.toml is copied into the
+  user's folder first;
+- the menu entry goes into a new menu, and into one of the user's with
+  comments and entries of their own, once, and comes out again leaving the
+  file as it was; a menu with no line that is only "{" is left alone.
+
+    tools/check-studio-plugin
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLUGIN = ROOT / "shell-plugin/cinema.studio"
+CTL = ROOT / "tools/studio-ctl"
+sys.path.insert(0, str(ROOT / "tools"))
+import materials  # noqa: E402
+
+failures = []
+
+
+def check(ok, what):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok:
+        failures.append(what)
+
+
+def blocks(text, opener):
+    """Each `opener {` block of QML, braces matched."""
+    for m in re.finditer(rf"(?<![\w.]){re.escape(opener)}\s*\{{", text):
+        depth, i = 0, m.end() - 1
+        for j in range(i, len(text)):
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            if depth == 0:
+                yield text[i:j + 1]
+                break
+
+
+def plugin():
+    manifest = json.loads((PLUGIN / "manifest.json").read_text())
+    check(manifest == {
+        "schemaVersion": 1, "id": "cinema.studio", "name": "Theme Studio", "version": "1.0.0",
+        "author": "omarchy-cinema", "description": "Live material, light, lens, and palette studio floating over the desktop",
+        "kinds": ["panel"], "entryPoints": {"panel": "Panel.qml"},
+    }, "the manifest is the panel's")
+    links = [p for p in PLUGIN.rglob("*") if p.is_symlink()]
+    check(not links, f"no link in the plugin {links or ''}")
+    if shutil.which("omarchy-plugin-validate"):
+        done = subprocess.run(["omarchy-plugin-validate", str(PLUGIN)], capture_output=True, text=True)
+        check(done.returncode == 0, f"omarchy-plugin-validate passes it {done.stderr.strip()}")
+    else:
+        print("skip omarchy-plugin-validate: Omarchy is not installed here")
+
+    qml = (PLUGIN / "Panel.qml").read_text()
+    texts = list(blocks(qml, "Text"))
+    check(texts and all("textFormat: Text.PlainText" in t for t in texts), f"each of the {len(texts)} Text blocks is plain text")
+    durations = re.findall(r"duration:\s*([^\n;}]*)", qml)
+    check(durations and all(re.fullmatch(r"(root\.opened \? )?Style\.duration\(\d+\)( : Style\.duration\(\d+\))?\s*", d) for d in durations),
+          f"each of the {len(durations)} durations is Style.duration()")
+    check(not re.search(r"\b(ba)?sh\b[\"',\s]+-c\b", qml), "the panel starts no shell")
+    commands = re.findall(r"command\s*=\s*([^\n]*)", qml)
+    check(commands and all(c.strip().startswith("[") for c in commands), "every command is an argv list")
+
+    strings = json.loads((PLUGIN / "i18n/en.json").read_text())
+    check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
+    used = set(re.findall(r'strings\.t\("([a-zA-Z0-9_.]+)"\)', qml)) | set(re.findall(r'"(mode\.[a-z]+)"', qml))
+    palette = re.search(r"property var palette: \[([^\]]*)\]", qml).group(1)
+    used |= {f"palette.{k}" for k in re.findall(r'"([a-z_]+)"', palette)}
+    return strings, used
+
+
+def run(env, *args):
+    done = subprocess.run([sys.executable, str(CTL), *args], env=env, capture_output=True, text=True)
+    return done.returncode, (json.loads(done.stdout) if done.returncode == 0 else None), done.stderr.strip()
+
+
+def digest(folder):
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def door(strings, used):
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp) / "home"
+        stock = Path(tmp) / "omarchy-themes"
+        themes = home / ".config/omarchy/themes"
+        shutil.copytree(ROOT / "themes/gruvbox", themes / "gruvbox", ignore=shutil.ignore_patterns("icons", "backgrounds"))
+        (stock / "plain-night").mkdir(parents=True)
+        (stock / "plain-night/colors.toml").write_text('# A theme of Omarchy\'s own.\nbackground = "#101418"\nforeground = "#dde3ea"\naccent = "#5fb3ff"\n')
+        (home / ".local/state/omarchy/current").mkdir(parents=True)
+        (home / ".local/state/omarchy/current/theme.name").write_text("gruvbox\n")
+        os.environ.pop("XDG_CONFIG_HOME", None)
+        os.environ.update(HOME=str(home), OMARCHY_PACKAGED_THEMES_PATH=str(stock))
+        env = dict(os.environ)
+        colors = themes / "gruvbox/colors.toml"
+        original = colors.read_text()
+        comments = [line for line in original.splitlines() if line.startswith("#")]
+
+        code, s, err = run(env, "state")
+        check(code == 0, f"state answers {err}")
+        merged, _ = materials.settings(themes / "gruvbox")
+        check(s["slug"] == "gruvbox" and s["material"] == "smoked" and s["activeLens"] == "oil-brushstrokes" and not s["stockOnly"],
+              "state names gruvbox's material and lens")
+        check(s["resolved"] == merged, "state's settings are tools/materials.py's")
+        check(s["snapshot"] == original, "state's snapshot is colors.toml's text")
+        check(set(s["metrics"]) == set(s["floors"]) and all(s["metrics"][k] >= s["floors"][k] for k in s["floors"]), "gruvbox clears every floor")
+        check({t["value"] for t in s["themes"]} == {"gruvbox", "plain-night"} and [t["value"] for t in s["themes"] if t["active"]] == ["gruvbox"],
+              "state lists the user's and Omarchy's themes, gruvbox applied")
+        check({"oil-brushstrokes", "still"} <= {lens["value"] for lens in s["lenses"]}, "state lists the engine's lenses")
+        check({m["name"] for m in s["materials"]} == {p.stem for p in (ROOT / "materials").glob("*.toml")}, "state lists every material")
+        keys = {c["key"] for c in s["controls"]}
+        check(all(f"control.{k}" in strings for k in keys) and all(f"metric.{k}" in strings for k in ("fgOnGlass", "mutedOnGlass", "minGlassGap")),
+              "every slider and metric has its string")
+        missing = sorted(k for k in used if k not in strings)
+        check(not missing, f"every string the panel shows is in en.json {missing or ''}")
+
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"tooth": 0.3}')
+        text = colors.read_text()
+        check(code == 0 and text.splitlines().index('grain = "0.3"') == original.splitlines().index('grain = "0.45"') and not re.search(r"^tooth\b", text, re.M),
+              f"a slider keeps colors.toml's older key name, in its line {err}")
+
+        frosted = materials.material("frosted")
+        code, s, err = run(env, "apply", "--no-refresh", "--json", json.dumps({"material": "frosted", "_clear": list(frosted)}))
+        check(code == 0 and s["material"] == "frosted", f"apply picks frosted {err}")
+        check(not set(frosted) & set(s["raw"]) and all(s["resolved"][k] == v for k, v in frosted.items()), "frosted lands whole")
+        text = colors.read_text()
+        check([line for line in text.splitlines() if line.startswith("#")] == comments, "colors.toml keeps its comments")
+
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": 0.55, "tooth": 0.3, "light_angle": 200, "lens": "still"}')
+        check(code == 0 and s["raw"]["glass"] == "0.55" and s["lightAngle"] == 200 and s["activeLens"] == "still", f"apply sets a slider, the light and a lens {err}")
+        glass = next(c for c in s["controls"] if c["key"] == "glass")
+        check(glass["set"] and glass["value"] == 0.55, "the glass slider is the theme's")
+
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": 0.7036, "frost": 2.3, "radius": 7.6}')
+        check(code == 0 and (s["raw"]["glass"], s["raw"]["frost"], s["raw"]["radius"]) == ("0.7", "2.25", "8"),
+              f"a value between steps lands on its slider's step {err}")
+
+        before = digest(themes / "gruvbox")
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"accent": "#AABBCC"}')
+        check(code == 0 and s["raw"]["accent"] == "#aabbcc", f"apply sets an ink {err}")
+        after = digest(themes / "gruvbox")
+        check(before["theme.json"] != after["theme.json"] and "#aabbcc" in (themes / "gruvbox/theme.css").read_text(), "an ink rebuilds the theme's files")
+
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": null, "lens": ""}')
+        check(code == 0 and "glass" not in s["raw"] and s["resolved"]["glass"] == frosted["glass"] and "lens" not in s["raw"],
+              f"null and \"\" give a key back to the material {err}")
+
+        held = colors.read_text()
+        for patch, why in (({"glass": 5}, "a slider out of its span"), ({"accent": "red"}, "an ink that is no colour"),
+                           ({"lens": "../x"}, "a lens that is a path"), ({"material": "a/b"}, "a material that is a path"),
+                           ({"hyprland_active_border": "x"}, "a key the panel never sets"), ({"_clear": "glass"}, "a _clear that is no list"),
+                           ({"mode": "dim"}, "a mode that is neither")):
+            code, _, err = run(env, "apply", "--no-refresh", "--json", json.dumps(patch))
+            check(code == 1 and err.startswith("studio-ctl: ") and colors.read_text() == held, f"apply refuses {why}")
+        code, _, err = run(env, "switch", "../gruvbox")
+        check(code == 1 and "no theme" in err, "switch refuses a slug that is a path")
+
+        code, s, err = run(env, "save-material", "--no-refresh", "--json", '{"name": "my-glaze"}')
+        mine = home / ".config/omarchy/materials/my-glaze.toml"
+        check(code == 0 and mine.is_file() and s["material"] == "my-glaze", f"save-material writes the user's material and picks it {err}")
+        check(any(m["name"] == "my-glaze" and m["source"] == "user" for m in s["materials"]), "the saved material is listed as the user's")
+        check(s["resolved"]["glass"] == frosted["glass"] and s["raw"].get("glass") is None, "the theme looks as it did, on its new material")
+        for name in ("../escape", "Bad Name", ""):
+            code, _, _ = run(env, "save-material", "--no-refresh", "--json", json.dumps({"name": name}))
+            check(code == 1, f"save-material refuses the name {name!r}")
+
+        code, s, err = run(env, "revert", "--no-refresh", "--json", json.dumps({"snapshot": original}))
+        check(code == 0 and colors.read_text() == original and s["material"] == "smoked", f"revert puts colors.toml back byte for byte {err}")
+
+        colors.write_text(original.replace('glass = "0.7"', 'glass = "clear"'))
+        code, s, err = run(env, "state")
+        check(code == 0 and next(c for c in s["controls"] if c["key"] == "glass")["value"] == 0.85, f"a setting that is no number reads as its default {err}")
+        colors.write_text(original)
+
+        stocked = digest(stock)
+        code, s, err = run(env, "state", "--theme", "plain-night")
+        check(code == 0 and s["stockOnly"], f"an Omarchy theme reads as Omarchy's {err}")
+        code, s, err = run(env, "apply", "--theme", "plain-night", "--no-refresh", "--json", '{"material": "crystal"}')
+        copy = themes / "plain-night/colors.toml"
+        check(code == 0 and not s["stockOnly"] and copy.is_file() and 'material = "crystal"' in copy.read_text(), f"an edit to it lands in the user's copy {err}")
+        check(digest(stock) == stocked, "Omarchy's folder is never written")
+        check((themes / "plain-night/theme.json").is_file(), "the copy is built")
+
+
+MENU_USER = """{
+  // Extend the Quickshell Omarchy menu with JSONC.
+  // "personal": {"icon":"","label":"Personal"},
+
+  "trigger.capture.meeting-record": {"icon":"󰍬","label":"Record meeting","action":"meeting-record start"},
+  "trigger.capture.meeting-stop": {"icon":"󰓛","label":"Stop meeting","action":"meeting-record stop"}
+  // A last comment, and no comma after the last entry.
+}
+"""
+
+
+def jsonc(text):
+    """The menu as Omarchy's menu reads it (MenuModel.js, stripJsonc): whole
+    lines of // dropped, then commas before a closing brace."""
+    text = re.sub(r"^\s*//[^\n]*(\n|$)", "", text, flags=re.M)
+    return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
+
+
+def menu():
+    install = (ROOT / "install").read_text()
+    helpers = install[install.index("contents() {"):install.index("\nhypr=")]
+    entry = re.search(r"^entry='(.*)'$", install, re.M).group(1)
+    key = "appearance.theme-studio"
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "helpers.bash"
+        script.write_text("set -euo pipefail\nrecord() { :; }\n" + helpers + '\n"$@"\n')
+
+        def bash(*args):
+            return subprocess.run(["bash", str(script), *args], capture_output=True, text=True)
+
+        for name, start in (("a new menu", "{\n}\n"), ("a menu of the user's own", MENU_USER), ("one with no last newline", MENU_USER.rstrip("\n"))):
+            path = Path(tmp) / "omarchy-menu.jsonc"
+            path.write_text(start)
+            done = bash("put_entry", str(path), entry)
+            once = path.read_text()
+            bash("put_entry", str(path), entry)
+            check(done.returncode == 0 and path.read_text() == once and once.count(entry) == 1, f"put_entry adds the entry to {name} once")
+            parsed = jsonc(once)
+            before = jsonc(start)
+            check(parsed.get(key, {}).get("action") == "omarchy-shell shell summon cinema.studio" and all(parsed[k] == v for k, v in before.items()),
+                  f"{name} reads as JSONC with the entry and every entry it had")
+            bash("take_line", str(path), entry)
+            check(path.read_text() == start, f"take_line leaves {name} as it was")
+
+        path = Path(tmp) / "one-line.jsonc"
+        path.write_text('{"x": {"label": "X"}}\n')
+        done = bash("put_entry", str(path), entry)
+        check(path.read_text() == '{"x": {"label": "X"}}\n' and "left as it is" in done.stderr, "a menu with no line that is only { is left alone")
+
+
+strings, used = plugin()
+door(strings, used)
+menu()
+if failures:
+    print(f"\n{len(failures)} failed", file=sys.stderr)
+    sys.exit(1)

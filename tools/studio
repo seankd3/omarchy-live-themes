@@ -37,7 +37,7 @@ import materials  # noqa: E402
 THEMES_DIR = ROOT / "themes"
 LENSES_DIR = ROOT / "lenses"
 STUDIO_DIR = ROOT / "studio"
-STOCK_THEMES = Path("/usr/share/omarchy/themes")
+STOCK_THEMES = Path(os.environ.get("OMARCHY_PACKAGED_THEMES_PATH") or "/usr/share/omarchy/themes")
 STATE_THEME_NAME = Path.home() / ".local/state/omarchy/current/theme.name"
 USER_THEMES_DIR = Path.home() / ".config/omarchy/themes"
 FOOT_HOOK = Path.home() / ".config/omarchy/hooks/theme-set.d/omarchy-cinema-foot"
@@ -179,15 +179,14 @@ def serialize_colors_toml(existing_text, colors):
     appending any newly set keys and removing keys explicitly cleared to empty."""
     remaining = {k: str(v) for k, v in colors.items() if v is not None and str(v) != ""}
     out = []
-    seen = set()
     if existing_text:
         for line in existing_text.splitlines():
             m = re.match(r'^(\s*)([a-zA-Z0-9_]+)(\s*=\s*)(?:"([^"]*)"|[A-Za-z0-9_.+-]+(?=\s*(?:#|$)))(.*)$', line)
             if m:
                 indent, key, eq, _old, tail = m.groups()
-                seen.add(key)
-                if key in remaining:
-                    val = remaining.pop(key).replace('"', '\\"')
+                name = materials.ALIASES.get(key, key)
+                if name in remaining:
+                    val = remaining.pop(name).replace('"', '\\"')
                     out.append(f'{indent}{key}{eq}"{val}"{tail}')
                 # If key was cleared (e.g. frost removed when glass=1), drop the line.
                 continue
@@ -265,6 +264,17 @@ def build_theme_dir(theme_dir):
     for name, content in files.items():
         TB.write_atomic(theme_dir / name, content)
     return list(files.keys())
+
+
+def rebuild(theme_dir):
+    """Every file a theme's colors.toml makes: its app themes, its folder
+    icons, and its dictation popup's QML."""
+    written = build_theme_dir(theme_dir)
+    subprocess.run([sys.executable, str(ROOT / "tools/folders.py"), str(theme_dir)], check=False, capture_output=True)
+    osd_dir = theme_dir / f"osd-{theme_dir.name}"
+    if (theme_dir / "voxtype-osd.toml").is_file() and osd_dir.is_dir():
+        shutil.copy2(ROOT / "osd/FilmOsd.qml", osd_dir / "FilmOsd.qml")
+    return written
 
 
 def compute_preview(slug, colors, own=None):
@@ -399,16 +409,7 @@ def save_and_build(slug, colors, scenes=None):
                 continue
             target.write_text(src)
 
-    # Rebuild derived app themes and folder icons.
-    written = build_theme_dir(theme_dir)
-    folders_py = ROOT / "tools/folders.py"
-    if folders_py.is_file():
-        subprocess.run([sys.executable, str(folders_py), str(theme_dir)], check=False, capture_output=True)
-    osd_qml = ROOT / "osd/FilmOsd.qml"
-    osd_dir = theme_dir / f"osd-{theme_dir.name}"
-    if (theme_dir / "voxtype-osd.toml").is_file() and osd_dir.is_dir() and osd_qml.is_file():
-        shutil.copy2(osd_qml, osd_dir / "FilmOsd.qml")
-
+    written = rebuild(theme_dir)
     problems = TB.verify_theme(theme_dir)
     shader_errors = []
     check_film = ROOT / "tools/check-film"
