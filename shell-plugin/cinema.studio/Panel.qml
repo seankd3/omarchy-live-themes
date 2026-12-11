@@ -50,7 +50,11 @@ Item {
     { key: "mutedOnGlass", ratio: true },
     { key: "minGlassGap", ratio: false }
   ]
-  readonly property var palette: ["background", "foreground", "accent"]
+  // The palette's colour the picker edits, "" with the picker shut, and the
+  // colours as studio-ctl gives them: the theme's inks, then its syntax.
+  property string paletteKey: ""
+  readonly property var paletteCore: root.studio ? root.studio.palette.core : []
+  readonly property var paletteSemantic: root.studio ? root.studio.palette.semantic : []
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -110,8 +114,11 @@ Item {
     root.held = next
   }
 
-  // A control moved: shown at once on the desktop.
+  // A control moved: shown at once on the desktop. Skip duplicate snapped
+  // values so moving within one step does not churn bindings or IPC.
   function preview(key, value) {
+    var existing = root.held[key]
+    if (existing && existing.seq === 0 && existing.value === value) return
     root.hold(key, value, 0)
     var next = Object.assign({}, root.pendingPreview || {})
     next[key] = value
@@ -171,6 +178,59 @@ Item {
 
   function decimals(step) { return step >= 1 ? 0 : 2 }
 
+  // A slider's value on its step, as studio-ctl stores it, so the value held
+  // is the value the answer brings back.
+  function snap(v, step) { return step > 0 ? Math.round(Math.round(v / step) * step * 1e6) / 1e6 : v }
+
+  function swatch(key) {
+    var all = root.paletteCore.concat(root.paletteSemantic)
+    for (var i = 0; i < all.length; i++)
+      if (all[i].key === key) return all[i]
+    return null
+  }
+
+  function togglePalette(key) { root.paletteKey = root.paletteKey === key ? "" : key }
+
+  // A colour being picked: on the desktop at once where the engine reads it,
+  // else held in the panel until it is let go.
+  function pickColor(entry, hex) {
+    if (entry.preview) root.preview(entry.key, hex)
+    else root.hold(entry.key, hex, 0)
+  }
+
+  // A colour let go: applied, or, where the theme already has it, put back.
+  function setColor(entry, hex) {
+    if (!entry.preview && hex === entry.value) root.hold(entry.key)
+    else root.release(entry.key, hex, entry.value)
+  }
+
+  function hsvHex(h, s, v) {
+    function channel(n) {
+      var k = (n + h * 6) % 6
+      var c = Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16)
+      return c.length < 2 ? "0" + c : c
+    }
+    return "#" + channel(5) + channel(3) + channel(1)
+  }
+
+  // A hex colour as {h, s, v}, each 0 to 1; h is -1 for a grey, which has none.
+  function hexHsv(hex) {
+    var n = parseInt(hex.slice(1), 16)
+    var r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255
+    var max = Math.max(r, g, b), d = max - Math.min(r, g, b)
+    var h = d === 0 ? -1 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
+    return { h: h < 0 ? -1 : h / 6, s: max === 0 ? 0 : d / max, v: max }
+  }
+
+  function clamp01(x) { return Math.max(0, Math.min(1, x)) }
+
+  // The picker scrolled into view as it opens.
+  function reveal(item) {
+    var bottom = item.mapToItem(content, 0, item.height).y
+    if (bottom > scroller.contentY + scroller.height)
+      scroller.contentY = Math.max(0, Math.min(bottom - scroller.height, scroller.contentHeight - scroller.height))
+  }
+
   Process {
     id: ctlProcess
     running: false
@@ -208,6 +268,7 @@ Item {
         if (event.key !== Qt.Key_Escape) return
         event.accepted = true
         if (root.editing) focusScope.forceActiveFocus()
+        else if (root.paletteKey !== "") root.paletteKey = ""
         else root.requestClose()
       }
 
@@ -624,8 +685,8 @@ Item {
                     value: root.heldValue(modelData.key, modelData.value)
                     fillColor: Commons.Color.accent
                     knobColor: root.ink
-                    onMoved: function(value) { root.preview(modelData.key, value) }
-                    onReleased: function(value) { root.release(modelData.key, value, modelData.value) }
+                    onMoved: function(value) { root.preview(modelData.key, root.snap(value, modelData.step)) }
+                    onReleased: function(value) { root.release(modelData.key, root.snap(value, modelData.step), modelData.value) }
                   }
                 }
               }
@@ -640,50 +701,414 @@ Item {
 
               PanelSectionHeader { text: strings.t("palette"); foreground: root.ink }
 
-              Repeater {
-                model: root.palette
-                delegate: Row {
-                  id: paletteRow
-                  required property string modelData
-                  readonly property string current: root.studio ? String(root.studio.resolved[modelData] || "") : ""
-                  width: content.width
-                  spacing: Style.spacing.controlGap
+              // The theme's inks, two by two: a click opens the picker on
+              // one, a second click shuts it.
+              Grid {
+                width: parent.width
+                columns: 2
+                spacing: Style.spacing.controlGap
 
-                  onCurrentChanged: hexField.text = current
-                  Component.onCompleted: hexField.text = current
-
-                  Rectangle {
-                    id: swatch
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Style.space(22)
-                    height: width
+                Repeater {
+                  model: root.paletteCore
+                  delegate: Rectangle {
+                    id: coreSwatch
+                    required property var modelData
+                    readonly property string shown: root.heldValue(modelData.key, modelData.value)
+                    readonly property bool chosen: root.paletteKey === modelData.key
+                    width: (content.width - Style.spacing.controlGap) / 2
+                    height: Style.space(40)
                     radius: Style.cornerRadius
-                    color: /^#[0-9a-fA-F]{6}$/.test(hexField.text) ? hexField.text : (paletteRow.current || "transparent")
-                    border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
+                    color: chosen || coreMouse.containsMouse ? Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.08) : "transparent"
+                    border.color: chosen ? Commons.Color.accent : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.18)
                     border.width: 1
+
+                    Rectangle {
+                      id: coreChip
+                      anchors.left: parent.left
+                      anchors.leftMargin: Style.spacing.md
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(24)
+                      height: width
+                      radius: Math.min(Style.cornerRadius, width / 2)
+                      color: coreSwatch.shown
+                      border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
+                      border.width: 1
+                    }
+                    Column {
+                      anchors.left: coreChip.right
+                      anchors.leftMargin: Style.spacing.md
+                      anchors.right: setDot.left
+                      anchors.rightMargin: Style.spacing.xxs
+                      anchors.verticalCenter: parent.verticalCenter
+
+                      Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: strings.t("palette." + coreSwatch.modelData.key)
+                        color: root.ink
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        width: parent.width
+                        text: coreSwatch.shown
+                        color: root.quiet
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                      }
+                    }
+                    // Set by the theme where it could be left to the rest.
+                    Rectangle {
+                      id: setDot
+                      anchors.right: parent.right
+                      anchors.rightMargin: Style.spacing.md
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(6)
+                      height: width
+                      radius: width / 2
+                      color: Commons.Color.accent
+                      opacity: coreSwatch.modelData.optional && coreSwatch.modelData.set ? 1 : 0
+                    }
+                    MouseArea {
+                      id: coreMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.togglePalette(coreSwatch.modelData.key)
+                    }
                   }
-                  Text {
-                    id: paletteName
-                    textFormat: Text.PlainText
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Style.space(96)
-                    text: strings.t("palette." + paletteRow.modelData)
-                    color: root.ink
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.body
+                }
+              }
+
+              // The theme's syntax and terminal colours, one chip each.
+              Row {
+                id: semanticRow
+                width: parent.width
+                readonly property real chip: Style.space(22)
+                spacing: Math.max(0, (width - chip * root.paletteSemantic.length) / Math.max(1, root.paletteSemantic.length - 1))
+
+                Repeater {
+                  model: root.paletteSemantic
+                  delegate: Item {
+                    id: semanticSwatch
+                    required property var modelData
+                    readonly property string shown: root.heldValue(modelData.key, modelData.value)
+                    readonly property bool chosen: root.paletteKey === modelData.key
+                    width: semanticRow.chip
+                    height: width
+
+                    Rectangle {
+                      anchors.fill: parent
+                      anchors.margins: -Style.space(3)
+                      radius: width / 2
+                      color: "transparent"
+                      border.color: semanticSwatch.chosen ? Commons.Color.accent : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.4)
+                      border.width: 2
+                      visible: semanticSwatch.chosen || semanticMouse.containsMouse
+                    }
+                    Rectangle {
+                      anchors.fill: parent
+                      radius: width / 2
+                      color: semanticSwatch.shown
+                      border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
+                      border.width: 1
+                    }
+                    MouseArea {
+                      id: semanticMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.togglePalette(semanticSwatch.modelData.key)
+                      PanelToolTip {
+                        visible: semanticMouse.containsMouse
+                        text: strings.t("palette." + semanticSwatch.modelData.key) + " " + semanticSwatch.shown
+                      }
+                    }
                   }
-                  TextField {
-                    id: hexField
-                    width: parent.width - swatch.width - paletteName.width - parent.spacing * 2
-                    foreground: root.ink
-                    maximumLength: 7
-                    onActiveFocusChanged: root.paletteFocus = activeFocus
-                    onEditingFinished: {
-                      var hex = text.trim().toLowerCase()
-                      if (hex === paletteRow.current.toLowerCase()) return
-                      var p = {}
-                      p[paletteRow.modelData] = hex
-                      root.apply(p)
+                }
+              }
+
+              // The picker on the chosen colour: saturation across, value
+              // down, hue below, each previewed while dragged and applied
+              // when let go. It keeps the last colour while it shuts.
+              Rectangle {
+                id: picker
+                readonly property var live: root.swatch(root.paletteKey)
+                property var entry: null
+                readonly property string shown: entry ? root.heldValue(entry.key, entry.value) : ""
+                property real hue: 0
+                property real sat: 0
+                property real val: 0
+                property bool dragging: false
+
+                function load() {
+                  if (dragging || !/^#[0-9a-f]{6}$/.test(shown)) return
+                  var c = root.hexHsv(shown)
+                  if (c.h >= 0) hue = c.h
+                  sat = c.s
+                  val = c.v
+                  if (!hexField.activeFocus) hexField.text = shown
+                }
+
+                function pick(h, s, v) {
+                  hue = root.clamp01(h)
+                  sat = root.clamp01(s)
+                  val = root.clamp01(v)
+                  dragging = true
+                  root.pickColor(entry, root.hsvHex(hue, sat, val))
+                }
+
+                function commit() {
+                  dragging = false
+                  root.setColor(entry, root.hsvHex(hue, sat, val))
+                }
+
+                onLiveChanged: if (live) entry = live
+                onEntryChanged: load()
+                onShownChanged: load()
+                onHeightChanged: if (live) root.reveal(picker)
+
+                width: parent.width
+                height: live ? pickerColumn.implicitHeight + Style.spacing.md * 2 : 0
+                opacity: live ? 1 : 0
+                visible: height > 0
+                clip: true
+                radius: Style.cornerRadius
+                color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.05)
+                border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.16)
+                border.width: 1
+                Behavior on height {
+                  NumberAnimation { duration: Style.duration(140); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+                }
+                Behavior on opacity {
+                  NumberAnimation { duration: Style.duration(140); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+                }
+
+                Column {
+                  id: pickerColumn
+                  anchors { top: parent.top; left: parent.left; right: parent.right; margins: Style.spacing.md }
+                  spacing: Style.spacing.rowGap
+
+                  Row {
+                    width: parent.width
+                    spacing: Style.spacing.controlGap
+
+                    Rectangle {
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(22)
+                      height: width
+                      radius: Math.min(Style.cornerRadius, width / 2)
+                      color: picker.shown
+                      border.color: Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
+                      border.width: 1
+                    }
+                    Text {
+                      id: pickerName
+                      textFormat: Text.PlainText
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(72)
+                      elide: Text.ElideRight
+                      text: picker.entry ? strings.t("palette." + picker.entry.key) : ""
+                      color: root.ink
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.body
+                      font.bold: true
+                    }
+                    TextField {
+                      id: hexField
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: parent.width - Style.space(22) - pickerName.width - (resetButton.visible ? resetButton.width + parent.spacing : 0)
+                             - shutButton.width - parent.spacing * 3
+                      foreground: root.ink
+                      maximumLength: 7
+                      placeholderText: strings.t("palette.hex")
+                      onActiveFocusChanged: root.paletteFocus = activeFocus
+                      onEditingFinished: {
+                        var hex = text.trim().toLowerCase()
+                        if (hex.charAt(0) !== "#") hex = "#" + hex
+                        if (picker.entry && /^#[0-9a-f]{6}$/.test(hex) && hex !== picker.shown) root.setColor(picker.entry, hex)
+                        else text = picker.shown
+                      }
+                    }
+                    Button {
+                      id: resetButton
+                      anchors.verticalCenter: parent.verticalCenter
+                      visible: !!picker.entry && picker.entry.optional && picker.entry.set
+                      bordered: true
+                      foreground: root.ink
+                      text: strings.t("palette.reset")
+                      tooltipText: strings.t("palette.resetTip")
+                      onClicked: {
+                        var p = {}
+                        p[picker.entry.key] = null
+                        root.hold(picker.entry.key)
+                        root.apply(p)
+                      }
+                    }
+                    Button {
+                      id: shutButton
+                      anchors.verticalCenter: parent.verticalCenter
+                      text: "×"
+                      fontSize: Style.font.icon
+                      foreground: root.ink
+                      tooltipText: strings.t("palette.close")
+                      onClicked: root.paletteKey = ""
+                    }
+                  }
+
+                  // Saturation across, value down.
+                  Item {
+                    id: field
+                    width: parent.width
+                    height: Style.space(124)
+
+                    Canvas {
+                      anchors.fill: parent
+                      antialiasing: true
+                      readonly property real hue: picker.hue
+                      onHueChanged: requestPaint()
+                      onWidthChanged: requestPaint()
+                      onHeightChanged: requestPaint()
+
+                      onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.beginPath()
+                        ctx.roundedRect(0, 0, width, height, Style.cornerRadius, Style.cornerRadius)
+                        ctx.clip()
+                        var across = ctx.createLinearGradient(0, 0, width, 0)
+                        across.addColorStop(0, "#ffffff")
+                        across.addColorStop(1, Qt.hsva(hue, 1, 1, 1))
+                        ctx.fillStyle = across
+                        ctx.fillRect(0, 0, width, height)
+                        var down = ctx.createLinearGradient(0, 0, 0, height)
+                        down.addColorStop(0, Qt.rgba(0, 0, 0, 0))
+                        down.addColorStop(1, Qt.rgba(0, 0, 0, 1))
+                        ctx.fillStyle = down
+                        ctx.fillRect(0, 0, width, height)
+                      }
+                    }
+
+                    Rectangle {
+                      x: picker.sat * field.width - width / 2
+                      y: (1 - picker.val) * field.height - height / 2
+                      width: Style.space(14)
+                      height: width
+                      radius: width / 2
+                      color: picker.shown
+                      border.color: "#ffffff"
+                      border.width: 2
+                      Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -1
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: Qt.rgba(0, 0, 0, 0.6)
+                        border.width: 1
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      preventStealing: true
+                      cursorShape: Qt.CrossCursor
+                      onPressed: function(mouse) { picker.pick(picker.hue, mouse.x / width, 1 - mouse.y / height) }
+                      onPositionChanged: function(mouse) { picker.pick(picker.hue, mouse.x / width, 1 - mouse.y / height) }
+                      onReleased: picker.commit()
+                      onCanceled: picker.commit()
+                    }
+                  }
+
+                  // Hue, 0 to 360 degrees.
+                  Item {
+                    id: hueBar
+                    width: parent.width
+                    height: Style.space(16)
+
+                    Canvas {
+                      anchors.fill: parent
+                      antialiasing: true
+                      onWidthChanged: requestPaint()
+                      onHeightChanged: requestPaint()
+
+                      onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.beginPath()
+                        ctx.roundedRect(0, 0, width, height, height / 2, height / 2)
+                        ctx.clip()
+                        var rainbow = ctx.createLinearGradient(0, 0, width, 0)
+                        for (var i = 0; i <= 6; i++) rainbow.addColorStop(i / 6, Qt.hsva((i % 6) / 6, 1, 1, 1))
+                        ctx.fillStyle = rainbow
+                        ctx.fillRect(0, 0, width, height)
+                      }
+                    }
+
+                    Rectangle {
+                      x: picker.hue * hueBar.width - width / 2
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Style.space(8)
+                      height: hueBar.height + Style.space(4)
+                      radius: width / 2
+                      color: Qt.hsva(picker.hue, 1, 1, 1)
+                      border.color: "#ffffff"
+                      border.width: 2
+                      Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -1
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: Qt.rgba(0, 0, 0, 0.6)
+                        border.width: 1
+                      }
+                    }
+
+                    MouseArea {
+                      anchors.fill: parent
+                      anchors.topMargin: -Style.space(4)
+                      anchors.bottomMargin: -Style.space(4)
+                      preventStealing: true
+                      cursorShape: Qt.PointingHandCursor
+                      onPressed: function(mouse) { picker.pick(mouse.x / width, picker.sat, picker.val) }
+                      onPositionChanged: function(mouse) { picker.pick(mouse.x / width, picker.sat, picker.val) }
+                      onReleased: picker.commit()
+                      onCanceled: picker.commit()
+                    }
+                  }
+
+                  // The theme's own colours, one click each.
+                  Row {
+                    id: quickRow
+                    width: parent.width
+                    readonly property real chip: Style.space(18)
+                    spacing: Math.max(0, (width - chip * root.paletteSemantic.length) / Math.max(1, root.paletteSemantic.length - 1))
+
+                    Repeater {
+                      model: root.paletteSemantic
+                      delegate: Rectangle {
+                        id: quickChip
+                        required property var modelData
+                        width: quickRow.chip
+                        height: width
+                        radius: width / 2
+                        color: modelData.value
+                        border.color: quickMouse.containsMouse ? root.ink : Qt.rgba(root.ink.r, root.ink.g, root.ink.b, 0.3)
+                        border.width: quickMouse.containsMouse ? 2 : 1
+
+                        MouseArea {
+                          id: quickMouse
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: if (picker.entry) root.setColor(picker.entry, quickChip.modelData.value)
+                          PanelToolTip {
+                            visible: quickMouse.containsMouse
+                            text: strings.t("palette." + quickChip.modelData.key) + " " + quickChip.modelData.value
+                          }
+                        }
+                      }
                     }
                   }
                 }

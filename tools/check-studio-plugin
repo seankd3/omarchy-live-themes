@@ -7,18 +7,22 @@ theme folder of its own, so nothing of the real user's is read or written:
   omarchy-plugin-validate's verdict where Omarchy is installed, and every
   string the panel shows in i18n/en.json;
 - the panel shows no text as rich text, animates only for Style.duration(),
-  and starts no shell; a slider and the light preview while dragged and
-  hold the value they were let go at;
-- state is the theme as tools/materials.py and theme-build.py read it;
-- apply picks a material whole, sets a slider (on its step), an ink and a
-  lens, gives a key back to the material, keeps colors.toml's comments,
+  and starts no shell; a slider (on its step) and the light preview while
+  dragged and hold the value they were let go at, and so does a colour the
+  picker drags;
+- state is the theme as tools/materials.py and theme-build.py read it, its
+  palette each of its six inks and eight syntax colours as the theme shows
+  it, set or not;
+- apply picks a material whole, sets a slider (on its step), an ink, a
+  syntax colour and a lens, gives a key back to the material or the theme's
+  default, keeps colors.toml's comments,
   order and older key names, and refuses a value out of its span, an ink that is no colour,
   a name that is a path, and a key the panel never sets;
 - preview puts a dragged setting into the applied theme as Omarchy staged
   it, keeping its older key name, tells Hyprland (`cinema live`, a config
   reload where the plugin is older, the corners and frost by Lua unless a
-  Corners toggle holds the corners), and refuses what apply refuses and any
-  setting but the surface's;
+  Corners toggle holds the corners), shows the background, accent and muted
+  inks the engine reads, and refuses what apply refuses and any other setting;
 - apply of the surface alone restages the theme's files Omarchy staged and
   reloads Hyprland's config, with no omarchy-theme-refresh and no folder
   icons; an ink, a material, or glass turning solid refreshes every app;
@@ -95,16 +99,20 @@ def plugin():
     check(not re.search(r"\b(ba)?sh\b[\"',\s]+-c\b", qml), "the panel starts no shell")
     commands = re.findall(r"command\s*=\s*([^\n]*)", qml)
     check(commands and all(c.strip().startswith("[") for c in commands), "every command is an argv list")
-    check("value: root.heldValue(modelData.key, modelData.value)" in qml and "onMoved: function(value) { root.preview(modelData.key, value) }" in qml
-          and "onReleased: function(value) { root.release(modelData.key, value, modelData.value) }" in qml,
-          "a slider previews while dragged and holds where it was let go")
+    check("value: root.heldValue(modelData.key, modelData.value)" in qml
+          and "onMoved: function(value) { root.preview(modelData.key, root.snap(value, modelData.step)) }" in qml
+          and "onReleased: function(value) { root.release(modelData.key, root.snap(value, modelData.step), modelData.value) }" in qml,
+          "a slider previews while dragged and holds where it was let go, on its step")
+    check(qml.count("picker.pick(") == 4 and qml.count("onReleased: picker.commit()") == 2 and qml.count("onCanceled: picker.commit()") == 2
+          and "root.pickColor(entry, root.hsvHex(hue, sat, val))" in qml and "root.setColor(entry, root.hsvHex(hue, sat, val))" in qml,
+          "the colour field and hue bar preview while dragged and hold where they were let go")
+    check("model: root.paletteCore" in qml and qml.count("model: root.paletteSemantic") == 2 and not re.search(r'"#[0-9a-fA-F]{6}"', qml.replace('"#ffffff"', "")),
+          "the palette's colours come from studio-ctl, none written into the panel")
     check(qml.count('root.preview("light_angle"') == 2 and 'root.release("light_angle", compass.angle' in qml, "the light previews while dragged and holds where it was let go")
 
     strings = json.loads((PLUGIN / "i18n/en.json").read_text())
     check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
     used = set(re.findall(r'strings\.t\("([a-zA-Z0-9_.]+)"\)', qml)) | set(re.findall(r'"(mode\.[a-z]+)"', qml))
-    palette = re.search(r"property var palette: \[([^\]]*)\]", qml).group(1)
-    used |= {f"palette.{k}" for k in re.findall(r'"([a-z_]+)"', palette)}
     return strings, used
 
 
@@ -175,6 +183,18 @@ def door(strings, used):
         keys = {c["key"] for c in s["controls"]}
         check(all(f"control.{k}" in strings for k in keys) and all(f"metric.{k}" in strings for k in ("fgOnGlass", "mutedOnGlass", "minGlassGap")),
               "every slider and metric has its string")
+        core, semantic = s["palette"]["core"], s["palette"]["semantic"]
+        raw = materials.parse(original)
+        check([e["key"] for e in core] == ["background", "foreground", "accent", "muted", "selection", "active_border_color"]
+              and [e["key"] for e in semantic] == ["red", "orange", "yellow", "green", "cyan", "blue", "magenta", "brown"],
+              "state's palette is the six inks and the eight syntax colours, in order")
+        check(all(re.fullmatch(r"#[0-9a-f]{6}", e["value"]) for e in core + semantic), "each palette colour is #rrggbb")
+        check(all(e["set"] == (e["key"] in raw) and e["value"] == raw[e["key"]].lower() for e in core + semantic if e["set"]),
+              "a palette colour the theme sets is its own")
+        check([e["key"] for e in core + semantic if not e["optional"]] == ["background", "foreground", "accent"]
+              and [e["key"] for e in core + semantic if e["preview"]] == ["background", "accent", "muted"],
+              "only the first three inks are required, and only what the engine reads previews")
+        used |= {f"palette.{e['key']}" for e in core + semantic}
         missing = sorted(k for k in used if k not in strings)
         check(not missing, f"every string the panel shows is in en.json {missing or ''}")
 
@@ -196,7 +216,7 @@ def door(strings, used):
         check(glass["set"] and glass["value"] == 0.55, "the glass slider is the theme's")
 
         code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": 0.7036, "frost": 2.3, "radius": 7.6}')
-        check(code == 0 and (s["raw"]["glass"], s["raw"]["frost"], s["raw"]["radius"]) == ("0.7", "2.25", "8"),
+        check(code == 0 and (s["raw"]["glass"], s["raw"]["frost"], s["raw"]["radius"]) == ("0.7", "2", "8"),
               f"a value between steps lands on its slider's step {err}")
 
         before = digest(themes / "gruvbox")
@@ -204,6 +224,18 @@ def door(strings, used):
         check(code == 0 and s["raw"]["accent"] == "#aabbcc", f"apply sets an ink {err}")
         after = digest(themes / "gruvbox")
         check(before["theme.json"] != after["theme.json"] and "#aabbcc" in (themes / "gruvbox/theme.css").read_text(), "an ink rebuilds the theme's files")
+
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"muted": "#112233", "selection": "#445566", "active_border_color": "#778899", "red": "#AA0000", "cyan": "#00aaaa"}')
+        swatch = {e["key"]: e for e in s["palette"]["core"] + s["palette"]["semantic"]} if code == 0 else {}
+        check(code == 0 and all(swatch[k]["set"] and swatch[k]["value"] == v and s["raw"][k] == v
+                                for k, v in (("muted", "#112233"), ("selection", "#445566"), ("active_border_color", "#778899"), ("red", "#aa0000"), ("cyan", "#00aaaa"))),
+              f"apply sets muted, selection, the border and syntax colours {err}")
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"muted": null, "selection": "", "active_border_color": null, "red": null, "cyan": ""}')
+        swatch = {e["key"]: e for e in s["palette"]["core"] + s["palette"]["semantic"]} if code == 0 else {}
+        check(code == 0 and not {"muted", "selection", "active_border_color", "red", "cyan"} & set(s["raw"])
+              and all(not swatch[k]["set"] and re.fullmatch(r"#[0-9a-f]{6}", swatch[k]["value"]) for k in ("muted", "selection", "active_border_color", "red", "cyan"))
+              and swatch["active_border_color"]["value"] == "#aabbcc",
+              f"null and \"\" give a colour back to the theme's default, the border its accent {err}")
 
         code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": null, "lens": ""}')
         check(code == 0 and "glass" not in s["raw"] and s["resolved"]["glass"] == frosted["glass"] and "lens" not in s["raw"],
@@ -216,6 +248,8 @@ def door(strings, used):
                            ({"mode": "dim"}, "a mode that is neither")):
             code, _, err = run(env, "apply", "--no-refresh", "--json", json.dumps(patch))
             check(code == 1 and err.startswith("studio-ctl: ") and colors.read_text() == held, f"apply refuses {why}")
+        code, _, err = run(env, "apply", "--no-refresh", "--json", '{"cyan": "#12345"}')
+        check(code == 1 and colors.read_text() == held, "apply refuses a syntax colour that is no colour")
         code, _, err = run(env, "switch", "../gruvbox")
         check(code == 1 and "no theme" in err, "switch refuses a slug that is a path")
 
@@ -260,16 +294,25 @@ def door(strings, used):
         hypr.live = "ok\n"
         code, _, err = run(env, "preview", "--json", '{"glass": 0.5, "radius": 7.6, "frost": 2.3}')
         check(code == 0 and materials.read(staged / "colors.toml")["glass"] == "0.5", f"preview sets several settings at once {err}")
-        check(hypr.take() == ["/eval hl.config({ decoration = { rounding = 8, blur = { size = 2.25 } } })", "/cinema live"],
+        check(hypr.take() == ["/eval hl.config({ decoration = { rounding = 8, blur = { size = 2 } } })", "/cinema live"],
               "preview sets the corners and frost by Lua and has the plugin read the theme at once")
+        code, _, err = run(env, "preview", "--json", '{"frost": 6}')
+        check(code == 0 and hypr.take() == ["/eval hl.config({ decoration = { blur = { size = 6 } } })", "/cinema live"],
+              f"previewing frost alone triggers cinema live so the frost FBO redraws {err}")
         toggle = home / ".local/state/omarchy/toggles/hypr/corners-sharp.lua"
         toggle.parent.mkdir(parents=True)
         toggle.touch()
         code, _, _ = run(env, "preview", "--json", '{"radius": 12}')
         check(code == 0 and hypr.take() == [], "a Corners toggle holds the corners through a preview")
         toggle.unlink()
+        code, _, err = run(env, "preview", "--json", '{"background": "#101010", "accent": "#AA5500", "muted": "#808080"}')
+        inks = materials.read(staged / "colors.toml")
+        check(code == 0 and (inks["background"], inks["accent"], inks["muted"]) == ("#101010", "#aa5500", "#808080") and colors.read_text() == held,
+              f"preview puts the background, accent and muted inks into the staged theme {err}")
+        check(hypr.take() == ["/cinema live"], "an ink previewed has the engine read the theme at once")
         mine = (staged / "colors.toml").read_text()
-        for patch, why in (({"glass": 5}, "a slider out of its span"), ({"accent": "#000000"}, "an ink"), ({"glass": None}, "a setting taken out"),
+        for patch, why in (({"glass": 5}, "a slider out of its span"), ({"foreground": "#000000"}, "an ink the engine does not read"),
+                           ({"red": "#ff0000"}, "a syntax colour"), ({"accent": "red"}, "an ink that is no colour"), ({"glass": None}, "a setting taken out"),
                            ({"lens": "still"}, "a lens"), ([], "a patch that is no object")):
             code, _, err = run(env, "preview", "--json", json.dumps(patch))
             check(code == 1 and err.startswith("studio-ctl: ") and (staged / "colors.toml").read_text() == mine and hypr.take() == [], f"preview refuses {why}")
@@ -293,6 +336,10 @@ def door(strings, used):
         stocked = digest(stock)
         code, s, err = run(env, "state", "--theme", "plain-night")
         check(code == 0 and s["stockOnly"], f"an Omarchy theme reads as Omarchy's {err}")
+        swatch = {e["key"]: e for e in s["palette"]["core"] + s["palette"]["semantic"]}
+        check([k for k, e in swatch.items() if e["set"]] == ["background", "foreground", "accent"]
+              and all(re.fullmatch(r"#[0-9a-f]{6}", e["value"]) for e in swatch.values()) and swatch["active_border_color"]["value"] == "#5fb3ff",
+              "a theme with three inks shows every other colour as theme-build.py makes it")
         code, s, err = run(env, "apply", "--theme", "plain-night", "--no-refresh", "--json", '{"material": "crystal"}')
         copy = themes / "plain-night/colors.toml"
         check(code == 0 and not s["stockOnly"] and copy.is_file() and 'material = "crystal"' in copy.read_text(), f"an edit to it lands in the user's copy {err}")
