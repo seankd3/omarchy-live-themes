@@ -6,10 +6,14 @@ theme folder of its own, so nothing of the real user's is read or written:
 - the plugin is one Omarchy's shell loads: its manifest, no link in it,
   omarchy-plugin-validate's verdict where Omarchy is installed, and every
   string the panel shows in i18n/en.json;
-- the panel shows no text as rich text, animates only for Style.duration(),
-  and starts no shell; a slider (on its step) and the light preview while
+- the panel (Panel.qml and StudioSlider.qml) shows no text as rich text,
+  animates only for Style.duration(), and starts no shell; it is a card in
+  the top-right corner as tall as its tab, in three tabs (Surface, Color,
+  World) on 1, 2 and 3; Transparency is 1 - glass, so dragging right makes
+  windows clearer; a slider (on its step) and the light preview while
   dragged and hold the value they were let go at, and so does a colour the
-  picker drags;
+  picker drags; the mood turns, saturates, spreads and lifts the palette in
+  OKLCH;
 - state is the theme as tools/materials.py and theme-build.py read it, its
   palette each of its six inks and eight syntax colours as the theme shows
   it, set or not;
@@ -26,8 +30,8 @@ theme folder of its own, so nothing of the real user's is read or written:
 - live does what preview does for a line at a time in one process, answers
   each line (a refusal with its reason, and goes on), asks an older plugin
   once and reloads it no more than every 120 ms; the panel sends its
-  previews down it, and grades its whole palette by hue, contrast and
-  brightness;
+  previews down it, and grades its whole palette by hue, vibrance,
+  contrast and brightness;
 - apply of the surface alone restages the theme's files Omarchy staged and
   reloads Hyprland's config, with no omarchy-theme-refresh and no folder
   icons; an ink, a material, or glass turning solid refreshes every app;
@@ -96,39 +100,99 @@ def plugin():
     else:
         print("skip omarchy-plugin-validate: Omarchy is not installed here")
 
+    files = sorted(PLUGIN.glob("*.qml"))
+    check([f.name for f in files] == ["Panel.qml", "StudioSlider.qml"], "the plugin is Panel.qml and StudioSlider.qml")
+    for f in files:
+        src = f.read_text()
+        texts = list(blocks(src, "Text"))
+        check(texts and all("textFormat: Text.PlainText" in b for b in texts), f"{f.name}: each of its {len(texts)} Text blocks is plain text")
+        durations = re.findall(r"duration:\s*([^\n;}]*)", src)
+        check(durations and all("Style.duration(" in d and not re.search(r"\d", re.sub(r"Style\.duration\(\d+\)", "", d)) for d in durations),
+              f"{f.name}: each of its {len(durations)} durations is Style.duration()")
+        check(not re.search(r"\b(ba)?sh\b[\"',\s]+-c\b", src), f"{f.name}: starts no shell")
+        commands = re.findall(r"command\s*[:=]\s*([^\n]*)", src)
+        check(all(c.strip().startswith("[") for c in commands), f"{f.name}: every command is an argv list")
     qml = (PLUGIN / "Panel.qml").read_text()
-    texts = list(blocks(qml, "Text"))
-    check(texts and all("textFormat: Text.PlainText" in t for t in texts), f"each of the {len(texts)} Text blocks is plain text")
-    durations = re.findall(r"duration:\s*([^\n;}]*)", qml)
-    check(durations and all(re.fullmatch(r"(root\.opened \? )?Style\.duration\(\d+\)( : Style\.duration\(\d+\))?\s*", d) for d in durations),
-          f"each of the {len(durations)} durations is Style.duration()")
-    check(not re.search(r"\b(ba)?sh\b[\"',\s]+-c\b", qml), "the panel starts no shell")
-    commands = re.findall(r"command\s*=\s*([^\n]*)", qml)
-    check(commands and all(c.strip().startswith("[") for c in commands), "every command is an argv list")
-    check("value: root.heldValue(modelData.key, modelData.value)" in qml
-          and "onMoved: function(value) { root.preview(modelData.key, root.snap(value, modelData.step)) }" in qml
-          and "onReleased: function(value) { root.release(modelData.key, root.snap(value, modelData.step), modelData.value) }" in qml,
-          "a slider previews while dragged and holds where it was let go, on its step")
+    slider = (PLUGIN / "StudioSlider.qml").read_text()
+
+    window = next(blocks(qml, "PanelWindow"), "")
+    check("anchors { top: true; right: true }" in window and "bottom: true" not in window
+          and "implicitHeight: Math.ceil(window.chrome + scroller.height)" in window
+          and "Math.min(body.implicitHeight, window.room - window.chrome)" in window,
+          "the card floats top-right, as tall as its tab and never past the screen")
+    tabs = re.search(r"readonly property var tabs: \[([^\]]*)\]", qml)
+    tabs = re.findall(r'"(\w+)"', tabs.group(1)) if tabs else []
+    check(tabs == ["surface", "color", "world"] and all(f"visible: root.tab === {i}" in qml for i in range(3))
+          and "event.key >= Qt.Key_1 && event.key < Qt.Key_1 + root.tabs.length" in qml and "!root.editing" in qml,
+          "three tabs, Surface, Color and World, on 1, 2 and 3 when no field is typed in")
+
+    row = r'\{ key: "(\w+)", min: (-?\d+), max: (-?\d+), unit: "([^"]*)", offset: (-?[\d.]+), scale: (-?[\d.]+), gradient: "(\w+)" \}'
+    def rows(name):
+        m = re.search(rf"readonly property var {name}: \[(.*?)\n  \]", qml, re.S)
+        return [(k, int(lo), int(hi), u, float(o), float(s), g) for k, lo, hi, u, o, s, g in re.findall(row, m.group(1))] if m else []
+    surface, fine = rows("surfaceRows"), rows("fineRows")
+    check([r[0] for r in surface] == ["glass", "frost", "refract", "tooth", "radius"] and [r[0] for r in fine] == ["specular", "rim"],
+          "Surface shows Transparency, Blur, Bevel, Texture and Corners, Fine-tune Sheen and Edge light")
+    glass = next((r for r in surface if r[0] == "glass"), None)
+    check(glass is not None and (glass[1], glass[2], glass[3]) == (0, 80, "%")
+          and [round(glass[4] + pct * glass[5], 2) for pct in (0, 30, 80)] == [1.0, 0.7, 0.2],
+          "Transparency runs 0% to 80%, glass 1 - pct/100: dragging right makes windows clearer")
+    check("function uiOf(row, engine) { return Math.round((engine - row.offset) / row.scale) }" in qml
+          and "return root.snap(row.offset + ui * row.scale, c ? c.step : 0.01)" in qml,
+          "a surface slider reads ui = (engine - offset) / scale and writes the engine's value on its step")
+    check("value: setting ? root.uiOf(modelData, root.heldValue(modelData.key, setting.value)) : modelData.min" in qml
+          and "onMoved: function(v) { root.preview(modelData.key, root.engineOf(modelData, v)) }" in qml
+          and "onReleased: function(v) { root.release(modelData.key, root.engineOf(modelData, v), setting.value) }" in qml
+          and 'modelData.key === "frost" && root.solid ? 0.45' in qml,
+          "a surface slider previews while dragged and holds where it was let go; Blur dims while windows are solid")
+
+    check(re.search(r"^Item \{", slider, re.M) and all(f"signal {s}(" in slider for s in ("moved", "released", "resetClicked"))
+          and "Behavior on x" not in slider and "Behavior on scale" in slider
+          and "readonly property bool bipolar: minimum < 0 && maximum > 0" in slider and "onWheel:" in slider,
+          "StudioSlider: a thumb on the pointer every frame, animated only in scale, zero ticked on a bipolar span, a wheel notch a step")
+    modes = set(re.findall(r'mode === "(\w+)"', slider))
+    check(modes == {"hue", "transparency", "brightness", "contrast"} and qml.count("StudioSlider {") == 2 and "PanelSlider" not in qml,
+          "StudioSlider paints hue, transparency, brightness and contrast tracks, and every slider in the panel is one")
+
     check(qml.count("picker.pick(") == 4 and qml.count("onReleased: picker.commit()") == 2 and qml.count("onCanceled: picker.commit()") == 2
           and "root.pickColor(entry, root.hsvHex(hue, sat, val))" in qml and "root.setColor(entry, root.hsvHex(hue, sat, val))" in qml,
           "the colour field and hue bar preview while dragged and hold where they were let go")
     check("model: root.paletteCore" in qml and qml.count("model: root.paletteSemantic") == 2 and not re.search(r'"#[0-9a-fA-F]{6}"', qml.replace('"#ffffff"', "")),
           "the palette's colours come from studio-ctl, none written into the panel")
-    check(qml.count('root.preview("light_angle"') == 2 and 'root.release("light_angle", compass.angle' in qml, "the light previews while dragged and holds where it was let go")
+    check(qml.count('root.preview("light_angle"') == 2 and 'root.release("light_angle", compass.angle' in qml
+          and 'root.release("light_angle", modelData.angle, compass.current)' in qml,
+          "the light previews while dragged, holds where it was let go, and a preset sets it")
+    lights = re.findall(r'\{ key: "(\w+)", angle: (\d+) \}', qml)
+    check(lights == [("topLeft", "135"), ("top", "90"), ("topRight", "45"), ("rim", "270")], "the light's presets are 135°, 90°, 45° and 270°")
     live = next((b for b in blocks(qml, "Process") if "id: liveProcess" in b), "")
     check('command: ["python3", "-u", root.ctl, "live"]' in live and "stdinEnabled: true" in live and "running: root.opened" in live
           and "SplitParser" in live and "liveProcess.write(JSON.stringify(root.pendingPreview)" in qml,
           "previews go down one studio-ctl live pipe, open while the panel is")
     check("ctlProcess.command = [" in qml and '"preview", "--json"' not in qml, "no preview starts a process of its own")
-    grades = re.findall(r'\{ key: "(\w+)", min: (-?\d+), max: (-?\d+), unit: "(.)" \}', qml)
-    check(grades == [("hue", "-180", "180", "°"), ("contrast", "-50", "50", "%"), ("brightness", "-30", "30", "%")],
-          "the grade is hue ±180°, contrast ±50% and brightness ±30%")
-    check("root.previewGrade()" in qml and "root.commitGrade(root.paletteBase)" in qml and "visible: root.grading" in qml,
-          "a grade previews while dragged, applies when let go, and Reset shows while it is off zero")
+
+    grades = re.findall(r'\{ key: "(\w+)", min: (-?\d+), max: (-?\d+), unit: "(.)", gradient: "(\w+)" \}', qml)
+    check([g[:4] for g in grades] == [("hue", "-180", "180", "°"), ("vibrance", "-50", "50", "%"), ("contrast", "-50", "50", "%"), ("brightness", "-30", "30", "%")]
+          and grades[0][4] == "hue" and "trackColors: modelData.key === \"hue\" ? root.hueTrack : []" in qml,
+          "the mood is hue ±180° on a track of the accent turned, vibrance ±50%, contrast ±50% and brightness ±30%")
+    check("out[key] = root.oklchHex(mid + (c.l - mid) * (1 + g.contrast / 100) + g.brightness / 100,\n"
+          "                               c.c * (1 + g.vibrance / 100), c.h + g.hue * Math.PI / 180)" in qml
+          and "var mid = (root.oklch(base.background).l + root.oklch(base.foreground).l) / 2" in qml,
+          "the mood turns OKLCH hue, scales chroma by vibrance, spreads lightness about background and foreground, and lifts it")
+    check("root.previewGrade()" in qml and "root.commitGrade(root.paletteBase)" in qml and "visible: root.grading" in qml
+          and "p[e.key] = root.graded[e.key] || e.value" in qml,
+          "a mood previews the inks while dragged, applies every changed colour in one apply when let go, and Reset shows while it is off zero")
 
     strings = json.loads((PLUGIN / "i18n/en.json").read_text())
     check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
-    used = set(re.findall(r'strings\.t\("([a-zA-Z0-9_.]+)"\)', qml)) | set(re.findall(r'"(mode\.[a-z]+)"', qml)) | {f"grade.{g[0]}" for g in grades}
+    used = set()
+    for src in (qml, slider):
+        used |= set(re.findall(r'strings\.t\("([\w.]+)"\)', src))
+        for a, b in re.findall(r'strings\.t\([^()]*\?\s*"([\w.]+)"\s*:\s*"([\w.]+)"\)', src):
+            used |= {a, b}
+    used |= {f"control.{r[0]}" for r in surface + fine} | {f"grade.{g[0]}" for g in grades} | {f"tab.{t}" for t in tabs}
+    used |= {f"light.{k}" for k, _ in lights} | {f"metric.{k}" for k in ("fgOnGlass", "mutedOnGlass", "minGlassGap")}
+    check('var key = "lensNote." + (value || "film")' in qml, "a lens's note is lensNote.<lens>, the theme's own film lensNote.film")
+    used.add("lensNote.film")
     return strings, used
 
 
@@ -210,9 +274,11 @@ def door(strings, used):
         check([e["key"] for e in core + semantic if not e["optional"]] == ["background", "foreground", "accent"]
               and [e["key"] for e in core + semantic if e["preview"]] == ["background", "accent", "muted"],
               "only the first three inks are required, and only what the engine reads previews")
-        used |= {f"palette.{e['key']}" for e in core + semantic}
+        used |= {f"palette.{e['key']}" for e in core + semantic} | {f"lensNote.{lens['value'] or 'film'}" for lens in s["lenses"]}
         missing = sorted(k for k in used if k not in strings)
-        check(not missing, f"every string the panel shows is in en.json {missing or ''}")
+        check(not missing, f"every string the panel shows, and a note for each lens, is in en.json {missing or ''}")
+        unused = sorted(k for k in strings if k not in used)
+        check(not unused, f"en.json holds no string the panel never shows {unused or ''}")
 
         code, s, err = run(env, "apply", "--no-refresh", "--json", '{"tooth": 0.3}')
         text = colors.read_text()
