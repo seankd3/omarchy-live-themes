@@ -67,13 +67,13 @@ $about
 Copy this repository’s URL. Run \`omarchy theme install\` and paste the URL
 at the prompt to use the palette and wallpaper on [Omarchy](https://omarchy.org).
 
-You can also paste the GitHub URL into the [playground]($play/) to try the
-live background. The optional [Cinema engine]($repo) adds motion, interactive
-lighting and frosted glass. Omarchy’s animation and opacity controls still apply.
+The optional [Cinema engine]($repo) adds motion, interactive lighting and
+frosted glass. Omarchy’s animation and opacity controls still apply.
 
 ## Make your own
 
-Change \`colors.toml\` and try the shader in the [playground]($play/).
+Change \`colors.toml\` and paste the GitHub URL into the [playground]($play/)
+to preview the shader effects. The playground omits wallpaper images.
 The [shader contract]($play/contract.html) describes the inputs. Include a
 still in \`backgrounds/\` for desktops without Cinema.
 
