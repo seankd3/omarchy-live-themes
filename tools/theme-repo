@@ -86,11 +86,17 @@ EOF
 
 mkdir -p "$dir"
 [[ -d $dir/.git ]] || git -C "$dir" init -q -b main
-git --git-dir="$dir/.git" --work-tree="$tree" add -A
+# Keep the old index until Git updates the checkout. It tells Git which
+# paths to remove when a file moves or disappears between releases.
+next=$(
+  export GIT_INDEX_FILE="$stage/index"
+  git --git-dir="$dir/.git" --work-tree="$tree" add -A
+  git -C "$dir" write-tree
+)
+git -C "$dir" read-tree -m -u "$next"
 if git -C "$dir" diff --cached --quiet; then
   echo "$dir: already $(git -C "$here" log -1 --format=%h "$commit")"
 else
   git -C "$dir" -c commit.gpgsign=false commit -q -m "From omarchy-cinema $(git -C "$here" log -1 --format='%h: %s' "$commit")"
   echo "$dir: $(git -C "$dir" log -1 --format='%h %s')"
 fi
-git -C "$dir" reset -q --hard
