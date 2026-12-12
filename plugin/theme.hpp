@@ -95,9 +95,8 @@ inline void readGlyphs(const std::string& path) {
 
 // The engine's directory: this plugin's, with the lenses and materials
 // installed beside it (plugin/Makefile's install).
-inline std::string engineDir() {
-    Dl_info info{};
-    return dladdr(reinterpret_cast<void*>(&engineDir), &info) && info.dli_fname ? std::filesystem::path(info.dli_fname).parent_path().string() : "";
+inline const std::string& engineDir() {
+    return g->directory;
 }
 
 // A theme's shaders for a wallpaper with none of its own, in the order they

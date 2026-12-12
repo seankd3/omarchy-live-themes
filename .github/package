@@ -29,4 +29,9 @@ install -o builder -m 644 /src/PKGBUILD /home/builder/PKGBUILD
 su builder -c "cd ~ && OMARCHY_CINEMA_SOURCE='file:///src#commit=$SHA' makepkg --syncdeps --noconfirm"
 
 echo "built $SHA against $(pacman -Q hyprland) from $(pacman -Si hyprland | sed -n 's/^Repository *: //p' | head -n 1), $arch, Omarchy $CHANNEL"
-tar -tf /home/builder/omarchy-cinema-git-r*.pkg.tar.* | grep -x 'usr/lib/omarchy-cinema/backdrop.so'
+tar -tf /home/builder/omarchy-cinema-git-r*.pkg.tar.* > /tmp/package-files
+for file in backdrop.so renderer.so renderer.id; do
+  grep -Fx "usr/lib/omarchy-cinema/$file" /tmp/package-files
+done
+tar -xOf /home/builder/omarchy-cinema-git-r*.pkg.tar.* usr/lib/omarchy-cinema/renderer.so | sha256sum | cut -c1-64 > /tmp/renderer-hash
+tar -xOf /home/builder/omarchy-cinema-git-r*.pkg.tar.* usr/lib/omarchy-cinema/renderer.id | tail -1 | cmp - /tmp/renderer-hash

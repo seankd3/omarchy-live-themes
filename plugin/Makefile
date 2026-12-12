@@ -1,6 +1,5 @@
-# Builds backdrop.so against the installed Hyprland, with the shader contract
-# and the two mains a film's shader is linked with compiled in, and installs
-# the engine in ENGINE: the plugin, film.lua, the lenses a theme names
+# Builds the resident backdrop.so bridge and its replaceable renderer.so
+# against the installed Hyprland. ENGINE also holds film.lua, the lenses
 # (plugin/theme.hpp, filmShaders()), and the materials a theme's settings
 # rest on with their Lua resolver (plugin/materials.hpp, materials.lua).
 # -Wno-psabi: GCC's note that an ABI changed in GCC 10.1 for a pair passed by
@@ -9,13 +8,30 @@
 
 BUILD   ?= build
 ENGINE  ?= $(HOME)/.local/lib/omarchy-cinema
-DEPS    := hyprland hyprgraphics cairo libdrm libinput libudev pixman-1 wayland-server xkbcommon
+DEPS    := glib-2.0 hyprland hyprgraphics cairo libdrm libinput libudev pixman-1 wayland-server xkbcommon
 CXXFLAGS = -std=c++23 -O2 -fPIC -Wno-psabi -fno-gnu-unique -I$(BUILD) $(shell pkg-config --cflags $(DEPS))
 LDLIBS   = $(shell pkg-config --libs $(DEPS)) -lrt
 VERSION := $(shell pkg-config --variable=prefix hyprland)/hyprland/src/version.h
 
-$(BUILD)/backdrop.so: main.cpp $(wildcard *.hpp) $(BUILD)/contract.inc $(BUILD)/dither.inc $(BUILD)/main-backdrop.inc $(BUILD)/main-frame.inc $(BUILD)/main-field.inc $(BUILD)/glass.inc $(BUILD)/frost.inc $(BUILD)/small-world.inc $(BUILD)/hyprland
+all: $(BUILD)/backdrop.so $(BUILD)/renderer.id
+
+# A renderer must match the running bridge, compiler and Hyprland SDK.
+# Changes confined to the renderer keep the same entry point.
+$(BUILD)/bridge.inc: bridge.cpp bridge.hpp Makefile $(BUILD)/hyprland FORCE
+	@stamp=$$({ cat bridge.cpp bridge.hpp $(BUILD)/hyprland; $(CXX) -dumpfullversion; } | sha256sum); \
+	  echo "#define CINEMA_ENTRY cinema_$${stamp%% *}" | cmp -s - $@ || echo "#define CINEMA_ENTRY cinema_$${stamp%% *}" > $@
+
+$(BUILD)/backdrop.so: bridge.cpp bridge.hpp $(BUILD)/bridge.inc
+	$(CXX) $(CXXFLAGS) -shared -o $@ bridge.cpp $(LDLIBS)
+
+$(BUILD)/renderer.so: main.cpp $(BUILD)/bridge.inc $(wildcard *.hpp) $(BUILD)/contract.inc $(BUILD)/dither.inc $(BUILD)/main-backdrop.inc $(BUILD)/main-frame.inc $(BUILD)/main-field.inc $(BUILD)/glass.inc $(BUILD)/frost.inc $(BUILD)/small-world.inc $(BUILD)/hyprland
 	$(CXX) $(CXXFLAGS) -shared -o $@ main.cpp $(LDLIBS)
+
+# Detect an incomplete copy or an incompatible build before dlopen can
+# run any native initializers. A checksum is not a signature.
+$(BUILD)/renderer.id: $(BUILD)/renderer.so $(BUILD)/bridge.inc
+	@awk '{print $$3}' $(BUILD)/bridge.inc > $@
+	@sha256sum $< | cut -c1-64 >> $@
 
 # The plugin refuses to load into a Hyprland other than the one its headers
 # describe, and a package's files keep their own dates, so this names the
@@ -32,19 +48,8 @@ $(BUILD)/%.inc: %.glsl
 	mkdir -p $(BUILD)
 	{ printf 'R"__glsl__('; cat $<; printf ')__glsl__"'; } > $@
 
-# A new file for the plugin, then renamed: Hyprland has the old one mapped.
-install: $(BUILD)/backdrop.so
-	install -d $(DESTDIR)$(ENGINE)
-	install -m 755 $< $(DESTDIR)$(ENGINE)/backdrop.so.new
-	mv $(DESTDIR)$(ENGINE)/backdrop.so.new $(DESTDIR)$(ENGINE)/backdrop.so
-	install -m 644 ../film.lua $(DESTDIR)$(ENGINE)/film.lua
-	install -d $(DESTDIR)$(ENGINE)/lenses
-	rm -f $(DESTDIR)$(ENGINE)/lenses/*.frag
-	install -m 644 ../lenses/*.frag $(DESTDIR)$(ENGINE)/lenses/
-	install -m 644 ../materials.lua $(DESTDIR)$(ENGINE)/materials.lua
-	install -d $(DESTDIR)$(ENGINE)/materials
-	rm -f $(DESTDIR)$(ENGINE)/materials/*.toml
-	install -m 644 ../materials/*.toml $(DESTDIR)$(ENGINE)/materials/
+install: all
+	./install-engine "$(BUILD)" "$(DESTDIR)$(ENGINE)"
 
 FORCE:
-.PHONY: install FORCE
+.PHONY: all install FORCE

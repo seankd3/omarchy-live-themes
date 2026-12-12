@@ -1,21 +1,9 @@
 # Omarchy Live Themes: spec
 
-**Sentence:** 32 live material themes for Omarchy (9 showcase themes and 23
-stock Omarchy themes upgraded in place) whose live background is drawn around
-the open windows, in the same frame as the windows.
+A live theme draws its world around open windows in the same frame as
+the windows. [The catalog](themes/families.toml) groups the showcase themes
+and the overlays for stock Omarchy themes.
 
-Showcase themes: Jarvis (Iron Man), Tron Legacy, Oblivion, Evangelion, The
-Matrix, Roadster (the 2026 Tesla Roadster's red-on-black fighter-jet UI, 80s
-retro), Wii (the Nintendo Wii System Menu's brushed silver-gray, porcelain
-tiles, and cyan focus glow), Liquid Glass (optical frosted crystal with RGB
-chromatic bevel refraction, pill controls, and spring motion), and Nancy Grace
-Roman (NASA's Nancy Grace Roman Space Telescope first images with twinkling
-starlight and luminous frosted twilight glass).
-
-Upgraded stock Omarchy themes (23): Tokyo Night, Catppuccin, Nord, Gruvbox,
-Catppuccin Latte, Flexoki Light, Rosé Pine, Lupine, White, Everforest, Kanagawa,
-Jade Horse, Miasma, Ristretto, Lumon, Retro 82, Hackerman, Starship,
-Matte Black, Vantablack, Solitude, Last Horizon, and Anduril Bluechip.
 The brief: windows more transparent; the background reacts to the windows
 and fills in behind and around them; tied to these themes; no HUD, no screen
 shader that makes text harder to read; Files and its icons themed too; and
@@ -38,7 +26,7 @@ fragment shader written against `plugin/contract.glsl`, or names a **lens**
 (below) in its `colors.toml`, which the **backdrop plugin** draws; the plugin itself belongs to the session, not the theme (see
 "Loaded once a session").
 
-The plugin (`plugin/main.cpp`) is a Hyprland plugin. At the render stage after
+The Hyprland bridge (`plugin/bridge.cpp`) calls the renderer (`plugin/main.cpp`). At the render stage after
 the wallpaper and before the bottom layers and windows, it draws the theme's
 shader over the monitor, with the windows' real geometry for that frame
 (animated position and size, workspace slide offset, fade alpha), the focused
@@ -97,8 +85,7 @@ Omarchy's same-name overlay of a shipped film is drawn as overlaid. The
 contract carries a version, and each `backdrop.frag` says the one it was
 written for (contract.glsl's header has the rule); a shader written for
 another contract, or for none, is not compiled. One
-notice names the fix (log in again to run the engine installed now, or update
-the theme) and the backdrop draws nothing, so a theme switch after a contract
+notice names the fix (update the renderer or the theme) and the backdrop draws nothing, so a theme switch after a contract
 change never draws a film against a contract it was not written for. A shader
 that does not compile is reported once and draws nothing.
 
@@ -133,15 +120,38 @@ the theme, so one lens serves any theme; the four in `lenses/` came from
 Gruvbox (`oil-brushstrokes`), Kanagawa (`woodblock-sea`), Nord
 (`arctic-atmosphere`) and Tokyo Night (`nocturnal-twilight`).
 
-**Loaded once a session.** `~/.config/hypr/hyprland.lua` runs the engine's
-`film.lua`, which loads the plugin beside it only while Hyprland starts (its
-first config loads come before it knows any screen) and keeps it loaded on
-every load after, so an install in a session takes effect at the next login
-and nothing unloads it while Hyprland runs; a theme that is no film
-leaves it idle (no draw, no frames asked for). Native code is never
-swapped in a running Hyprland: on 2026-10-28 an unload, load and theme switch
-hung the desktop and it took a forced power-off. A new build takes effect at
-the next login, and is tried first in the hidden desktop.
+**Loaded once a session.** `film.lua` loads the bridge (`backdrop.so`)
+at startup and names it on every config reload. Unloading and reloading
+the plugin during a theme switch hung a desktop on 2026-10-28. The bridge
+keeps the event listeners, command and window decorations for the session.
+It forwards each call to the active renderer. A theme without a film
+leaves it idle.
+
+**Renderer updates.** `hyprctl cinema update` takes no filename. On the
+main loop outside a render, the bridge opens the installed `renderer.so`
+beside itself. An unchanged inode is a no-op. It checks the bridge and SDK
+fingerprint and SHA-256 from `renderer.id` before loading a new object.
+The digest catches incomplete installs. It does not authenticate the
+publisher. The loader uses the pinned file descriptor so a replacement
+during the update cannot change the object it sees.
+
+The old renderer drains its pass objects, including glass and frames.
+A pass still owned elsewhere blocks the update. The new renderer has its own
+state and clock initialized from the old clock. It prepares the active film,
+including any frame and field programs, before replacing glass. A failed
+candidate releases its GL objects and cancels its scheduled callbacks.
+If glass installation was attempted the bridge asks the old renderer to
+restore it. Unchanged glass keeps its compiled shaders, and an update on a
+stock theme leaves Hyprland's shaders alone. The local installer retains
+the previous files until the bridge accepts the update. On rejection, it
+restores the original inodes before the next theme refresh. Only a
+successful preparation retires the old timers, feed and GL resources and advances `engine_generation`. A new login starts at
+one. This is an in-process update of trusted code. A native crash or a
+GPU hang cannot be rolled back by the bridge.
+
+Run `tools/check-engine-reload` to exercise this with a real terminal in
+nested Hyprland. `tools/check-engine-install` tests the installer responses
+without a display.
 
 **Glass: the background turns to glass, text stays opaque.** Text, logos,
 lines and the rest of an app's interface keep their full opacity; only its
@@ -156,8 +166,8 @@ it keeps its opacity. The step runs only in the shader's blur variant, which
 windows are 0.999 opaque to be blurred, browsers stay at 1 and are never
 touched. The patched shader (plugin/glass.hpp) holds no theme value: it reads
 the theme from a uniform block (see "Zero-hitch theme switch"), so it is loaded
-with Hyprland's `reloadShaders` once a session, when a film first needs it, and
-again only after Hyprland replaced its shaders (`hyprctl reloadshaders`);
+with Hyprland's `reloadShaders` when a renderer first needs it, and
+again after Hyprland replaces its shaders (`hyprctl reloadshaders`);
 Hyprland's own returns when the theme is no film or the plugin unloads, and a
 Hyprland whose shader no longer has the expected shape gets solid windows and
 a notice. Glassy mode's 0.75 fade on Files is replaced

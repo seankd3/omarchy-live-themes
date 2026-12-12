@@ -33,10 +33,11 @@ local engine = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$")
 local plugin = engine .. "/backdrop.so"
 
 return function()
--- Native code loads only while Hyprland starts, when its first config loads
+-- The bridge loads only while Hyprland starts, when its first config loads
 -- come before it knows any screen, and stays loaded on every load after: a
 -- load into a running Hyprland once hung the desktop (2026-10-28), so an
--- install in a session takes effect at the next login. Hyprland unloads a
+-- initial install takes effect at the next login. A renderer update keeps
+-- this bridge in place (hyprctl cinema update). Hyprland unloads a
 -- plugin no config load names, so this runs for every theme.
 local loaded = false
 for _, p in ipairs(hl.get_loaded_plugins()) do

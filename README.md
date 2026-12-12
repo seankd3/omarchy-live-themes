@@ -102,22 +102,35 @@ vector glyph sent upstream to Omarchy.
 
 ## Install
 
-Needs Omarchy's edge channel, with Hyprland 0.57: Omarchy stable still
-ships Hyprland 0.56, which the engine does not build against. This is a
-beta, used on one aarch64 laptop with an NVIDIA GPU; CI builds it on
-x86_64 and aarch64 against Omarchy edge's Hyprland every day, and
-it is untested on other GPUs. The backdrop is a Hyprland plugin, which
-starts only at a login:
+Try the [playground](https://seankd3.github.io/omarchy-live-themes/play/)
+first. The desktop install adds the theme collection, stock theme overlays,
+Studio, app hooks and a native Hyprland plugin. It targets Omarchy edge
+with Hyprland 0.57. CI builds the package on x86_64 and aarch64.
 
 1. `git clone https://github.com/seankd3/omarchy-live-themes ~/omarchy-live-themes`
-2. `~/omarchy-live-themes/install` (it builds the plugin, about a minute).
-3. Log out and in.
-4. Pick a theme in the theme menu (Super+Ctrl+T), or `omarchy theme set wii`.
+2. `~/omarchy-live-themes/install`
+3. At your next login, pick a theme with Super+Ctrl+T or `omarchy theme set wii`.
 
-After a Hyprland update the plugin rebuilds itself in the background and a
-notification says to log out and in: the plugin loads only into the Hyprland
-it was built for. If the notification says the rebuild failed, run
-`~/omarchy-live-themes/install` to see why.
+### Update while you work
+
+After pulling a trusted release, run `./install --update-engine` from the
+checkout to update Cinema's renderer, lenses and materials without refreshing
+the theme or restarting Studio. Run `./install` for the full collection.
+For a package install, update the package and run `hyprctl cinema update`.
+
+The first install, the upgrade from the old single plugin, and a change
+to Hyprland or the bridge itself take effect at your next normal login.
+You can keep working until then. Hyprland upgrades trigger a background
+rebuild on a developer install. If that fails, rerun `./install --update-engine`
+to see why.
+
+For a compatible renderer, `hyprctl cinema` shows the running
+`engine_generation`. It advances on replacement and stays put on a repeat
+request or a rejected update. If preparation fails, the previous renderer
+continues in this session. The local installer restores the previous engine
+files on rejection. For a package install, correct the package before the
+next login. The check covers loading and shader preparation. Native code
+runs inside Hyprland, so only install builds you trust.
 
 Omarchy's own toggles tune it: *Glassy windows* or *Opaque windows*, and
 *No animations*, which holds the backdrop still.

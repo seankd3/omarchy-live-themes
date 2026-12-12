@@ -4,17 +4,17 @@
 # /usr/lib/omarchy-cinema) and links the themes into Omarchy. Run it again
 # after changing anything. A Hyprland update rebuilds it on its own
 # (plugin/rebuild): the plugin refuses to load into a Hyprland it was not
-# built for. A new build takes effect at the next login: never load or unload
-# it in the running Hyprland (that hung the desktop on 2026-10-28).
+# built for. Only the renderer can change mid-session. Never unload the
+# Hyprland plugin (that hung the desktop on 2026-10-28).
 #
 # `./install --uninstall` takes away what this added, and only that.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 case ${1:-} in
-  "") remove="" ;;
+  ""|--update-engine) remove="" ;;
   --uninstall) remove=1 ;;
-  *) echo "usage: ./install [--uninstall]" >&2; exit 2 ;;
+  *) echo "usage: ./install [--update-engine | --uninstall]" >&2; exit 2 ;;
 esac
 
 # What is this install's own: its engine, every link into this checkout's
@@ -126,7 +126,7 @@ if [[ -z $remove ]] && ! grep -qx 'require("default.hypr.omarchy")' "$hypr"; the
   echo "$hypr does not load Omarchy's defaults as require(\"default.hypr.omarchy\"); add this line after them, then run install again: $film" >&2
   exit 1
 fi
-# Native code loads and unloads only at a login. Hyprland reloads its config
+# The bridge loads and unloads only at a login. Hyprland reloads its config
 # whenever the file changes, and film.lua loads the plugin only while
 # Hyprland starts, so its line added in a session takes effect at the next
 # login. But Hyprland unloads a plugin no line loads any more, so the line is
@@ -141,10 +141,22 @@ if [[ -n $remove ]] && grep -qxF -e "$film" -e "$plugin" "$hypr" && running; the
   echo "$hypr loads the engine; while Hyprland runs, taking that line away would unload it at once. Log out, then run ./install --uninstall from a TTY" >&2
   exit 1
 fi
-if [[ -z $remove && $other == /usr/lib/omarchy-cinema/ ]]; then
-  dirs ~/.local/lib/omarchy-cinema
-  make -s -C "$here/plugin" install
+if [[ ${1:-} == --update-engine ]] && ! grep -qxF "$film" "$hypr"; then
+  echo "Run ./install once to set up Cinema before updating the engine." >&2
+  exit 1
 fi
+# Validate the installed renderer before a config edit or a theme refresh
+# can make the current one reread new inputs. Package files belong to pacman.
+if [[ -z $remove ]]; then
+  if [[ $other == /usr/lib/omarchy-cinema/ ]]; then
+    dirs "$engine"
+    make -s -C "$here/plugin"
+    (cd "$here/plugin" && ./install-engine build "$engine" --activate)
+  else
+    "$here/plugin/install-engine" --activate-only
+  fi
+fi
+if [[ ${1:-} == --update-engine ]]; then exit 0; fi
 # The lines the engine needs: film.lua's alone once it loads the plugin;
 # an older package's needs the plugin's line too, which loads native code at
 # once, so it goes in only while no Hyprland of the user's runs.
@@ -590,8 +602,3 @@ fi
 # popup, icons, or their absence).
 omarchy-theme-refresh || echo "omarchy-theme-refresh failed: the applied theme catches up at the next switch" >&2
 [[ -n $remove ]] || bash "$foot"
-
-# An install in a session takes effect at the next login.
-if [[ -z $remove ]] && running && ! hyprctl plugin list 2>/dev/null | grep -q '^Plugin backdrop '; then
-  echo "The engine starts at your next login: log out and in." >&2
-fi
