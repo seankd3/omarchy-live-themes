@@ -1,5 +1,5 @@
 // omarchy-cinema contract 19
-// A Tektronix graticule and P31 phosphor with a live digital timing bus.
+// Tektronix: a graticule and P31 phosphor with a live digital timing bus.
 const vec3 P31 = vec3(0.18, 0.98, 0.58);
 const vec3 HOT = vec3(0.80, 1.0, 0.90);
 const vec3 AMBER = vec3(1.0, 0.70, 0.30);

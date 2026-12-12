@@ -443,8 +443,9 @@ def check_playground(browser, studio):
                      ready="!!(document.querySelector('#source')?.value || document.querySelector('#log')?.textContent)")
         status = browser.eval("document.getElementById('status').textContent")
         log = browser.eval("document.getElementById('log').textContent")
-        check(status.startswith("Flint glass") and not log, f"playground compiles Prism and its glass: {status} {log}")
-        if log or not status.startswith("Flint glass"):
+        compiled = status == "Optical Prism" and not log
+        check(compiled, f"playground compiles Prism and its glass: {status} {log}")
+        if not compiled:
             return
         exported = browser.eval("""(async () => {
           const t = performance.now(), desk = document.querySelector('#desk'), r = desk.getBoundingClientRect();

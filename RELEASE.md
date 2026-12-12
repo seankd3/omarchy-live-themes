@@ -14,8 +14,10 @@ adds a settings file, a menu or a knob that Omarchy does not already have.
 
 1. **A preset is a theme.** A cinema theme is an ordinary Omarchy theme
    directory: it shows in Omarchy's theme picker with its preview and is
-   applied with `omarchy theme set`. Six ship: Jarvis, Tron Legacy, Oblivion,
-   The Matrix, Evangelion, Roadster.
+   applied with `omarchy theme set`. Every showcase in `themes/families.toml`
+   ships a still background. Run `tools/check-theme-repo --install` on Omarchy
+   to export the collection and verify the wallpaper, palette, shell and app
+   contract through the stock installer in a temporary home.
 2. **Optional files override documented defaults**, the way Omarchy fills a
    theme's missing files from its themed templates:
    - `backdrop.frag`: the live backdrop; without it, none.
