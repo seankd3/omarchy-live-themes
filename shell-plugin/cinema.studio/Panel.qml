@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -45,7 +46,7 @@ Item {
   readonly property color quiet: Qt.darker(ink, 1.4)
   readonly property color accent: Commons.Color.accent
   readonly property color surface: Commons.Color.popups.background
-  readonly property bool editing: materialName.activeFocus || paletteFocus
+  readonly property bool editing: materialName.activeFocus || paletteFocus || themeMenu.popupOpen
   property bool paletteFocus: false
 
   // The tabs, 1, 2 and 3 on the keyboard.
@@ -69,7 +70,7 @@ Item {
   ]
 
   // The contrasts the header pill reads, the first under its floor shown.
-  readonly property var metrics: ["fgOnGlass", "mutedOnGlass", "minGlassGap"]
+  readonly property var metrics: root.studio ? Object.keys(root.studio.floors) : []
   readonly property string failing: {
     if (!root.studio) return ""
     for (var i = 0; i < root.metrics.length; i++)
@@ -588,15 +589,19 @@ Item {
     Binding { target: window.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
 
     // A card as tall as what it holds, never past the screen.
-    readonly property real topGap: Style.gapsOut + Style.space(34)
-    readonly property real room: (window.screen ? window.screen.height : 1080) - topGap - Style.gapsOut
+    // The compositor positions the card inside the usable area. Limit its
+    // height to that same area, including a bar on either horizontal edge.
+    readonly property var monitor: screen ? Hyprland.monitorFor(screen) : null
+    readonly property var reserved: monitor?.lastIpcObject?.reserved ?? [0, 0, 0, 0]
+    readonly property real room: (screen ? screen.height : 1080) - reserved[1] - reserved[3] - 2 * Style.gapsOut
     readonly property real chrome: frame.inset * 2 + header.height + tabStrip.height + footer.height + frame.spacing * 3
 
     visible: root.opened || card.opacity > 0
     anchors { top: true; right: true }
-    margins { top: window.topGap; right: Style.gapsOut }
+    margins { top: Style.gapsOut; right: Style.gapsOut }
     implicitWidth: Style.space(348)
     implicitHeight: Math.ceil(window.chrome + scroller.height)
+    exclusionMode: ExclusionMode.Normal
     exclusiveZone: 0
     color: "transparent"
     WlrLayershell.namespace: "cinema-studio"

@@ -27,7 +27,7 @@ dragged changes the glass, an ink edited redraws the apps, Menu opens
 Omarchy's menu legibly over kanagawa, and it saves the five views a reviewer
 reads.
 
-    tools/check-studio [--shots DIR]
+    tools/check-studio [--smoke | --shots DIR]
 """
 
 import argparse
@@ -218,9 +218,6 @@ def writes(studio, home):
         check(s.json("POST", f"/api/theme/{slug}/edit", {"patch": patch})[0] == 400 and (target / "colors.toml").read_text() == held, f"an edit of {why} is refused")
     for source, why in (("void main() {}", "a shader with no contract line"),
                         (f"// omarchy-cinema contract {CONTRACT}\nvec4 backdrop(vec2 px) {{ return nope; }}\n", "a shader that does not compile")):
-        if why.endswith("compile") and not shutil.which("glslangValidator"):
-            print("skip a shader that does not compile: glslangValidator is not installed here")
-            continue
         code, res = s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {"backdrop.frag": source}})
         check(code == 400 and (target / "backdrop.frag").read_text() == (ROOT / "lenses/still.frag").read_text(), f"{why} is refused, the shader in use kept ({res.get('error', '')[:60]})")
     for name in ("../colors.toml", "colors.toml", "material.toml", "backgrounds/../../x.frag"):
@@ -370,15 +367,21 @@ def changed(a, b, levels=3):
     return sum(abs(x - y) >= levels for x, y in zip(a["grey"], b["grey"])) / len(a["grey"])
 
 
-def edited(browser, act):
-    """The share of pixels an edit changed, and the share the desktop
-    changed on its own over the same time just before it."""
-    a = sample(browser)
-    time.sleep(0.5)
-    b = sample(browser)
-    browser.eval(act)
-    time.sleep(0.5)
-    return changed(b, sample(browser)), changed(a, b)
+def edited(browser, act, *, animate=False):
+    """Compare an edit against the same instant in the moving world.
+    Let time run for interactions that animate the windows themselves."""
+    if not animate:
+        browser.eval("(() => { const t = performance.now(); performance.now = () => t; })()")
+    try:
+        a = sample(browser)
+        time.sleep(0.5)
+        b = sample(browser)
+        browser.eval(act)
+        time.sleep(0.5)
+        return changed(b, sample(browser)), changed(a, b)
+    finally:
+        if not animate:
+            browser.eval("delete performance.now")
 
 
 def slide(key, value):
@@ -391,13 +394,28 @@ def slide(key, value):
 
 
 def shots(studio, out, home):
-    binary = next((b for b in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") if shutil.which(b)), None)
+    binary = next((b for b in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
     if not binary:
-        raise SystemExit("--shots needs chromium on PATH")
-    out.mkdir(parents=True, exist_ok=True)
+        raise SystemExit("Browser checks need Chromium on PATH")
     profile = tempfile.mkdtemp(prefix="check-studio-chromium-")
     browser = Chromium(binary, profile)
     try:
+        browser.open(f"{studio.url}/?theme=kanagawa&gray=1&empty=1")
+        check(browser.eval("""(() => {
+            const desk = document.querySelector("#desk"), bar = document.querySelector(".hud");
+            const ready = desk.classList.contains("gray") && document.querySelector("#emptyBtn.active");
+            document.querySelector("#grayBtn").click();
+            document.querySelector("#openWinBtn").click();
+            return !!ready && !desk.classList.contains("gray") && !document.querySelector("#emptyBtn.active")
+              && desk.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
+        })()"""), "the toolbar switches views and leaves the entire preview visible")
+        frame = sample(browser)
+        check(not frame["error"] and frame["sd"] > 4, f"the workbench starts and draws a theme (spread {frame['sd']:.1f}, {frame['error'] or 'no shader errors'})")
+        browser.eval(slide("Transparency", "60"))
+        check(browser.eval("document.querySelector('.axis-value').textContent") == "60%", "transparency increases to the right, as in the panel")
+        if not out:
+            return
+        out.mkdir(parents=True, exist_ok=True)
         # The worlds move on their own.
         for slug in ("kanagawa", "gruvbox", "nord", "tokyo-night", "everforest"):
             browser.open(f"{studio.url}/?theme={slug}&empty=1")
@@ -415,9 +433,9 @@ def shots(studio, out, home):
         # white, where a lift toward white is under a level: its specular and
         # a rim above 0 show by the shade on the side turned from the light.
         cases = [
-            ("wii", "Tooth", "1"), ("wii", "Rim", "-1"), ("wii", "Specular", "1"), ("wii", "Rim", "1"),
-            ("matte-black", "Tooth", "1"), ("matte-black", "Rim width", "16"), ("matte-black", "Specular", "1"), ("matte-black", "Gloss", "1"),
-            ("kanagawa", "Specular", "1"), ("kanagawa", "Glass", "1"),
+            ("wii", "Texture", "100"), ("wii", "Edge light", "-100"), ("wii", "Sheen", "100"), ("wii", "Edge light", "100"),
+            ("matte-black", "Texture", "100"), ("matte-black", "Edge width", "16"), ("matte-black", "Sheen", "100"), ("matte-black", "Gloss", "100"),
+            ("kanagawa", "Sheen", "100"), ("kanagawa", "Transparency", "0"),
         ]
         for slug, key, value in cases:
             browser.open(f"{studio.url}/?theme={slug}")
@@ -446,7 +464,7 @@ def shots(studio, out, home):
           picker.dispatchEvent(new Event('input'));
         })()""")
         check(effect >= max(0.003, 2 * drift), f"wii: blue edited redraws the apps, {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
-        effect, drift = edited(browser, "document.getElementById('openWinBtn').click()")
+        effect, drift = edited(browser, "document.getElementById('openWinBtn').click()", animate=True)
         check(effect >= max(0.02, 2 * drift), f"wii: + Window opens another app over {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
 
         # The four views.
@@ -475,13 +493,15 @@ def shots(studio, out, home):
         browser.shot(out / "05-menu-overlay.png")
         print(f"     saved {out / '05-menu-overlay.png'}")
 
-        # The creator, used as a person uses it: the dialog still open on
-        # matte-black, a name typed, saved to the library.
+        # Save a new material from its own theme, after visiting the menu.
+        browser.open(f"{studio.url}/?theme=matte-black&dialog=material")
         browser.eval("""(() => {
           document.getElementById('materialName').value = 'warm-glaze';
           document.getElementById('materialForm').requestSubmit();
         })()""")
-        time.sleep(4.0)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not browser.eval("document.querySelector('#identityPill').textContent.includes('Warm Glaze')"):
+            time.sleep(0.1)
         saved = home / "home/.config/omarchy/materials/warm-glaze.toml"
         tile = browser.eval("[...document.querySelectorAll('#materialGrid .mat')].find(b => b.dataset.name === 'warm-glaze')?.className || ''")
         pill = browser.eval("document.getElementById('identityPill').textContent")
@@ -497,6 +517,7 @@ def shots(studio, out, home):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--smoke", action="store_true", help="check the running browser workbench and preview controls")
     ap.add_argument("--shots", type=Path, help="also open the studio in headless Chromium and save its views here")
     args = ap.parse_args()
     home = Path(tempfile.mkdtemp(prefix="check-studio-"))
@@ -506,13 +527,13 @@ def main():
     (home / "stock/plain-night/colors.toml").write_text('background = "#101418"\nforeground = "#dde3ea"\naccent = "#5fb3ff"\n')
     # The themes the shots change, the user's own copies, so the checkout
     # is never written.
-    for slug in ("wii", "matte-black", "kanagawa") if args.shots else ():
+    for slug in ("wii", "matte-black", "kanagawa") if args.shots or args.smoke else ():
         shutil.copytree(ROOT / "themes" / slug, home / "home/.config/omarchy/themes" / slug, ignore=shutil.ignore_patterns("icons"))
     os.environ.update({k: env[k] for k in ("HOME", "XDG_CONFIG_HOME", "OMARCHY_PACKAGED_THEMES_PATH")})
     studio = Studio(env)
     try:
         doors(studio, home)
-        if args.shots:
+        if args.shots or args.smoke:
             shots(studio, args.shots, home)
         writes(studio, home)
     finally:

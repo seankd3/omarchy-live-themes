@@ -200,7 +200,7 @@ def command(argv):
     elif args.command == "save-material":
         save_material(slug, parsed(args.json), args.refresh)
     elif args.command == "undo":
-        themes.undo(slug, args.refresh)
+        themes.restore(slug, "undo", args.refresh)
     elif args.command == "restore":
         body = parsed(args.json)
         themes.restore(slug, body.get("version") if isinstance(body, dict) else None, args.refresh)

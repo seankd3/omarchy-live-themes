@@ -451,12 +451,21 @@ def door(strings, used):
         check(not (staged / "gtk.css").exists(), "a file Omarchy did not stage stays out")
         check(hypr.take() == ["/reload"] and not refreshed.exists() and not (themes / "gruvbox/icons").exists(),
               "a surface change reloads Hyprland's config, with no omarchy-theme-refresh and no folder icons")
+        code, _, err = run(env, "apply", "--json", '{"glass": 0.71}')
+        hypr.take()
+        code, s, err = run(env, "undo")
+        check(code == 0 and s["raw"]["glass"] == "0.65" and hypr.take() == ["/reload"] and not refreshed.exists(),
+              f"Undo of a slider restages the original surface without restarting apps {err}")
         for patch, why in (({"glass": 1}, "glass turning solid"), ({"glass": 0.6}, "glass turning back from solid"),
                            ({"accent": "#aabbcc"}, "an ink"), ({"material": "frosted"}, "a material")):
             refreshed.unlink(missing_ok=True)
             code, _, err = run(env, "apply", "--json", json.dumps(patch))
             check(code == 0 and refreshed.exists() and hypr.take() == [], f"{why} refreshes every app {err}")
         check((themes / "gruvbox/icons").is_dir(), "a full refresh draws the folder icons")
+        for what in ("material", "accent"):
+            refreshed.unlink(missing_ok=True)
+            code, _, err = run(env, "undo")
+            check(code == 0 and refreshed.exists() and hypr.take() == [], f"undoing the {what} refreshes every app {err}")
         colors.write_text(original)
 
         stocked = digest(stock)

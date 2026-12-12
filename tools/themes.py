@@ -21,6 +21,7 @@ dragged, written into the applied theme as Omarchy staged it, which Hyprland
 shows at once.
 """
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -29,8 +30,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -376,14 +379,22 @@ def writable(name):
     return name in ("colors.toml", "material.toml", "backdrop.frag") or bool(re.fullmatch(r"backgrounds/[a-z0-9][a-z0-9._-]{0,63}\.frag", name))
 
 
-def history(slug):
-    """The theme's versions, oldest first, each numbered by its line, so two
-    Studios appending at once still agree on every number."""
-    try:
-        lines = (VERSIONS / f"{slug}.jsonl").read_text().splitlines()
-    except OSError:
-        return []
-    return [json.loads(line) | {"id": n} for n, line in enumerate(line for line in lines if line.strip())]
+@contextmanager
+def history(slug, write=False):
+    """The panel and browser share one log. Hold its lock from reading the
+    theme through publishing it so neither editor can overwrite the other."""
+    if not SLUG.fullmatch(slug or ""):
+        raise Refused(f"no theme {slug!r}")
+    path = VERSIONS / f"{slug}.jsonl"
+    if not write and not path.exists():
+        yield None, []
+        return
+    if write:
+        VERSIONS.mkdir(parents=True, exist_ok=True)
+    with path.open("a+" if write else "r", encoding="utf-8") as log:
+        fcntl.flock(log, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+        log.seek(0)
+        yield log, [json.loads(line) | {"id": n} for n, line in enumerate(log)]
 
 
 def files_at(entries, version):
@@ -399,14 +410,13 @@ def changes(before, after):
     return {k: after.get(k) for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
 
 
-def record(slug, entries, label, files, restores=None):
+def record(log, entries, label, files, restores=None):
     """One version more: the files a change wrote, and when."""
     entry = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "label": label, "files": files}
     if restores is not None:
         entry["restores"] = restores
-    VERSIONS.mkdir(parents=True, exist_ok=True)
-    with (VERSIONS / f"{slug}.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
+    log.write(json.dumps(entry) + "\n")
+    log.flush()
     entries.append(entry | {"id": len(entries)})
 
 
@@ -414,12 +424,17 @@ def origin(entry):
     return entry.get("restores", entry["id"])
 
 
+def previous(entries):
+    return origin(entries[-1]) - 1 if entries and origin(entries[-1]) > 0 else None
+
+
 def versions(slug, limit=40):
     """The theme's versions, newest first, and which Undo would put back."""
-    entries = history(slug)
+    with history(slug) as (_, entries):
+        target = previous(entries)
     return {
         "versions": [{"id": e["id"], "at": e["at"], "label": e["label"], "current": e is entries[-1]} for e in reversed(entries[-limit:])],
-        "undo": origin(entries[-1]) - 1 if entries and origin(entries[-1]) > 0 else None,
+        "undo": target,
     }
 
 
@@ -436,21 +451,17 @@ def editable(slug):
 
 
 def check_shader(name, text):
-    """A film the engine can draw: its contract line, and, where
-    glslangValidator is installed, compiling as tools/check-film compiles it."""
+    """Check the contract and compile with the same engine as tools/check-film."""
     if not isinstance(text, str) or not text.startswith("// omarchy-cinema contract"):
         raise Refused(f"{name}: its first line must be // omarchy-cinema contract <n>")
     if not shutil.which("glslangValidator"):
-        return
-    tmp = VERSIONS / f".check-{os.getpid()}.frag"
-    VERSIONS.mkdir(parents=True, exist_ok=True)
-    tmp.write_text(text)
-    try:
-        done = subprocess.run([str(ROOT / "tools/check-film"), str(tmp)], capture_output=True, text=True)
-    finally:
-        tmp.unlink(missing_ok=True)
+        raise Refused("Install glslang to check shaders before saving them")
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".frag") as tmp:
+        tmp.write(text)
+        tmp.flush()
+        done = subprocess.run([str(ROOT / "tools/check-film"), tmp.name], capture_output=True, text=True)
     if done.returncode != 0:
-        raise Refused(f"{name} does not compile: " + " ".join((done.stderr or done.stdout).replace(str(tmp), name).split())[:600])
+        raise Refused(f"{name} does not compile: " + " ".join((done.stderr or done.stdout).replace(tmp.name, name).split())[:600])
 
 
 def describe(patch, texts):
@@ -458,7 +469,7 @@ def describe(patch, texts):
     return ", ".join(words)[:120] or "change"
 
 
-def edit(slug, patch=None, texts=None, label=None, refresh=True, restores=None):
+def edit(slug, patch=None, texts=None, label=None, refresh=True):
     """The one door every change to a theme goes through: each setting
     checked, the theme's files written, the change kept as a version, the
     files built from colors.toml, and the desktop shown it when the theme is
@@ -474,18 +485,22 @@ def edit(slug, patch=None, texts=None, label=None, refresh=True, restores=None):
         settings[materials.ALIASES.get(key, key)] = checked(key, value)
     texts = dict(texts or {})
     for name, text in texts.items():
-        if not writable(name) or (name == "colors.toml" and restores is None):
+        if not writable(name) or name == "colors.toml":
             raise Refused(f"the Studio does not write {name!r} whole")
-        if name.endswith(".frag") and text is not None and restores is None:
+        if name.endswith(".frag") and text is not None:
             check_shader(name, text)
 
+    with history(slug, write=True) as (log, entries):
+        return write_version(slug, log, entries, settings, texts, label or describe(patch, texts), refresh)
+
+
+def write_version(slug, log, entries, settings, texts, label, refresh, restores=None):
     folder = editable(slug)
-    entries = history(slug)
     before = own_files(folder)
     if not entries:
-        record(slug, entries, "As found", before)
-    elif files_at(entries, len(entries) - 1) != before:
-        record(slug, entries, "Changed outside the Studio", changes(files_at(entries, len(entries) - 1), before))
+        record(log, entries, "As found", before)
+    elif outside := changes(files_at(entries, len(entries) - 1), before):
+        record(log, entries, "Changed outside the Studio", outside)
     after = dict(before) | texts
     if settings:
         text = before.get("colors.toml", "")
@@ -500,30 +515,28 @@ def edit(slug, patch=None, texts=None, label=None, refresh=True, restores=None):
         else:
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             materials.write_atomic(folder / name, text)
-    record(slug, entries, label or describe(patch, texts), changed, restores)
-    surface = changed.keys() == {"colors.toml"} and settings.keys() <= SURFACE and solid(folder, before["colors.toml"]) == solid(folder, after["colors.toml"])
+    record(log, entries, label, changed, restores)
+    # A restore has no slider patch. Classify the files it actually changed.
+    surface = changed.keys() == {"colors.toml"} and surface_only(folder, before["colors.toml"], after["colors.toml"])
     publish(slug, folder, surface, refresh)
     return folder
 
 
 def restore(slug, version, refresh=True):
-    """The theme's files put back as they were at a version, itself a
-    version."""
-    entries = history(slug)
-    if not isinstance(version, int) or not 0 <= version < len(entries):
-        raise Refused(f"{slug} has no version {version!r}")
-    folder, _ = locate(slug)
-    target, now = files_at(entries, version), own_files(folder)
-    texts = {k: target.get(k) for k in now.keys() | target.keys() if writable(k)}
-    when = datetime.fromisoformat(entries[version]["at"]).strftime("%H:%M")
-    return edit(slug, texts=texts, label=f"Back to {entries[version]['label']} ({when})", refresh=refresh, restores=version)
-
-
-def undo(slug, refresh=True):
-    target = versions(slug)["undo"]
-    if target is None:
-        raise Refused(f"{label(slug)} has no change to undo")
-    return restore(slug, target, refresh)
+    """Restore a numbered version, or its predecessor for Undo."""
+    with history(slug, write=True) as (log, entries):
+        if version == "undo":
+            version = previous(entries)
+            if version is None:
+                raise Refused(f"{label(slug)} has no change to undo")
+        if type(version) is not int or not 0 <= version < len(entries):
+            raise Refused(f"{slug} has no version {version!r}")
+        entry = entries[version]
+        folder, _ = locate(slug)
+        target = files_at(entries, version)
+        texts = {k: target.get(k) for k in own_files(folder).keys() | target.keys() if writable(k)}
+        when = datetime.fromisoformat(entry["at"]).strftime("%H:%M")
+        return write_version(slug, log, entries, {}, texts, f"Back to {entry['label']} ({when})", refresh, origin(entry))
 
 
 def save_material(name, base, scope, settings, slug=""):
@@ -559,11 +572,15 @@ def save_material(name, base, scope, settings, slug=""):
 
 # ---- Building and showing
 
-def solid(folder, text):
-    """Whether colors.toml's text makes the theme solid: glass 1, which
-    film.lua and the terminals' glass read as no glass at all."""
+def surface_only(folder, before, after):
+    old, new = materials.parse(before), materials.parse(after)
+    if not changes(old, new).keys() <= SURFACE:
+        return False
+    # Crossing into or out of opaque glass also changes terminal settings.
+    material = materials.read(folder / "material.toml")
     try:
-        return float(materials.merge(materials.parse(text), materials.read(folder / "material.toml")).get("glass", 0.85)) >= 1
+        was, now = (float(materials.merge(values, material).get("glass", 0.85)) >= 1 for values in (old, new))
+        return was == now
     except ValueError:
         return False
 

@@ -22,33 +22,41 @@ const params = new URLSearchParams(location.search);
 // (tools/themes.py's FIELDS): a number's span, step and value with no
 // setting, a choice's words. The inspector's rows only name and lay them out.
 const { fields: FIELDS, materialKeys: MATERIAL_KEYS, preview: PREVIEW_KEYS } = await (await fetch("/api/fields")).json();
-const range = (key, label, extra = {}) => ({ ...FIELDS[key], kind: "range", key, label, fallback: FIELDS[key].default, ...extra });
+const range = (key, label, extra = {}) => {
+  const field = FIELDS[key];
+  const percent = extra.unit === "%";
+  const display = v => percent ? Math.round(100 * (extra.reverse ? 1 - v : v)) : v;
+  const setting = v => percent ? String((extra.reverse ? 100 - v : v) / 100) : v;
+  const [min, max] = [display(field.min), display(field.max)].sort((a, b) => a - b);
+  return { kind: "range", key, label, fallback: field.default, ...extra,
+    min, max, step: percent ? 100 * field.step : field.step, display, setting };
+};
 const choice = (kind, key, label, names = {}) => ({
   kind, key, label, fallback: FIELDS[key].default,
   options: FIELDS[key].options.map(v => [v, names[v] ?? v.charAt(0).toUpperCase() + v.slice(1)]),
 });
 const opaque = s => num(s, "glass", FIELDS.glass.default) >= 1;
 const MATERIAL_GROUPS = [
-  { title: "Surface & Opacity", rows: [
-    range("glass", "Glass", { hint: "1 is opaque" }),
-    range("frost", "Frost", { off: opaque }),
+  { title: "Surface", rows: [
+    range("glass", "Transparency", { unit: "%", reverse: true }),
+    range("frost", "Blur", { off: opaque }),
   ] },
-  { title: "Microsurface", rows: [
-    range("tooth", "Tooth"),
-    range("tooth_scale", "Tooth scale", { unit: "px" }),
-    range("tooth_stretch", "Stretch"),
-    range("tooth_order", "Order"),
+  { title: "Texture", rows: [
+    range("tooth", "Texture", { unit: "%" }),
+    range("tooth_scale", "Texture scale", { unit: "px" }),
+    range("tooth_stretch", "Stretch", { unit: "%" }),
+    range("tooth_order", "Order", { unit: "%" }),
   ] },
-  { title: "Specular & Edge", rows: [
-    range("specular", "Specular"),
-    range("gloss", "Gloss"),
-    range("rim", "Rim"),
-    range("rim_width", "Rim width", { unit: "px" }),
-    range("refract", "Refract", { off: opaque }),
-    range("emission", "Emission"),
+  { title: "Light & edges", rows: [
+    range("specular", "Sheen", { unit: "%" }),
+    range("gloss", "Gloss", { unit: "%" }),
+    range("rim", "Edge light", { unit: "%" }),
+    range("rim_width", "Edge width", { unit: "px" }),
+    range("refract", "Bevel", { unit: "%", off: opaque }),
+    range("emission", "Emission", { unit: "%" }),
   ] },
   { title: "Form, Chrome & Motion", closed: true, rows: [
-    range("radius", "Radius", { unit: "px" }),
+    range("radius", "Corners", { unit: "px" }),
     range("rounding_power", "Squircle power"),
     choice("seg", "elevation", "Elevation"),
     choice("seg", "shadow_sharp", "Shadow edge", { false: "Soft", true: "Hard offset" }),
@@ -946,20 +954,27 @@ async function lookAgain() {
   }
 }
 
-// The drafts the engine reads, shown on the applied desktop: one request in
-// flight, the latest of each key waiting for it.
-let showing = false, waiting = null;
-async function showOnDesktop(key, value) {
+// Keep previews, releases and theme changes in order. Each pending
+// preview carries only the last position of each slider.
+let pending = Promise.resolve(), preview = null;
+function enqueue(action) {
+  preview = null;
+  const next = pending.then(action);
+  pending = next.catch(e => toast(e.message));
+  return next;
+}
+
+function showOnDesktop(key, value) {
   if (!state.active || !PREVIEW_KEYS.includes(key) || value === null || value === "") return;
-  waiting = { ...waiting, [key]: value };
-  if (showing) return;
-  showing = true;
-  while (waiting) {
-    const patch = waiting;
-    waiting = null;
-    await api(`/api/theme/${encodeURIComponent(state.slug)}/show`, { patch }).catch(() => {});
+  if (!preview) {
+    const patch = {}, slug = state.slug;
+    enqueue(async () => {
+      if (preview === patch) preview = null;
+      await api(`/api/theme/${encodeURIComponent(slug)}/show`, { patch }).catch(() => {});
+    });
+    preview = patch;
   }
-  showing = false;
+  preview[key] = value;
 }
 
 function draft(key, value) {
@@ -977,33 +992,35 @@ function draft(key, value) {
 }
 
 // A change let go, through the door; the theme comes back as it now is.
-let committing = Promise.resolve();
 function commit(patch, scenes) {
   for (const [k, v] of Object.entries(patch)) if (k !== "_clear") draft(k, v);
   for (const k of patch._clear || []) if (!(k in patch)) draft(k, null);
   const slug = state.slug;
-  committing = committing.then(async () => {
+  const held = state.held;
+  const sent = [...Object.keys(patch), ...(patch._clear || [])].map(k => [k, held[k]]);
+  return enqueue(async () => {
+    const url = `/api/theme/${encodeURIComponent(slug)}`;
+    let data;
     try {
-      const data = await api(`/api/theme/${encodeURIComponent(slug)}/edit`, { patch, scenes });
-      for (const k of [...Object.keys(patch), ...(patch._clear || [])]) delete state.held[k];
-      if (slug === state.slug) await take(data);
+      data = await api(url + "/edit", { patch, scenes });
     } catch (e) {
-      for (const k of [...Object.keys(patch), ...(patch._clear || [])]) delete state.held[k];
       toast(`Not kept: ${e.message}`);
-      if (slug === state.slug) await take(await api(`/api/theme/${encodeURIComponent(slug)}`));
+      data = await api(url);
     }
+    for (const [key, value] of sent) if (held[key] === value) delete held[key];
+    if (held === state.held) await take(data);
   });
-  return committing;
 }
 const edit = (key, value) => commit({ [key]: value ?? null });
 
-async function walkBack(path, body = {}) {
-  try {
-    await take(await api(`/api/theme/${encodeURIComponent(state.slug)}/${path}`, body));
+function walkBack(path, body = {}) {
+  const slug = state.slug;
+  return enqueue(async () => {
+    const data = await api(`/api/theme/${encodeURIComponent(slug)}/${path}`, body);
+    if (slug !== state.slug) return;
+    await take(data);
     $("versionsDialog").close();
-  } catch (e) {
-    toast(e.message);
-  }
+  });
 }
 
 // ---- Inspector: rows built once a theme, synced on every edit
@@ -1025,8 +1042,8 @@ function axisRow(spec) {
     row.append(readout);
     control = el("input", "control");
     Object.assign(control, { type: "range", min: spec.min, max: spec.max, step: spec.step });
-    control.addEventListener("input", () => draft(spec.key, control.value));
-    control.addEventListener("change", () => edit(spec.key, control.value));
+    control.addEventListener("input", () => draft(spec.key, spec.setting(control.value)));
+    control.addEventListener("change", () => edit(spec.key, spec.setting(control.value)));
     row.append(control);
   } else if (spec.kind === "seg") {
     control = el("div", "segmented small fill control");
@@ -1055,11 +1072,11 @@ function axisRow(spec) {
     dot.title = set ? `Overridden in colors.toml. Click to reset to ${state.inheritedSources[spec.key] ? sourceLabel(spec.key) + "'s" : "the default"}` : `Inherited from ${sourceLabel(spec.key)}`;
     src.textContent = set ? "" : sourceLabel(spec.key) === "default" ? "" : sourceLabel(spec.key);
     if (spec.kind === "range") {
-      const v = clamp(num(state.settings, spec.key, spec.fallback), spec.min, spec.max);
-      if (document.activeElement !== control) control.value = v;
+      const v = clamp(spec.display(num(state.settings, spec.key, spec.fallback)), spec.min, spec.max);
+      control.value = v;
       control.style.setProperty("--p", `${((v - spec.min) / (spec.max - spec.min)) * 100}%`);
       const digits = spec.step < 0.1 ? 2 : spec.step < 1 ? 1 : 0;
-      readout.textContent = v.toFixed(digits) + (spec.unit ? ` ${spec.unit}` : "") + (spec.hint && v >= spec.max ? " · opaque" : "");
+      readout.textContent = v.toFixed(digits) + (spec.unit || "");
     } else if (spec.kind === "seg") {
       control.querySelectorAll(".seg").forEach(b => b.classList.toggle("active", b.dataset.val === value));
     } else {
@@ -1117,7 +1134,7 @@ function syncIdentity() {
 
 function syncStatus() {
   const g = clamp(num(state.settings, "glass", 0.85), 0, 1);
-  const mode = g >= 1 ? "Opaque" : `Glass ${g.toFixed(2)} · Frost ${clamp(num(state.settings, "frost", 3), 0, 8)}`;
+  const mode = g >= 1 ? "Opaque" : `${Math.round((1 - g) * 100)}% transparent · Blur ${clamp(num(state.settings, "frost", 3), 0, 8)}`;
   const broken = $("shaderLog").classList.contains("has-error");
   const status = $("shaderStatus");
   status.classList.toggle("error", broken);
@@ -1798,7 +1815,10 @@ async function saveMaterial(e) {
 
 // ---- Wiring
 
-$("themeSelect").addEventListener("change", e => loadTheme(e.target.value));
+$("themeSelect").addEventListener("change", e => {
+  const slug = e.target.value;
+  enqueue(() => loadTheme(slug));
+});
 $("wallpaperSelect").addEventListener("change", e => loadWallpaper(e.target.value));
 
 function setTab(tab) {
@@ -1843,7 +1863,7 @@ $("forkLensBtn2").addEventListener("click", forkLens);
 
 $("undoBtn").addEventListener("click", () => walkBack("undo"));
 $("versionsBtn").addEventListener("click", () => $("versionsDialog").showModal());
-$("applyBtn").addEventListener("click", useOnDesktop);
+$("applyBtn").addEventListener("click", () => enqueue(useOnDesktop));
 $("healthBadge").addEventListener("click", openChecks);
 
 $("newThemeBtn").addEventListener("click", () => {
@@ -1867,7 +1887,7 @@ $("newThemeForm").addEventListener("submit", async e => {
     });
     $("newThemeDialog").close();
     await refreshThemeList(theme.slug);
-    await loadTheme(theme.slug);
+    await enqueue(() => loadTheme(theme.slug));
     toast(`Made ${theme.displayName} in your themes`);
   } catch (err) {
     $("newThemeError").textContent = err.message;
@@ -1883,8 +1903,86 @@ strip.addEventListener("dragover", e => { e.preventDefault(); strip.classList.ad
 strip.addEventListener("dragleave", () => strip.classList.remove("drop"));
 strip.addEventListener("drop", e => { e.preventDefault(); strip.classList.remove("drop"); uploadWallpaper(e.dataTransfer.files[0]); });
 
+// The desktop
+let drag = null;
+const capture = (node, id) => { try { node.setPointerCapture?.(id); } catch {} };
+const canvasAt = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+const hit = ([x, y]) => order.map(byId).reverse().find(w => !w.closed && x >= w.rect[0] && x < w.rect[0] + w.rect[2] && y >= w.rect[1] && y < w.rect[1] + w.rect[3]);
+// A window's corners: its top right closes it, its bottom right resizes it.
+const corner = (w, [x, y]) => x > w.rect[0] + w.rect[2] - 30 && y < w.rect[1] + 30 ? "close"
+  : x > w.rect[0] + w.rect[2] - 16 && y > w.rect[1] + w.rect[3] - 16 ? "resize" : "";
+canvas.addEventListener("pointerdown", e => {
+  if (state.emptyView) return;
+  const p = canvasAt(e), w = hit(p);
+  if (!w) return;
+  const at = corner(w, p);
+  if (at === "close") return closeWindow(w);
+  focusOn(w);
+  drag = { w, from: p, rect: w.rect.slice(), moved: false, resize: at === "resize" };
+  capture(canvas, e.pointerId);
+});
+canvas.addEventListener("pointermove", e => {
+  const p = canvasAt(e);
+  if (!drag) {
+    const w = !state.emptyView && hit(p), at = w ? corner(w, p) : "";
+    canvas.style.cursor = at === "close" ? "pointer" : at === "resize" ? "nwse-resize" : "";
+    return;
+  }
+  const dx = p[0] - drag.from[0], dy = p[1] - drag.from[1], [x, y, w, h] = drag.rect;
+  if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+  drag.moved = true;
+  tiled = false;
+  drag.w.rect = drag.resize ? clampRect([x, y, Math.max(200, w + dx), Math.max(140, h + dy)], size, 0) : clampRect([x + dx, y + dy, w, h], size, 0);
+});
+canvas.addEventListener("pointerup", () => { drag = null; });
+canvas.addEventListener("pointercancel", () => { drag = null; });
+
+function setEmpty(on) {
+  state.emptyView = on;
+  $("emptyBtn").classList.toggle("active", on);
+}
+function setMenu(on) {
+  state.menu = on;
+  $("menuBtn").classList.toggle("active", on);
+}
+function setGray(on) {
+  state.gray = on;
+  canvas.classList.toggle("gray", on);
+  $("grayBtn").classList.toggle("active", on);
+}
+$("openWinBtn").addEventListener("click", () => {
+  setEmpty(false);
+  tiled = false;
+  const gap = layoutGap(), n = windows.length;
+  const w = Math.round(size[0] * 0.38), h = Math.round(size[1] * 0.44);
+  const x = size[0] * 0.18 + (n * 37) % Math.max(1, size[0] * 0.42);
+  const y = BAR + 36 + (n * 29) % Math.max(1, size[1] * 0.3);
+  openWindow(clampRect([x, y, w, h], size, gap));
+});
+$("speakBtn").addEventListener("pointerdown", e => { capture($("speakBtn"), e.pointerId); speaking = true; $("speakBtn").classList.add("active"); });
+for (const ev of ["pointerup", "pointercancel"]) $("speakBtn").addEventListener(ev, () => { speaking = false; $("speakBtn").classList.remove("active"); });
+$("pulseBtn").addEventListener("click", () => {
+  const target = byId(focusedId) || windows[0];
+  if (target) impulse(target, Scene.LAND, 0.9);
+});
+$("emptyBtn").addEventListener("click", () => setEmpty(!state.emptyView));
+$("grayBtn").addEventListener("click", () => setGray(!state.gray));
+$("menuBtn").addEventListener("click", () => setMenu(!state.menu));
+$("captureBgBtn").addEventListener("click", async () => {
+  render(now(), { fb: null, width: canvas.width, height: canvas.height }, true);
+  const data = canvas.toDataURL("image/png");
+  try {
+    const res = await api(`/api/theme/${encodeURIComponent(state.slug)}/upload-wallpaper`, { filename: `${state.slug}-still.png`, data });
+    state.wallpapers = res.wallpapers;
+    renderWallpapers();
+    toast(`Saved ${res.filename} to backgrounds/`);
+  } catch (e) {
+    toast(`Could not save the wallpaper: ${e.message}`);
+  }
+});
+
 addEventListener("keydown", e => {
-  const tag = e.target?.tagName, typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  const tag = e.target?.tagName, typing = (tag === "INPUT" && e.target.type !== "range") || tag === "TEXTAREA" || tag === "SELECT";
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey && !typing) {
     e.preventDefault();
     if (state.undo !== null) walkBack("undo");

@@ -358,11 +358,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self._send_json({"source": starter_shader(slug, parts[0])})
             if path.startswith("/api/wallpaper/"):
                 rest = path[len("/api/wallpaper/"):].split("/", 1)
-                if len(rest) == 2 and "/" not in rest[1] and ".." not in rest[1]:
+                if len(rest) == 2:
                     folder, _ = themes.locate(rest[0])
-                    for base in themes.wallpaper_dirs(folder):
-                        if (base / urllib.parse.unquote(rest[1])).is_file():
-                            return self._send_file(base / urllib.parse.unquote(rest[1]))
+                    name = urllib.parse.unquote(rest[1])
+                    if name in themes.wallpapers(folder):
+                        for base in themes.wallpaper_dirs(folder):
+                            if (base / name).is_file():
+                                return self._send_file(base / name)
                 return self.send_error(HTTPStatus.NOT_FOUND)
             if path.startswith("/api/glyphs/"):
                 folder, _ = themes.locate(path[len("/api/glyphs/"):])
@@ -415,7 +417,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise themes.Refused("scenes are {shader file: source}")
                 themes.edit(slug, body.get("patch") or {}, scenes)
             elif action == "undo":
-                themes.undo(slug)
+                themes.restore(slug, "undo")
             elif action == "restore":
                 themes.restore(slug, body.get("version"))
             elif action == "apply":
