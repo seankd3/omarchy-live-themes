@@ -39,12 +39,30 @@ def check(slug, tmp, env, install):
         toggle = tmp / ".local/state/omarchy/toggles/hypr/no-animations.lua"
         toggle.parent.mkdir(parents=True, exist_ok=True)
         toggle.touch()
+        (repo / ".git/info/exclude").write_text("*.webp\n")
         subprocess.run(publish, env=env, check=True)
         assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], env=env) == before
         other = [ROOT / "tools/theme-repo", "tektronix", repo]
         result = subprocess.run(other, env=env, text=True, capture_output=True)
         assert result.returncode != 0 and "not an export" in result.stderr
         assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], env=env) == before
+        # Previous exports kept the popup at the root. An upgrade must move
+        # it on disk too, or the next publish rejects the leftover file.
+        git = ["git", "-C", repo]
+        subprocess.run([*git, "mv", "osd-optical-prism/FilmOsd.qml", "."], env=env, check=True)
+        subprocess.run([*git, "commit", "-qm", "Earlier popup layout"], env=env, check=True)
+        # A failed build must not install a partial tree.
+        prev = subprocess.check_output([*git, "rev-parse", "HEAD"], env=env)
+        (repo / ".git/info/attributes").write_text("osd-optical-prism/FilmOsd.qml filter=reject\n")
+        fail = env | dict(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="filter.reject.clean",
+                          GIT_CONFIG_VALUE_0="false", GIT_CONFIG_KEY_1="filter.reject.required", GIT_CONFIG_VALUE_1="true")
+        result = subprocess.run(publish, env=fail, capture_output=True)
+        assert result.returncode and b"FilmOsd.qml" in result.stderr, result
+        assert subprocess.check_output([*git, "rev-parse", "HEAD"], env=env) == prev
+        assert not subprocess.check_output([*git, "status", "--porcelain", "--ignored"], env=env)
+        subprocess.run(publish, env=env, check=True)
+        assert not subprocess.check_output([*git, "status", "--porcelain", "--ignored"], env=env)
+        subprocess.run([*git, "diff", "--exit-code", before.decode().strip(), "HEAD"], env=env, check=True)
 
 
 def main():
