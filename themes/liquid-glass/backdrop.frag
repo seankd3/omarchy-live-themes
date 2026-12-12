@@ -319,6 +319,11 @@ vec4 frame(vec2 px, Window w) {
     lit *= lit;
     counter *= counter * counter;
 
+    // A moving pin light catches the wet lip, including its unlit side.
+    vec2 toHand = cursor.xy - px;
+    float glint = cursor.xy == vec2(0.0) ? 0.0 : 1.0 - smoothstep(0.0, 96.0, length(toHand));
+    lit = mix(lit, 1.0, glint * glint);
+
     float side = glassSide(d, 6.0);
     vec3 bent = vec3(0.0);
     if (side > 0.0) {
@@ -336,6 +341,7 @@ vec4 frame(vec2 px, Window w) {
     float ring = focus ? line(d - 2.6, 1.0) * (0.75 + 0.25 * flare) : 0.0;
     float aura = focus ? step(1.0, d) * (0.24 + 0.30 * flare) * (1.0 - d / 40.0) / (1.0 + max(d - 2.0, 0.0) / 6.0) : 0.0;
 
+    spec = mix(spec, 1.0, side * glint * 0.65);
     float a = side * 0.90;
     vec3 col = bent * a;
     col = col * (1.0 - aura) + AZURE * aura;

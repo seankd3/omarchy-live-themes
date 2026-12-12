@@ -270,6 +270,11 @@ vec4 frame(vec2 px, Window w) {
     float glint = line * pow(topLight, 3.0) * (focus ? 0.55 : 0.70);
     float halo = focus ? exp(-max(d, 0.0) / 9.0) * step(0.0, d) * (0.28 + 0.20 * flare + 0.16 * breath) : 0.0;
 
+    // A broad reflection follows the pointer along the porcelain bevel.
+    float shine = cursor.xy == vec2(0.0) ? 0.0 : 1.0 - smoothstep(0.0, 88.0, distance(px, cursor.xy));
+    tint = mix(tint, vec3(1.0), 0.70 * shine);
+    halo += 0.16 * shine * edge;
+
     float a = clamp(max(max(edge * 0.80, max(line, innerLip * 0.70)), halo), 0.0, 1.0);
     vec3 col = bent * edge * 0.80 * (1.0 - line) + tint * line + vec3(1.0) * glint + lipTint * innerLip * 0.62 + WII_GLOW * halo;
     return vec4(min(col, vec3(a)), a);

@@ -17,6 +17,7 @@ const engine = Object.fromEntries(await Promise.all(["contract", "dither", "glas
 const version = /^\/\/ omarchy-cinema contract (\d+)/m.exec(engine.contract)[1];
 
 const canvas = $("desk");
+const pointer = Scene.trackPointer(canvas);
 const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: true });
 if (!gl) $("status").textContent = "This browser has no WebGL2.";
 
@@ -71,6 +72,8 @@ function glassSource(colors, glass, preUpsample) {
   const held = glass < 1 && shades.length;
   return `#version 300 es
 #define USE_BLUR 1
+#define USE_CM 0
+#define USE_TINT 0
 precision highp float;
 in vec2 v_px;
 in vec2 v_texcoord;
@@ -232,6 +235,7 @@ function build() {
     $("log").textContent = e.message.replace(/\0/g, "").trim();
     $("status").textContent = `${nameOf(film.source)}: does not compile`;
   }
+  $("still").disabled = !programs;
   film.palette = colors;
   film.reach = Scene.reach(film.colors);
   film.frost = Scene.setting(film.colors, "frost", 3);
@@ -540,7 +544,9 @@ function filmProgram(prog, u, area, spread, fieldTex = null, fieldSize = [0, 0],
 const draw = () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
 function render(t, target = { fb: null, width: canvas.width, height: canvas.height }, bare = false) {
-  const u = Scene.uniforms(scene(t, bare), film.reach);
+  const view = scene(t, bare);
+  if (!bare) view.cursor = pointer(t);
+  const u = Scene.uniforms(view, film.reach);
   const all = [0, 0, ...size];
   const c = targets(target);
   gl.bindBuffer(gl.UNIFORM_BUFFER, ubo);
@@ -722,19 +728,24 @@ $("save").onclick = () => {
 // The empty desktop at this screen's size, for the theme's backgrounds/:
 // the world with no windows, drawn into a framebuffer of the screen's pixels.
 $("still").onclick = async () => {
+  if (!programs) return;
   const kept = { size, scale };
-  scale = window.devicePixelRatio || 1;
-  size = [screen.width, screen.height];
-  const width = Math.round(size[0] * scale), height = Math.round(size[1] * scale);
-  const tex = texture8([width, height]), fb = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  render(now(), { fb, width, height }, true);
+  const density = window.devicePixelRatio || 1;
+  const width = Math.round(screen.width * density), height = Math.round(screen.height * density);
   const pixels = new Uint8ClampedArray(width * height * 4);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-  gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
-  ({ size, scale } = kept);
+  const tex = texture(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null), fb = gl.createFramebuffer();
+  try {
+    scale = density;
+    size = [screen.width, screen.height];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    render(now(), { fb, width, height }, true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  } finally {
+    gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+    ({ size, scale } = kept);
+  }
   // GL's rows run from the bottom up.
   const rows = new Uint8ClampedArray(pixels.length), line = width * 4;
   for (let y = 0; y < height; y++) rows.set(pixels.subarray((height - 1 - y) * line, (height - y) * line), y * line);

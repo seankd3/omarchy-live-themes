@@ -7,7 +7,7 @@
 // left], roundingPower (the windows' corner curve, 2 without one), windows: [{ rect: [x, y, w, h], alpha, rounding, lift, depth,
 // velocity: [x, y] }], focused: index or -1, focus: the eased rect, or none
 // for the focused window's own, focusAlpha, impulses: [{ at: [x, y], age,
-// strength, kind, window }], newest last, voice }.
+// strength, kind, window }], newest last, voice, cursor: [x, y, vx, vy] }.
 var Scene = (function () {
   const OPEN = 1, CLOSE = 2, LAND = 3, FOCUS = 4;
   const WINDOWS = 192, IMPULSES = 32, RING = 16384;
@@ -119,6 +119,38 @@ var Scene = (function () {
     return { texels, tiles };
   }
 
+  // The native engine samples the pointer once per frame in logical pixels.
+  // Keep this optional so offline renders and saved wallpapers have no pointer.
+  function trackPointer(canvas) {
+    let position = null, last = null, stamp = 0, vx = 0, vy = 0;
+    const move = e => {
+      const r = canvas.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      if (x >= 0 && x < r.width && y >= 0 && y < r.height) position = [x, y];
+      else clear();
+    };
+    const clear = () => {
+      position = last = null;
+      vx = vy = 0;
+    };
+    for (const event of ["pointerdown", "pointermove"]) canvas.addEventListener(event, move);
+    for (const event of ["pointerleave", "pointercancel"]) canvas.addEventListener(event, clear);
+    window.addEventListener("blur", clear);
+    return t => {
+      if (!position) return;
+      const dt = t - stamp;
+      if (last && dt > 0 && dt <= 0.25) {
+        const k = 1 - Math.exp(-dt / 0.08);
+        vx += ((position[0] - last[0]) / dt - vx) * k;
+        vy += ((position[1] - last[1]) / dt - vy) * k;
+        if (position === last && Math.hypot(vx, vy) < 1) vx = vy = 0;
+      } else vx = vy = 0;
+      last = position;
+      stamp = t;
+      return [...position, vx, vy];
+    };
+  }
+
   // Every uniform a film reads but the textures and spread, by its name in
   // contract.glsl, and the Windows block.
   function uniforms(scene, far) {
@@ -222,5 +254,5 @@ var Scene = (function () {
     return source.replace(/[^!-~]+/g, " ").trim().slice(-RING);
   }
 
-  return { OPEN, CLOSE, LAND, FOCUS, palette, shades, setting, reach, isNarrow, layout, storyboard, flare, uniforms, frostWidth, frost, words };
+  return { OPEN, CLOSE, LAND, FOCUS, palette, shades, setting, reach, isNarrow, layout, storyboard, flare, trackPointer, uniforms, frostWidth, frost, words };
 })();

@@ -61,6 +61,13 @@ theme on a simulated desktop. You can also create themes and materials,
 add wallpapers and edit shaders. **Use shader** checks the shader with
 `glslang` before saving it.
 
+In **Optical Prism**, move the pointer across the crystal to steer the
+spectrum. Drag a window through the beam and watch its edge pick up the
+light. **Empty** gives you the whole background to play with. In **Liquid
+Glass** and **Wii**, skim a window edge to catch the light. In **Drafting
+Table**, approach a corner to pick out its registration mark in red.
+Saved wallpapers leave out the pointer effect.
+
 Drag a control to preview a change. Release it to keep the change.
 Increasing **Transparency** makes windows clearer in both editors.
 Changes to the active theme appear on the desktop. For another theme,
