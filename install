@@ -325,7 +325,8 @@ if [[ -z $remove && -f ~/.config/omarchy/themed/t3code.css.tpl ]] && ours ~/.con
   rm -f ~/.config/omarchy/themed/t3code.css.tpl
 fi
 # Without a user config Voxtype can resolve settings to /etc/voxtype.
-voice_config=${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml
+default_voice_config=${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml
+voice_config=$default_voice_config
 voice_ready() { command -v voxtype >/dev/null && [[ -f $voice_config && -w $voice_config ]]; }
 voice_setting() { voxtype --config "$voice_config" config "$@"; }
 if [[ -z $remove ]] && command -v voxtype >/dev/null; then
@@ -336,7 +337,7 @@ if [[ -z $remove ]] && command -v voxtype >/dev/null; then
     setting() {
       local was; was=$(voice_setting get "$1")
       [[ $was == "$2" ]] && return
-      record "setting	$1	$was	$2"
+      record "setting	$1	$was	$2	$voice_config"
       if [[ $2 == null ]]; then voice_setting unset "$1" >/dev/null; else voice_setting set "$1" "$2" >/dev/null; fi
       changed+=" $1"
     }
@@ -577,7 +578,7 @@ fi
 # in the record for the next uninstall.
 if [[ -n $remove && -f $state/record ]]; then
   : >"$state/left"
-  while IFS=$'\t' read -r kind path was ours; do
+  while IFS=$'\t' read -r kind path was ours config; do
     case $kind in
       line) [[ -f $path ]] && take_line "$path" "$was" ;;
       made)
@@ -589,9 +590,12 @@ if [[ -n $remove && -f $state/record ]]; then
           echo "kept $path: changed since the install wrote it" >&2
         fi ;;
       setting)
-        if ! voice_ready; then
-          printf '%s\t%s\t%s\t%s\n' "$kind" "$path" "$was" "$ours" >>"$state/left"
-        elif [[ $(voice_setting get "$path") == "$ours" ]]; then
+        # A console login may use another XDG_CONFIG_HOME. Only records
+        # from earlier installs lack the original file name.
+        voice_config=${config:-$default_voice_config}
+        if ! voice_ready || ! value=$(voice_setting get "$path"); then
+          printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$path" "$was" "$ours" "$voice_config" >>"$state/left"
+        elif [[ $value == "$ours" ]]; then
           voice_setting unset "$path" >/dev/null
           [[ $(voice_setting get "$path") == "$was" ]] || voice_setting set "$path" "$was" >/dev/null
           echo "Voxtype's $path is as it was once Voxtype restarts: systemctl --user restart voxtype" >&2
@@ -602,7 +606,7 @@ if [[ -n $remove && -f $state/record ]]; then
   if [[ -s $state/left ]]; then
     tac "$state/left" >"$state/record"
     rm "$state/left"
-    echo "Run ./install --uninstall again when Voxtype and its writable user config are available ($state/record)" >&2
+    echo "Voxtype settings still need restoring. Check the user config and run ./install --uninstall again ($state/record)." >&2
   else
     rm -rf "$state"
   fi

@@ -33,19 +33,38 @@ preserved() {
   cmp /tmp/expected "$current/theme/colors.toml"
   cmp "$prism/backdrop.frag" "$current/theme/backdrop.frag"
 }
+voice=~/.config/voxtype/config.toml
+other=~/alternate/voxtype/config.toml
 for phase in install update; do
-  if [[ $phase == update && -f /usr/share/omarchy/default/voxtype/config.toml ]]; then
-    install -Dm644 /usr/share/omarchy/default/voxtype/config.toml ~/.config/voxtype/config.toml
+  if [[ $phase == update && -d /usr/share/voxtype/quickshell ]]; then
+    install -Dm644 /usr/share/omarchy/default/voxtype/config.toml "$voice"
+    original=$(voxtype --config "$voice" config get osd.style)
   fi
   ./install
   preserved
   [[ -L $themes/wii ]]
   if [[ $phase == install ]]; then
-    [[ ! -e ~/.config/voxtype/config.toml ]]
+    [[ ! -e $voice ]]
+  elif [[ -f $voice ]]; then
+    [[ $(voxtype --config "$voice" config get osd.style) == '~/.local/state/omarchy/current/theme' ]]
+    install -Dm644 "$voice" "$other"
+    cp "$voice" /tmp/installed.toml
   fi
   echo "$phase kept the standalone theme and linked the collection"
 done
-./install --uninstall
+if [[ -f $voice ]]; then
+  # An unreadable setting is not a user edit. Retry from a session whose
+  # configuration directory points at a different profile.
+  echo '[invalid' >"$voice"
+  ./install --uninstall
+  grep -q 'osd.style' ~/.local/state/omarchy-cinema/record
+  cp /tmp/installed.toml "$voice"
+  XDG_CONFIG_HOME=~/alternate ./install --uninstall
+  cmp /tmp/installed.toml "$other"
+  [[ $(voxtype --config "$voice" config get osd.style) == "$original" ]]
+else
+  ./install --uninstall
+fi
 preserved
 [[ ! -L $themes/wii ]]
 if [[ -d ~/.local/share/omarchy-cinema ]]; then
