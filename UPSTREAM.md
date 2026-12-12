@@ -48,6 +48,7 @@ generates today. Adopting any of them in Omarchy is a separate decision.
 | Does the desktop settle and respect fullscreen? | `tools/check-governor` and `tools/check-watchdog` |
 | Do the generated palettes and app styles hold up? | `tools/live-theme check` and the dark and light Studio captures |
 | Can an ordinary installation be removed cleanly? | `tools/fresh-user` |
+| Can a gallery user add and remove Cinema without losing edits? | `tools/check-theme-upgrade` on Omarchy |
 | What does rendering cost? | `tools/qa-desktop --all` and `tools/smoothness` on representative hardware |
 
 Record the exact build, GPU, display size, scaling and power state with

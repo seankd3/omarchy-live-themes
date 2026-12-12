@@ -179,8 +179,7 @@ if [[ -z $remove ]]; then
 fi
 [[ -n $remove && $other == /usr/lib/omarchy-cinema/ ]] && rm -rf ~/.local/lib/omarchy-cinema
 
-# A link never replaces a real directory or file: the user's own theme of the
-# same name stays, and the install stops. Each time its link takes a path,
+# A link never replaces a real directory or file. Each time it takes a path,
 # what was there (nothing, or a link elsewhere: another clone's film, one the
 # user put there since) is recorded, and comes back when that link goes.
 # This install's links point into its themes/ and its icon sets, and
@@ -209,6 +208,13 @@ if [[ -z $remove ]]; then
   for theme in "$here"/themes/*/; do
     theme=${theme%/}
     slug=$(basename "$theme")
+    # Omarchy clones gallery themes here. Keep those and local themes in
+    # place, including any edits. Cinema reads the applied copy either way.
+    dest=$HOME/.config/omarchy/themes/$slug
+    if [[ -d $dest && ! -L $dest ]]; then
+      echo "kept $slug: using your theme in $dest" >&2
+      continue
+    fi
     # Hardware-gated stock themes stay hidden on machines that do not match,
     # matching omarchy-theme-list.
     if [[ -f /usr/share/omarchy/themes/$slug/hardware ]] && command -v omarchy-theme-available >/dev/null && ! omarchy-theme-available "$slug"; then
@@ -230,7 +236,7 @@ if [[ -z $remove ]]; then
       install -m 644 "$here/osd/FilmOsd.qml" "$theme/osd-$slug/FilmOsd.qml"
       rm -f "$theme/FilmOsd.qml"
     fi
-    link "$theme" ~/.config/omarchy/themes/"$slug"
+    link "$theme" "$dest"
   done
 fi
 
@@ -280,12 +286,11 @@ if [[ -n $remove ]] && iconset=$(omarchy-icons-current --id 2>/dev/null) &&
   echo "applied the papercraft icons in place of $iconset" >&2
 fi
 
-# A standalone film applied when its theme goes would stay applied as Omarchy's
-# copy: switch to stock Tokyo Night once our symlinks are gone. An overlaid
-# stock theme refreshes back to its stock self at the end of uninstall.
+# Fall back only when removing our links left no theme to refresh. A
+# standalone checkout, restored link or stock theme can stay selected.
 if [[ -n $remove && -f ~/.local/state/omarchy/current/theme.name ]]; then
   current=$(<~/.local/state/omarchy/current/theme.name)
-  if [[ -d $here/themes/$current && ! -d /usr/share/omarchy/themes/$current ]]; then
+  if [[ -d $here/themes/$current && ! -d ~/.config/omarchy/themes/$current && ! -d /usr/share/omarchy/themes/$current ]]; then
     omarchy-theme-set "Tokyo Night"
     echo "applied Tokyo Night in place of the film" >&2
   fi
@@ -319,20 +324,26 @@ fi
 if [[ -z $remove && -f ~/.config/omarchy/themed/t3code.css.tpl ]] && ours ~/.config/omarchy/themed/t3code.css.tpl; then
   rm -f ~/.config/omarchy/themed/t3code.css.tpl
 fi
+# Without a user config Voxtype can resolve settings to /etc/voxtype.
+voice_config=${XDG_CONFIG_HOME:-$HOME/.config}/voxtype/config.toml
+voice_ready() { command -v voxtype >/dev/null && [[ -f $voice_config && -w $voice_config ]]; }
+voice_setting() { voxtype --config "$voice_config" config "$@"; }
 if [[ -z $remove ]] && command -v voxtype >/dev/null; then
-  if [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/quickshell || -d /usr/share/voxtype/quickshell ]]; then
+  if ! voice_ready; then
+    echo "kept Voxtype's popup: no writable user config at $voice_config" >&2
+  elif [[ -d ${XDG_DATA_HOME:-$HOME/.local/share}/voxtype/quickshell || -d /usr/share/voxtype/quickshell ]]; then
     changed=""
     setting() {
-      local was; was=$(voxtype config get "$1")
+      local was; was=$(voice_setting get "$1")
       [[ $was == "$2" ]] && return
       record "setting	$1	$was	$2"
-      if [[ $2 == null ]]; then voxtype config unset "$1" >/dev/null; else voxtype config set "$1" "$2" >/dev/null; fi
+      if [[ $2 == null ]]; then voice_setting unset "$1" >/dev/null; else voice_setting set "$1" "$2" >/dev/null; fi
       changed+=" $1"
     }
     setting osd.style "~/.local/state/omarchy/current/theme"
     setting osd.frontend quickshell
     setting osd.plugin_path null
-    [[ $(voxtype config get osd.palette) == omarchy ]] || setting osd.palette null
+    [[ $(voice_setting get osd.palette) == omarchy ]] || setting osd.palette null
     if [[ -n $changed ]]; then
       echo "Voxtype's popup follows the theme once Voxtype restarts (changed$changed): systemctl --user restart voxtype" >&2
     fi
@@ -459,7 +470,7 @@ if [[ -z $remove ]]; then
 theme=~/.local/state/omarchy/current/theme
 builder=~/.local/share/omarchy-cinema/tools/theme-build.py
 [[ -f $theme/colors.toml && -f $builder ]] || exit 0
-exec python3 "$builder" --contract "$theme" >/dev/null
+exec python3 -B "$builder" --contract "$theme" >/dev/null
 EOF
 fi
 
@@ -516,7 +527,7 @@ flock 9
 [[ -f $theme/foot.ini ]] || exit 0
 # A glass film, as film.lua reads one: a backdrop.frag, a lens or a material,
 # and its settings' glass under 1.
-python3 -I - ~/.local/share/omarchy-cinema/tools "$theme" <<'PY' || exit 0
+python3 -IB - ~/.local/share/omarchy-cinema/tools "$theme" <<'PY' || exit 0
 import re, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
@@ -578,11 +589,11 @@ if [[ -n $remove && -f $state/record ]]; then
           echo "kept $path: changed since the install wrote it" >&2
         fi ;;
       setting)
-        if ! command -v voxtype >/dev/null; then
+        if ! voice_ready; then
           printf '%s\t%s\t%s\t%s\n' "$kind" "$path" "$was" "$ours" >>"$state/left"
-        elif [[ $(voxtype config get "$path") == "$ours" ]]; then
-          voxtype config unset "$path" >/dev/null
-          [[ $(voxtype config get "$path") == "$was" ]] || voxtype config set "$path" "$was" >/dev/null
+        elif [[ $(voice_setting get "$path") == "$ours" ]]; then
+          voice_setting unset "$path" >/dev/null
+          [[ $(voice_setting get "$path") == "$was" ]] || voice_setting set "$path" "$was" >/dev/null
           echo "Voxtype's $path is as it was once Voxtype restarts: systemctl --user restart voxtype" >&2
         fi ;;
     esac
@@ -591,7 +602,7 @@ if [[ -n $remove && -f $state/record ]]; then
   if [[ -s $state/left ]]; then
     tac "$state/left" >"$state/record"
     rm "$state/left"
-    echo "Voxtype is not here, so its settings are not put back yet: run ./install --uninstall again once it is ($state/record)" >&2
+    echo "Run ./install --uninstall again when Voxtype and its writable user config are available ($state/record)" >&2
   else
     rm -rf "$state"
   fi
