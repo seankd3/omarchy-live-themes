@@ -37,7 +37,8 @@ voice=~/.config/voxtype/config.toml
 other=~/alternate/voxtype/config.toml
 for phase in install update; do
   if [[ $phase == update && -d /usr/share/voxtype/quickshell ]]; then
-    install -Dm644 /usr/share/omarchy/default/voxtype/config.toml "$voice"
+    mkdir -p "${voice%/*}"
+    printf '[osd]\nplugin_path = ""\n' >"$voice"
     original=$(voxtype --config "$voice" config get osd.style)
   fi
   ./install
@@ -47,6 +48,7 @@ for phase in install update; do
     [[ ! -e $voice ]]
   elif [[ -f $voice ]]; then
     [[ $(voxtype --config "$voice" config get osd.style) == '~/.local/state/omarchy/current/theme' ]]
+    grep -Fxq 'plugin_path = ""' "$voice"
     install -Dm644 "$voice" "$other"
     cp "$voice" /tmp/installed.toml
   fi
@@ -62,6 +64,9 @@ if [[ -f $voice ]]; then
   echo '[invalid' >"$voice"
   ./install --uninstall
   grep -q 'osd.style' "$state/record"
+  printf '[osd]\nfrontend = "bad-value"\n' >"$voice"
+  ./install --uninstall
+  grep -q 'osd.style' "$state/record"
   cp /tmp/installed.toml "$voice"
   XDG_CONFIG_HOME=~/alternate ./install --uninstall
   cmp /tmp/installed.toml "$other"
@@ -69,7 +74,7 @@ if [[ -f $voice ]]; then
   [[ ! -e $state/record ]]
   # Older records had no profile path. A failed retry must not invent one.
   cp /tmp/installed.toml "$voice"
-  printf 'setting\tosd.style\t%s\t~/.local/state/omarchy/current/theme\n' "$original" >"$state/record"
+  printf 'setting\tosd.style\t\t~/.local/state/omarchy/current/theme\n' >"$state/record"
   XDG_CONFIG_HOME=~/missing ./install --uninstall
   ./install --uninstall
   [[ $(voxtype --config "$voice" config get osd.style) == "$original" ]]
