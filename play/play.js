@@ -772,7 +772,10 @@ $("load").onsubmit = e => { e.preventDefault(); loadFilm(toBase($("url").value))
 function card(f) {
   const li = document.createElement("li"), b = document.createElement("button"), span = document.createElement("span");
   b.type = "button";
-  b.onclick = () => { $("url").value = f.href; loadFilm(f.base); };
+  b.onclick = () => {
+    $("url").value = f.href ?? new URL(f.base, location.href).href;
+    loadFilm(f.base);
+  };
   b.append(Object.assign(document.createElement("img"), { src: f.base + "preview.png", alt: "", loading: "lazy" }), span);
   span.textContent = "…";
   li.append(b);
@@ -782,13 +785,12 @@ function card(f) {
 
 async function lists() {
   // This repo's films first, as the README's table shows them, from the same
-  // commit and origin as the page and its contract. Each is also its own repo,
-  // which tools/theme-repo names <owner>/omarchy-<slug>-theme: the card links
-  // there, and in the topic's results that repo is the same film.
+  // commit and origin as the page and its contract. A standalone export may
+  // lag behind or not exist. Only use its name to skip duplicates by topic.
   const readme = await text("../README.md").catch(() => "");
   const owner = REPO.split("/")[0];
   const ours = [...readme.matchAll(/\]\(themes\/([\w-]+)\/preview\.png\)/g)].map(([, slug]) => ({ slug, repo: `${owner}/omarchy-${slug}-theme` }));
-  const shown = ours.map(f => card({ base: `../themes/${f.slug}/`, href: `https://github.com/${f.repo}` }));
+  const shown = ours.map(f => card({ base: `../themes/${f.slug}/` }));
   try {
     const seen = new Set([REPO, ...ours.map(f => f.repo)]);
     for (const topic of ["omarchy-live-theme", "omarchy-cinema"]) {
