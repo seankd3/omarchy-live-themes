@@ -38,7 +38,8 @@
 #include <GLES3/gl32.h>
 #include <cairo/cairo.h>
 #include <hyprgraphics/image/Image.hpp>
-#include <dlfcn.h>
+#include "bridge.hpp"
+#include "bridge.inc"
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/file.h>
@@ -258,8 +259,6 @@ void main() {
     const char* SMALL_WORLD =
 #include "small-world.inc"
         ;
-    // How far outside a window its frame may draw, in logical px.
-    constexpr double FRAME_BAND = 48.0;
 
     using Rect = std::array<float, 4>;
 
@@ -609,10 +608,8 @@ void main() {
         GLuint                                  themeBuffer = 0;
         std::optional<SThemeBlock>              themeUploaded;
         uint64_t                                glassLoads = 0;
-        SP<IPC::Socket1::SCommand>              command;
-        // Each monitor's frames shown, and its sleep and wake, which can pass
-        // without a frame.
-        std::vector<CHyprSignalListener>        watches;
+        std::string                             directory;
+        uint64_t                                engineGeneration = 0;
         std::string                             glassShader;  // the surface shader in use, empty for Hyprland's own
         std::string                             glassVertex;  // the paired vertex shader in use
         WP<SPreparedShaders>                    glassShaders; // live weak handle to Hyprland's bundle when our pair was loaded
@@ -1546,24 +1543,35 @@ void main() {
     // is no film, when that changed or Hyprland replaced its prepared shader
     // bundle (reloadshaders): never for a switch from one film to another.
     // The theme's block is filled and bound before the glass first draws.
-    void applyGlass() {
+    bool applyGlass(bool force = false) {
         std::string vertex;
         const auto  wanted  = glassShaderSource(vertex);
         const bool  matched = g_pHyprOpenGL && g->glassShaders.lock() == g_pHyprOpenGL->m_shaders;
-        if (wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || matched))
-            return;
+        if (wanted.empty() && !g->source.empty() && g->shades[0])
+            return false;
+        if (!force && wanted == g->glassShader && vertex == g->glassVertex && (wanted.empty() || matched))
+            return true;
         if (wanted.empty()) {
             clearGlassFiles();
             for (auto& [id, coarse] : g->gpu.coarse)
                 unfrost(coarse);
         } else {
-            std::filesystem::create_directories(glassDir());
             std::error_code ec;
-            if (!vertex.empty())
-                std::ofstream(glassDir() + "/tex300.vert") << vertex;
-            else
+            std::filesystem::create_directories(glassDir(), ec);
+            if (ec)
+                return false;
+            const auto write = [](const std::string& name, const std::string& source) {
+                std::ofstream file(glassDir() + name);
+                file << source;
+                file.close();
+                return file.good();
+            };
+            if (vertex.empty())
                 std::filesystem::remove(glassDir() + "/tex300.vert", ec);
-            std::ofstream(glassDir() + "/surface.frag") << wanted;
+            else if (!write("/tex300.vert", vertex))
+                return false;
+            if (ec || !write("/surface.frag", wanted))
+                return false;
         }
         clearProgram();
         if (!wanted.empty())
@@ -1576,7 +1584,9 @@ void main() {
                 g->glassShaders.reset();
             else
                 g->glassShaders = g_pHyprOpenGL->m_shaders;
+            return true;
         }
+        return false;
     }
 
     // Everything else the contract gives a film (uploadShapes()), for program
@@ -1792,8 +1802,13 @@ void main() {
 
     // What the plugin's passes share: they read no blur of Hyprland's, and
     // they are drawn as Hyprland draws any custom element.
+    size_t pendingPasses = 0;
     class CPass : public IPassElement {
       public:
+        CPass() { ++pendingPasses; }
+        ~CPass() override { --pendingPasses; }
+        CPass(const CPass&) = delete;
+        CPass& operator=(const CPass&) = delete;
         bool needsLiveBlur(Render::CRenderContext&) override {
             return false;
         }
@@ -2124,62 +2139,16 @@ void main() {
         float         m_border;
     };
 
-    // The film's part of every window, drawn in the window's own pass and
-    // taking no room and no input: at DECORATION_LAYER_UNDER, under its
-    // surface and after its shadow, the glass that a frosted window makes
-    // opaque (CGlassPass); at DECORATION_LAYER_OVER, above it and below its
-    // popups, its frame (CFramePass). Neither is drawn in a workspace drawn
-    // on its own (a capture or snapshot): its scene is not the monitor's,
-    // and the backdrop is not drawn there.
-    class CFilmDecoration : public IHyprWindowDecoration {
-      public:
-        CFilmDecoration(PHLWINDOW window, eDecorationLayer layer) : IHyprWindowDecoration(window), m_layer(layer) {}
-
-        SDecorationPositioningInfo getPositioningInfo() override {
-            SDecorationPositioningInfo info;
-            info.policy         = DECORATION_POSITION_ABSOLUTE;
-            info.desiredExtents = {{FRAME_BAND, FRAME_BAND}, {FRAME_BAND, FRAME_BAND}};
-            info.edges          = DECORATION_EDGE_BOTTOM | DECORATION_EDGE_LEFT | DECORATION_EDGE_RIGHT | DECORATION_EDGE_TOP;
-            return info;
+    void drawDecoration(const PHLWINDOW& window, eDecorationLayer layer, Render::CRenderContext& ctx, PHLMONITOR monitor, float a,
+                        const Render::SWindowRenderPresentation& drawn) {
+        if (!g || g->source.empty() || !window || ctx.readOnlyEffects())
+            return;
+        if (layer == DECORATION_LAYER_OVER && g->framed)
+            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CFramePass>(monitor, window->metadata().stableID(), a, float(window->presentation().borderSize())));
+        else if (layer == DECORATION_LAYER_UNDER && (frosted(ctx, window, drawn) || solidOpaque(ctx, window, drawn))) {
+            const auto [position, size] = surfaceBox(window, drawn, monitor);
+            Render::IHyprRenderer::addPassElement(ctx, makeUnique<CGlassPass>(monitor, CBox{position, size}.expand(-window->presentation().rounding() - 2.0)));
         }
-        void onPositioningReply(const SDecorationPositioningReply&) override {}
-        void draw(Render::CRenderContext& ctx, PHLMONITOR monitor, float const& a, const Render::SWindowRenderPresentation& drawn) override {
-            const auto window = owningWindow();
-            if (!g || g->source.empty() || !window || ctx.readOnlyEffects())
-                return;
-            if (m_layer == DECORATION_LAYER_OVER && g->framed)
-                Render::IHyprRenderer::addPassElement(ctx, makeUnique<CFramePass>(monitor, window->metadata().stableID(), a, float(window->presentation().borderSize())));
-            else if (m_layer == DECORATION_LAYER_UNDER && (frosted(ctx, window, drawn) || solidOpaque(ctx, window, drawn))) {
-                const auto [position, size] = surfaceBox(window, drawn, monitor);
-                Render::IHyprRenderer::addPassElement(ctx, makeUnique<CGlassPass>(monitor, CBox{position, size}.expand(-window->presentation().rounding() - 2.0)));
-            }
-        }
-        eDecorationType getDecorationType() override {
-            return DECORATION_CUSTOM;
-        }
-        void updateWindow(PHLWINDOW) override {}
-        void damageEntire() override {
-            if (const auto window = owningWindow())
-                g_pHyprRenderer->damageBox(window->getFullWindowBoundingBox().expand(FRAME_BAND));
-        }
-        eDecorationLayer getDecorationLayer() override {
-            return m_layer;
-        }
-        uint64_t getDecorationFlags() override {
-            return DECORATION_NON_SOLID;
-        }
-        std::string getDisplayName() override {
-            return m_layer == DECORATION_LAYER_OVER ? "cinema frame" : "cinema glass";
-        }
-
-      private:
-        eDecorationLayer m_layer;
-    };
-
-    void decorate(const PHLWINDOW& window) {
-        if (g && window)
-            for (const auto layer : {DECORATION_LAYER_UNDER, DECORATION_LAYER_OVER})
-                HyprlandAPI::addWindowDecoration(g->handle, window, makeShared<CFilmDecoration>(window, layer));
     }
 
     // While the world moves nowhere, time stands still: the clock forgets
@@ -2445,7 +2414,7 @@ void main() {
         constexpr std::array<std::string_view, 4> STATES{"off", "still", "paced", "live"};
         const auto                                now   = Clock::now();
         const auto&                               block = g->themeUploaded;
-        std::string                               out   = std::format(R"({{"glass_loads": {}, "glass": {:.4f}, "palettes": {}, "monitors": [)", g->glassLoads,
+        std::string                               out   = std::format(R"({{"engine_generation": {}, "glass_loads": {}, "glass": {:.4f}, "palettes": {}, "monitors": [)", g->engineGeneration, g->glassLoads,
                                                                       block ? block->ink[3] : 0.F, block ? int(block->modes[0]) : 0);
         for (const auto& monitor : State::monitorState()->monitors()) {
             const auto& dog = g->monitors[monitor->m_id].watchdog;
@@ -2455,92 +2424,7 @@ void main() {
         return out + "]}\n";
     }
 
-    // `hyprctl cinema` is describe(); `hyprctl cinema live` reads the theme
-    // again at once, for a control being dragged (tools/studio-ctl preview).
-    std::string answer(std::string_view request) {
-        if (const auto at = request.find("cinema"); at != std::string_view::npos)
-            request.remove_prefix(at + std::string_view("cinema").size());
-        const auto start = request.find_first_not_of(" \t\r\n");
-        request          = start == std::string_view::npos ? std::string_view() : request.substr(start, request.find_last_not_of(" \t\r\n") - start + 1);
-        if (request.empty())
-            return describe();
-        if (request == "live") {
-            readTheme(true);
-            return "ok\n";
-        }
-        return "unknown\n";
-    }
-
-} // namespace
-
-APICALL EXPORT std::string PLUGIN_API_VERSION() {
-    return HYPRLAND_API_VERSION;
-}
-
-APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    if (__hyprland_api_get_hash() != std::string(__hyprland_api_get_client_hash())) {
-        HyprlandAPI::addNotification(handle, "[backdrop] built for another Hyprland: rebuild it (omarchy-cinema/install, or the package), then log out and in", CHyprColor{1.0, 0.2, 0.2, 1.0}, 15000);
-        throw std::runtime_error("[backdrop] version mismatch");
-    }
-
-    g          = makeUnique<SState>();
-    g->handle  = handle;
-    g->command = HyprlandAPI::registerHyprCtlCommand(
-        handle, {.name    = "cinema",
-                 .match   = IPC::Socket1::COMMAND_MATCH_PREFIX,
-                 .handler = [](const IPC::Socket1::SRequest& request) { return IPC::Socket1::SResponse(answer(request.command)); }});
-    openFeed();
-    readTheme();
-    claimFadeouts();
-
-    static auto PRE      = Event::bus()->m_events.render.pre.listen([](PHLMONITOR monitor) { onPre(monitor); });
-    static auto STAGE    = Event::bus()->m_events.render.stage.listen([](const Event::SRenderStageEvent& event) { onStage(event); });
-    static auto CLOSE    = Event::bus()->m_events.window.close.listen([](PHLWINDOW window) {
-        if (!g)
-            return;
-        windowImpulse(window, GEOMETRIC_CURRENT, 1.F, IMPULSE_CLOSE);
-        claimFadeouts();
-        g->closing = window;
-    });
-    static auto OPEN = Event::bus()->m_events.window.open.listen([](PHLWINDOW window) {
-        decorate(window);
-        windowImpulse(window, GEOMETRIC_GOAL, 1.F, IMPULSE_OPEN);
-    });
-    for (const auto& window : Desktop::windowState()->windows())
-        decorate(window);
-    static auto ACTIVE = Event::bus()->m_events.window.active.listen(
-        [](PHLWINDOW window, Desktop::eFocusReason) { windowImpulse(window, GEOMETRIC_CURRENT, 0.6F, IMPULSE_FOCUS); });
-    static auto RELOADED = Event::bus()->m_events.config.reloaded.listen([] {
-        if (!g)
-            return;
-        readTheme();
-    });
-    static auto REFRESHED = Event::bus()->m_events.config.props_refreshed.listen([](bool) { settle(); });
-    // Every way the world starts or stops settles it, whether or not a frame
-    // is drawn then. A lock also lets the answers go at once, before Hyprland
-    // marks the session locked.
-    static auto LOCKED     = g_pSessionLockManager->m_events.lock.listen([] {
-        letGo();
-        settle();
-    });
-    static auto FULLSCREEN = Event::bus()->m_events.window.fullscreen.listen([](PHLWINDOW) { settle(); });
-    const auto  watch = [](const PHLMONITOR& monitor) {
-        if (!g || !monitor)
-            return;
-        g->watches.push_back(monitor->m_events.dpmsChanged.listen([] { settle(); }));
-        g->watches.push_back(monitor->m_events.presented.listen([ref = PHLMONITORREF{monitor}](const Time::steady_tp& shown) {
-            if (const auto monitor = ref.lock())
-                onPresented(monitor, shown);
-        }));
-    };
-    for (const auto& monitor : State::monitorState()->monitors())
-        watch(monitor);
-    static auto ADDED   = Event::bus()->m_events.monitor.added.listen([watch](PHLMONITOR monitor) {
-        watch(monitor);
-        settle();
-    });
-    // A monitor that leaves takes its coarse world and its pacing with it.
-    static auto REMOVED = Event::bus()->m_events.monitor.removed.listen([](PHLMONITOR monitor) {
+    void removed(PHLMONITOR monitor) {
         if (const auto state = g->monitors.find(monitor->m_id); state != g->monitors.end() && state->second.pace) {
             wl_event_source_remove(state->second.pace);
             state->second.pace  = nullptr;
@@ -2552,32 +2436,114 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
             g->gpu.coarse.erase(coarse);
         }
         settle();
-    });
+    }
 
-    return {"backdrop", "Draws the current Omarchy theme's backdrop between the wallpaper and the windows.", "Sean", "0.2"};
-}
+    // The new instance has its own state and GL objects. Try every program
+    // needed by the current film before touching the running glass or feed.
+    bool prepare(HANDLE handle, const std::string& directory, uint64_t generation, double time) {
+        g = makeUnique<SState>();
+        g->handle = handle;
+        g->directory = directory;
+        g->engineGeneration = generation;
+        g->time = time;
+        readTheme();
+        claimFadeouts();
+        if (generation == 1) // At login the renderer has no GL context yet.
+            return true;
+        if (g->source.empty())
+            return g->films.empty();
+        return program() && (!g->framed || g->gpu.frame.id) && (!g->hasField || g->gpu.field.id);
+    }
 
-APICALL EXPORT void PLUGIN_EXIT() {
-    syncOwe(false);
-    closeFeed();
-    if (g->settling)
-        wl_event_source_remove(g->settling);
-    for (const auto& [id, state] : g->monitors)
-        if (state.pace)
-            wl_event_source_remove(state.pace);
-    clearProgram();
-    clearGlassFiles();
-    if (!g->glassShader.empty())
-        g_pHyprRenderer->reloadShaders("");
-    g_pHyprRenderer->context().m_pass.removeAllOfType("CBackdropPass");
-    HyprlandAPI::unregisterHyprCtlCommand(g->handle, g->command);
-    deleteProgram();
-    for (const auto program : {g->frost[0].id, g->frost[1].id, g->frost[2].id, g->frost[3].id, g->smallWorld.id})
-        if (program)
-            glDeleteProgram(program);
-    if (g->themeBuffer)
-        glDeleteBuffers(1, &g->themeBuffer);
-    if (g->wallpaper)
-        glDeleteTextures(1, &g->wallpaper);
-    g.reset();
+    void start() {
+        openFeed();
+        settle();
+        for (const auto& monitor : State::monitorState()->monitors())
+            redraw(monitor);
+    }
+
+    // Called on a rejected candidate too. Only the final exit may take
+    // down the glass. During an update the next instance already owns it.
+    void stop(bool exiting) {
+        if (!g)
+            return;
+        syncOwe(false);
+        closeFeed();
+        if (g->settling)
+            wl_event_source_remove(g->settling);
+        for (const auto& [id, state] : g->monitors)
+            if (state.pace)
+                wl_event_source_remove(state.pace);
+        clearProgram();
+        if (exiting) {
+            clearGlassFiles();
+            if (!g->glassShader.empty())
+                g_pHyprRenderer->reloadShaders("");
+        }
+        deleteProgram();
+        for (const auto program : {g->frost[0].id, g->frost[1].id, g->frost[2].id, g->frost[3].id, g->smallWorld.id})
+            if (program)
+                glDeleteProgram(program);
+        if (g->themeBuffer)
+            glDeleteBuffers(1, &g->themeBuffer);
+        if (g->wallpaper)
+            glDeleteTextures(1, &g->wallpaper);
+        g.reset();
+    }
+
+    const SRenderer renderer{
+        .prepare = prepare,
+        .drain = [] {
+            auto& pass = g_pHyprRenderer->context().m_pass;
+            for (const auto* name : {"CBackdropPass", "CFramePass", "CGlassPass"})
+                pass.removeAllOfType(name);
+            return pendingPasses == 0;
+        },
+        .attached = []() -> std::pair<std::string_view, std::string_view> {
+            if (!glassAttached())
+                return {};
+            return {g->glassShader, g->glassVertex};
+        },
+        .glass = [](const SRenderer* previous) {
+            if (!previous)
+                return applyGlass(true);
+            // A stock-to-stock update leaves Hyprland alone. If both
+            // renderers want the same glass, keep its prepared programs
+            // and bind only the new theme block.
+            const auto [fragment, vertex] = previous->attached();
+            if (!fragment.empty()) {
+                g->glassShader = fragment;
+                g->glassVertex = vertex;
+                g->glassShaders = g_pHyprOpenGL->m_shaders;
+            }
+            if (!applyGlass())
+                return false;
+            if (glassAttached() && !g->themeBuffer)
+                uploadTheme(Clock::now());
+            return true;
+        },
+        .start = start,
+        .stop = stop,
+        .time = [] { return g->time; },
+        .describe = describe,
+        .theme = readTheme,
+        .settle = settle,
+        .lock = [] { letGo(); settle(); },
+        .pre = onPre,
+        .stage = onStage,
+        .presented = onPresented,
+        .removed = removed,
+        .opened = [](PHLWINDOW window) { windowImpulse(window, GEOMETRIC_GOAL, 1.F, IMPULSE_OPEN); },
+        .closed = [](PHLWINDOW window) {
+            windowImpulse(window, GEOMETRIC_CURRENT, 1.F, IMPULSE_CLOSE);
+            claimFadeouts();
+            g->closing = window;
+        },
+        .focused = [](PHLWINDOW window) { windowImpulse(window, GEOMETRIC_CURRENT, 0.6F, IMPULSE_FOCUS); },
+        .draw = drawDecoration,
+    };
+} // namespace
+
+APICALL EXPORT const SRenderer* CINEMA_ENTRY() {
+    return &renderer;
 }

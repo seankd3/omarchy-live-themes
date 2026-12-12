@@ -1,0 +1,149 @@
+#!/bin/bash
+# Exercise the installer through a temporary HOME. Only the build and the
+# compositor are stand-ins here. check-engine-reload runs both for real.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp XDG_RUNTIME_DIR=$tmp/run PATH=$tmp/bin:$PATH
+unset OMARCHY_THEME_HEADLESS
+mkdir -p "$tmp/bin" "$tmp/.config/hypr" "$tmp/run/hypr/test" "$tmp/src/plugin/build"
+cp "$root/install" "$tmp/src/"
+cp "$root/plugin/install-engine" "$tmp/src/plugin/"
+cp -r "$root"/{film.lua,materials.lua,lenses,materials} "$tmp/src/"
+touch "$tmp/src/plugin/build"/{backdrop.so,renderer.so,renderer.id}
+root=$tmp/src
+cat >"$tmp/bin/make" <<'SH'
+#!/bin/bash
+[[ $* == "-s -C $ROOT/plugin" ]] || exit 11
+echo build >>"$HOME/events"
+SH
+cat >"$tmp/bin/hyprctl" <<'SH'
+#!/bin/bash
+echo "$*" >>"$HOME/events"
+case $* in
+  "plugin list") [[ $REPLY == absent ]] || echo "Plugin backdrop by Cinema" ;;
+  "cinema update") echo "$REPLY" ;;
+  *) exit 15 ;;
+esac
+SH
+# Make the installer see an active session without consulting the real one.
+printf '#!/bin/bash\nexit 0\n' >"$tmp/bin/pgrep"
+chmod +x "$tmp"/bin/*
+export ROOT=$root
+config=$HOME/.config/hypr/hyprland.lua
+echo 'require("default.hypr.omarchy")' >"$config"
+if "$root/install" --update-engine >"$tmp/message" 2>&1; then exit 1; fi
+grep -q 'Run ./install once' "$tmp/message"
+[[ ! -e $tmp/events ]]
+if [[ -e /usr/lib/omarchy-cinema/backdrop.so ]]; then
+  echo 'dofile("/usr/lib/omarchy-cinema/film.lua")()' >>"$config"
+  build=""
+else
+  echo 'dofile(os.getenv("HOME") .. "/.local/lib/omarchy-cinema/film.lua")()' >>"$config"
+  build=$'build\n'
+fi
+cp "$config" "$tmp/original"
+check() {
+  local result=0
+  : >"$tmp/events"
+  REPLY=$1 "$root/install" --update-engine >"$tmp/message" 2>&1 || result=$?
+  [[ $result == "$2" && $(cat "$tmp/events") == "$build$3" ]]
+  grep -q "$4" "$tmp/message"
+  cmp "$tmp/original" "$config"
+  [[ ! -e $tmp/.config/omarchy ]]
+}
+commands=$'plugin list\ncinema update'
+check absent 0 "plugin list" 'next login'
+check 'unknown request' 0 "$commands" 'next login'
+check 'rejected: different Hyprland or bridge' 0 "$commands" 'next login'
+cp "$root/lenses/still.frag" "$tmp/original.frag"
+echo invalid >"$root/lenses/still.frag"
+echo next >"$root/plugin/build/renderer.so"
+check 'rejected: renderer preparation failed' 1 "$commands" 'did not activate'
+if [[ -n $build ]]; then
+  engine=$HOME/.local/lib/omarchy-cinema
+  cmp "$tmp/original.frag" "$engine/lenses/still.frag"
+  [[ ! -s $engine/renderer.so ]]
+fi
+check ok 0 "$commands" 'current'
+if [[ -n $build ]]; then
+  cmp "$root/lenses/still.frag" "$engine/lenses/still.frag"
+  cmp "$root/plugin/build/renderer.so" "$engine/renderer.so"
+fi
+# The full installer must stop on rejection before setting up integrations
+# or refreshing the desktop. The stand-in exits at the same check as above.
+: >"$tmp/events"
+if REPLY="rejected: renderer preparation failed" "$root/install" >"$tmp/message" 2>&1; then exit 1; fi
+grep -q "did not activate" "$tmp/message"
+[[ $(cat "$tmp/events") == "$build$commands" && ! -e $tmp/.config/omarchy ]]
+cmp "$tmp/original" "$config"
+echo "check-engine-install: missing, first, legacy, incompatible, rejected and current installs handled without changing the config"
+
+# Real file publication, using small stand-ins for the two native objects.
+cd "$tmp"
+mkdir plugin lenses materials build
+printf '%s\n' bridge >build/backdrop.so
+printf '%s\n' renderer >build/renderer.so
+printf '%s\n' identity >build/renderer.id
+touch film.lua materials.lua lenses/test.frag materials/test.toml
+publish() { (cd plugin && "$root/plugin/install-engine" ../build ../engine); }
+publish
+exec 3<engine/backdrop.so 4<engine/renderer.so
+publish
+[[ engine/backdrop.so -ef /proc/self/fd/3 && engine/renderer.so -ef /proc/self/fd/4 ]]
+echo changed >lenses/test.frag
+publish
+[[ engine/backdrop.so -ef /proc/self/fd/3 && ! engine/renderer.so -ef /proc/self/fd/4 ]]
+cmp lenses/test.frag engine/lenses/test.frag
+exec 4<engine/renderer.so
+echo changed >materials/test.toml
+publish
+[[ engine/backdrop.so -ef /proc/self/fd/3 && ! engine/renderer.so -ef /proc/self/fd/4 ]]
+cmp materials/test.toml engine/materials/test.toml
+exec 4<engine/renderer.so
+echo next >build/renderer.so
+publish
+[[ $(cat <&4) == renderer && $(cat engine/renderer.so) == next ]]
+echo "check-engine-install: repeat installs keep the inode, changes to the renderer, lens or material publish a new one"
+
+fail_renderer_rename() {
+  cat >"$tmp/bin/mv" <<'SH'
+#!/bin/bash
+[[ ${!#} != */renderer.so ]] || exit 13
+exec /usr/bin/mv "$@"
+SH
+  chmod +x "$tmp/bin/mv"
+}
+
+# Interrupt a data-only update after its lens landed but before the renderer
+# rename. The retry must still change the renderer inode.
+exec 4<engine/renderer.so
+echo interrupted >lenses/test.frag
+fail_renderer_rename
+if publish; then exit 1; fi
+rm "$tmp/bin/mv"
+cmp lenses/test.frag engine/lenses/test.frag
+[[ engine/renderer.so -ef /proc/self/fd/4 ]]
+publish
+[[ ! engine/renderer.so -ef /proc/self/fd/4 ]]
+echo "check-engine-install: interrupted lens update completes on retry"
+
+# On a live install even a copy failure rolls the files back. A rejected
+# retry must never leave a bad lens for the next theme refresh.
+cp engine/lenses/test.frag saved.frag
+echo invalid >lenses/test.frag
+fail_renderer_rename
+activate() { (cd plugin && "$root/plugin/install-engine" ../build ../engine --activate); }
+exec 4<engine/renderer.so
+if REPLY=ok activate; then exit 1; fi
+rm "$tmp/bin/mv"
+cmp saved.frag engine/lenses/test.frag
+if REPLY="rejected: renderer preparation failed" activate >message 2>&1; then exit 1; fi
+grep -q "did not activate" message
+cmp saved.frag engine/lenses/test.frag
+[[ engine/renderer.so -ef /proc/self/fd/4 ]]
+cp saved.frag lenses/test.frag
+REPLY=ok activate
+[[ engine/renderer.so -ef /proc/self/fd/4 ]]
+echo "check-engine-install: a failed live copy and a rejected retry both restore the original files"

@@ -79,7 +79,8 @@ opaque, occlusion updated); that is a later design.
 ## Packaging
 
 The engine is one Arch package for x86_64 and aarch64 (`PKGBUILD`, MIT):
-the plugin and `film.lua` in `/usr/lib/omarchy-cinema`, built by
+the bridge, renderer, renderer identity and `film.lua` in
+`/usr/lib/omarchy-cinema`, built by
 `plugin/Makefile`'s install, which `./install` uses too. It depends on exactly
 the Hyprland package it was built against, release included. A film is a
 theme directory with no code, for `omarchy theme install`: values in
@@ -87,7 +88,7 @@ theme directory with no code, for `omarchy theme install`: values in
 `backdrop.frag` the applied theme has, at every theme switch, against its own
 contract, and refuses one written for another contract with a notice that
 names the fix (SPEC.md, "Theme switch"). Films are not compiled into the
-plugin: every shader edit would need a rebuild and a login, and Omarchy's
+plugin: every shader edit would need a rebuild, and Omarchy's
 same-name overlay of a shipped film's `backdrop.frag` or `colors.toml` would
 be ignored.
 

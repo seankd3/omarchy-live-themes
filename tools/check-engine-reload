@@ -1,0 +1,123 @@
+#!/bin/bash
+# Replace the renderer under a running Hyprland. Every step checks the
+# mapped code, the same open terminal and the film reaching frameclock.
+# All replacements, including the broken film, live in nested.bash's run.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+source "$root/tools/nested.bash"
+export OMARCHY_CINEMA_CONTINUOUS=1
+nested_start
+
+renderer=$run/engine/renderer.so
+cp "$renderer" "$run/good.so"
+mkdir "$run/jarvis"
+cp "$here/themes/jarvis/"{colors.toml,backdrop.frag} "$run/jarvis"
+apply "$run/jarvis"
+glass=$(cinema .glass)
+plugin=$(hyprctl plugin list)
+
+terminal() {
+  hyprctl -j clients | jq -r '.[] | select(.class == "cinema-test" and .mapped and (.hidden | not)) | "\(.pid) \(.address)"'
+}
+dispatch 'hl.dsp.exec_cmd("foot --app-id=cinema-test -o colors-dark.background=050b14 -o colors-dark.alpha=0.99 sleep 60")'
+for _ in {1..60}; do
+  window=$(terminal)
+  [[ -n $window ]] && break
+  sleep 0.05
+done
+[[ -n $window ]] || fail "foot did not open"
+dispatch 'hl.dsp.window.float({ action = "enable" })'
+
+# The only tiled window can fill every sampled pixel, even after floating.
+dispatch 'hl.dsp.window.resize({ x = 540, y = 360, relative = false })'
+dispatch 'hl.dsp.window.center()'
+
+# Read only executable mappings. A replaced file still has its original
+# path in maps, with " (deleted)" after it. Check its inode as well.
+mapped() {
+  awk -v path="$1" '$2 ~ /x/ && $6 == path { print $1, $5 }' "/proc/$hyprland/maps"
+}
+bridge=$(mapped "$run/engine/backdrop.so")
+[[ -n $bridge ]] || fail "backdrop.so was not mapped"
+
+holds() {
+  local step=$1 generation=$2 inode=$3 from seen errors
+  from=$(wc -l <"$frames")
+  # Count distinct images so a blinking cursor cannot pass for a film.
+  for _ in {1..40}; do
+    seen=$(awk -v from="$from" 'NR > from && $1 == "c" && $3 != "0000000000000000" { images[$3] = 1 }
+      END { print length(images) }' "$frames")
+    ((seen >= 6)) && break
+    sleep 0.05
+  done
+  ((seen >= 6)) || fail "$step: only $seen different frames"
+  [[ $(mapped "$run/engine/backdrop.so") == "$bridge" && $(hyprctl plugin list) == "$plugin" ]] ||
+    fail "$step: Hyprland or the bridge changed"
+  [[ $(mapped "$renderer" | awk '{print $2}') == "$inode" ]] || fail "$step: expected only renderer inode $inode"
+  [[ $(terminal) == "$window" ]] || fail "$step: lost foot ($window)"
+  hyprctl cinema | jq -e --argjson generation "$generation" --argjson glass "$glass" '
+    .engine_generation == $generation and .glass == $glass and .palettes == 1 and
+    (.monitors[0].state == "live" or .monitors[0].state == "paced")' >/dev/null ||
+    fail "$step: expected generation $generation drawing jarvis"
+  echo "$step: generation $generation, renderer inode $inode, $seen distinct frames, window $window"
+  errors=$(hyprctl configerrors)
+  [[ -z ${errors//[[:space:]]/} ]] || fail "$step: config errors: $errors"
+}
+
+update() {
+  local reply
+  reply=$(hyprctl cinema update) || fail "$1: cinema update failed: $reply"
+  [[ $reply == $2 ]] || fail "$1: cinema update answered '$reply'"
+  holds "$1" "$3" "$4"
+}
+replace() {
+  cp "$run/good.so" "$renderer.new"
+  mv "$renderer.new" "$renderer"
+}
+
+first=$(stat -c %i "$renderer")
+holds "before update" 1 "$first"
+printf 'not a renderer\n' >"$renderer.new"
+mv "$renderer.new" "$renderer"
+update "corrupt renderer" "rejected: renderer checksum mismatch" 1 "$first"
+
+replace
+mv "$run/engine/renderer.id" "$run/good.id"
+sed '1s/^/old_/' "$run/good.id" >"$run/engine/renderer.id"
+update "wrong bridge" "rejected: different Hyprland or bridge" 1 "$first"
+mv "$run/good.id" "$run/engine/renderer.id"
+
+# Keep the contract line intact so the candidate reaches the GLSL compiler.
+# Restore only the shader and retry the very same candidate.
+replace
+second=$(stat -c %i "$renderer")
+printf '\n#error broken candidate shader\n' >>"$run/jarvis/backdrop.frag"
+update "broken shader" "rejected: renderer preparation failed" 1 "$first"
+cp "$here/themes/jarvis/backdrop.frag" "$run/jarvis/"
+update "repaired shader" ok 2 "$second"
+[[ $(cinema .glass_loads) == 0 ]] || fail "reloaded identical glass"
+update "unchanged renderer" ok 2 "$second"
+
+replace
+holds "installed, before request" 2 "$second"
+update "second replacement" ok 3 "$(stat -c %i "$renderer")"
+# A stock theme needs neither the film nor glass. Replace the engine there,
+# then return to the film with the original terminal still mapped.
+ln -sfn "$run/stock" "$theme"
+hyprctl reload >/dev/null
+for _ in {1..50}; do
+  [[ $(cinema '.monitors[0].state') == off ]] && break
+  sleep 0.03
+done
+[[ $(cinema '.monitors[0].state') == off ]] || fail "renderer did not stand down"
+replace
+[[ $(hyprctl cinema update) == ok && $(cinema '.monitors[0].state') == off ]] || fail "stock theme woke up"
+[[ $(cinema .glass_loads) == 0 ]] || fail "reloaded stock shaders"
+apply "$run/jarvis"
+holds "back from stock" 4 "$(stat -c %i "$renderer")"
+if grep -q '^u ' "$frames"; then fail "a freed GL program was bound"; fi
+
+hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || true
+for _ in {1..20}; do kill -0 "$hyprland" 2>/dev/null || break; sleep 0.1; done
+echo "check-engine-reload: jarvis kept moving behind the same foot window through three rejections, two live replacements, a repeat request and a stock-theme update"

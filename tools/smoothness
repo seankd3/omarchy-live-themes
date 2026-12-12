@@ -144,11 +144,12 @@ labels=() plugins=()
 for revision in "$@"; do
   commit=$(git -C "$here" rev-parse --short=12 "$revision^{commit}")
   build=$here/plugin/build/$commit-$sdk
-  if [[ ! -f $build/backdrop.so ]]; then
+  if [[ ! -f $build/complete ]]; then
     rm -rf "$build"
     mkdir -p "$build/src"
     git -C "$here" archive "$commit" plugin | tar -x -C "$build/src"
     nice -n 19 ionice -c 3 make -s -C "$build/src/plugin" BUILD="$build"
+    touch "$build/complete"
   fi
   labels+=("$revision") plugins+=("$build/backdrop.so")
 done

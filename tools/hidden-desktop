@@ -178,7 +178,14 @@ if [[ ${1:-} == --inside ]]; then
     exit 1
   fi
   [[ -n $fresh ]] && mkdir "$run/fresh/installed" && cp -a ~/.config ~/.local "$run/fresh/installed/"
-  [[ -n $plugin ]] && install -m 755 "$plugin" ~/.local/lib/omarchy-cinema/backdrop.so
+  if [[ -n $plugin ]]; then
+    install -m 755 "$plugin" ~/.local/lib/omarchy-cinema/backdrop.so
+    # A revision before the split has a self-contained backdrop.so.
+    if [[ -e ${plugin%/*}/renderer.so ]]; then
+      install -m 644 "${plugin%/*}/renderer.id" ~/.local/lib/omarchy-cinema/renderer.id
+      install -m 755 "${plugin%/*}/renderer.so" ~/.local/lib/omarchy-cinema/renderer.so
+    fi
+  fi
   if [[ -n $theme ]]; then
     OMARCHY_THEME_HEADLESS=1 omarchy-theme-set "$theme"
     omarchy-theme-set-gnome

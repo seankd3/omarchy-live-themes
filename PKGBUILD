@@ -15,7 +15,9 @@ pkgdesc="Live reactive backdrops and glass for Omarchy themes (the Hyprland plug
 arch=(x86_64 aarch64)
 url="https://github.com/seankd3/omarchy-live-themes"
 license=(MIT)
-makedepends=(git 'hyprland>=0.57' hyprgraphics cairo libdrm libinput pixman wayland libxkbcommon)
+# The bridge checks the exact renderer bytes before loading native code.
+options=(!strip)
+makedepends=(git glib2 'hyprland>=0.57' hyprgraphics cairo libdrm libinput pixman wayland libxkbcommon)
 provides=(omarchy-cinema)
 conflicts=(omarchy-cinema)
 source=("omarchy-cinema::git+${OMARCHY_CINEMA_SOURCE:-$url.git}")
@@ -31,7 +33,7 @@ build() {
 }
 
 package() {
-  depends=("hyprland=$(pacman -Q hyprland | cut -d' ' -f2)")
+  depends=(glib2 "hyprland=$(pacman -Q hyprland | cut -d' ' -f2)")
   make -C omarchy-cinema/plugin install DESTDIR="$pkgdir" ENGINE=/usr/lib/omarchy-cinema
   install -Dm 644 omarchy-cinema/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

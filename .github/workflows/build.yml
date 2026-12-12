@@ -19,6 +19,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq glslang-tools lua5.4 fonts-liberation jq
       - uses: astral-sh/setup-uv@v6
       - run: tools/check-qa-desktop
+      - run: tools/check-engine-install
       - run: tools/check-film themes/*/
       - run: python3 tools/theme-build.py --check themes/*/
       - run: tools/check-materials
