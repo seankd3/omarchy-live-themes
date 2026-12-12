@@ -201,7 +201,6 @@ select option, select optgroup { background: var(--panel-2); color: var(--text);
 .hud-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); flex: none; }
 .hud-status.error i { background: var(--err); box-shadow: 0 0 8px var(--err); }
 .hud-status b { color: var(--text); font-weight: 600; }
-.hud-status em { font-style: normal; color: var(--text-2); }
 .hud-select {
   position: relative;
   display: inline-flex;

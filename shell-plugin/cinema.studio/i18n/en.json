@@ -6,6 +6,8 @@
   "contrast.tip": "Text on glass %1 · Muted %2 · Glass gap %3",
   "metric.fgOnGlass": "Text %1",
   "metric.mutedOnGlass": "Muted %1",
+  "metric.onAccent": "Accent %1",
+  "metric.focusOnGlass": "Focus %1",
   "metric.minGlassGap": "Gap %1",
   "tab.surface": "Surface",
   "tab.color": "Color",

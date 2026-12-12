@@ -205,7 +205,7 @@ def plugin():
         for a, b in re.findall(r'strings\.t\([^()]*\?\s*"([\w.]+)"\s*:\s*"([\w.]+)"\)', src):
             used |= {a, b}
     used |= {f"control.{r[0]}" for r in surface + fine} | {f"grade.{g[0]}" for g in grades} | {f"tab.{t}" for t in tabs}
-    used |= {f"light.{k}" for k, _ in lights} | {f"metric.{k}" for k in ("fgOnGlass", "mutedOnGlass", "minGlassGap")}
+    used |= {f"light.{k}" for k, _ in lights}
     check('var key = "lensNote." + (value || "film")' in qml, "a lens's note is lensNote.<lens>, the theme's own film lensNote.film")
     used.add("lensNote.film")
     return strings, used
@@ -281,7 +281,8 @@ def door(strings, used):
         check({"oil-brushstrokes", "still"} <= {lens["value"] for lens in s["lenses"]}, "state lists the engine's lenses")
         check({m["name"] for m in s["materials"]} == {p.stem for p in (ROOT / "materials").glob("*.toml")}, "state lists every material")
         keys = {c["key"] for c in s["controls"]}
-        check(all(f"control.{k}" in strings for k in keys) and all(f"metric.{k}" in strings for k in ("fgOnGlass", "mutedOnGlass", "minGlassGap")),
+        used |= {f"metric.{k}" for k in s["floors"]}
+        check(all(f"control.{k}" in strings for k in keys) and all(f"metric.{k}" in strings for k in s["floors"]),
               "every slider and metric has its string")
         core, semantic = s["palette"]["core"], s["palette"]["semantic"]
         raw = materials.parse(original)

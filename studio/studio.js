@@ -501,7 +501,6 @@ function buildFilm() {
   if (feedTex) gl.deleteTexture(feedTex);
   feedTex = makeTexture(128, 128, gl.R8, gl.RED, gl.UNSIGNED_BYTE, chars, gl.NEAREST);
   syncStatus();
-  updateHealthBadge();
   wake();
 }
 
@@ -1133,13 +1132,12 @@ function syncIdentity() {
 }
 
 function syncStatus() {
-  const g = clamp(num(state.settings, "glass", 0.85), 0, 1);
-  const mode = g >= 1 ? "Opaque" : `${Math.round((1 - g) * 100)}% transparent · Blur ${clamp(num(state.settings, "frost", 3), 0, 8)}`;
+  updateHealthBadge();
   const broken = $("shaderLog").classList.contains("has-error");
   const status = $("shaderStatus");
   status.classList.toggle("error", broken);
-  status.querySelector("b").textContent = broken ? "Shader error" : sceneLabel(state.scene || "");
-  status.querySelector("em").textContent = mode;
+  const name = state.scene === "backdrop.frag" ? title(state.slug) : sceneLabel(state.scene || "");
+  status.querySelector("b").textContent = broken ? "Shader error" : name;
 }
 
 // ---- Material grid
@@ -1561,11 +1559,11 @@ function renderPaletteBadges() {
   $("paletteGroups").querySelectorAll(".swatch-row").forEach(row => {
     const key = row.dataset.key, value = setting(key, "");
     const sw = row.querySelector(".swatch");
+    const hex = row.querySelector(".hex");
+    if (document.activeElement !== hex) hex.value = value;
     if (!sw) return;
     sw.style.background = HEX.test(value) ? value : "transparent";
     sw.querySelector("input").value = HEX.test(value) ? value : "#000000";
-    const hex = row.querySelector(".hex");
-    if (document.activeElement !== hex) hex.value = value;
     const badge = row.querySelector(".wcag");
     const on = setting(row.dataset.on, "");
     if (HEX.test(value) && HEX.test(on) && key !== row.dataset.on) {
@@ -1636,7 +1634,7 @@ function updateHealthBadge() {
     text.textContent = `${list.length} check${list.length > 1 ? "s" : ""}`;
   } else {
     badge.className = "health ok";
-    text.textContent = `WCAG ${state.metrics ? state.metrics.mutedOnGlass.toFixed(1) : "–"}:1`;
+    text.textContent = `Text ${state.metrics ? state.metrics.fgOnGlass.toFixed(1) : "–"}:1`;
   }
 }
 function openChecks() {
