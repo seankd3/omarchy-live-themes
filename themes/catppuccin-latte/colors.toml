@@ -4,7 +4,8 @@ mode = "light"
 # peach, pink, lavender and sky, porcelain bevels and rounded cozy
 # controls. Latte's own base, mantle and crust are the glass; Latte text and
 # subtext ink stay above 4.5:1 on every pane, and Latte blue is reserved for
-# focus and the active selection.
+# focus and the active selection. The bright row is Latte's, deepened in
+# hue to 3:1 on base where it was lighter.
 accent = "#1e66f5"
 selection = "#ccd0da"
 muted = "#5c5f77"
@@ -36,11 +37,11 @@ magenta = "#8839ef"
 brown = "#6c2715"
 
 bright_red = "#e64553"
-bright_yellow = "#df8e1d"
-bright_green = "#40a02b"
+bright_yellow = "#c67a00"
+bright_green = "#3e9e29"
 bright_cyan = "#179299"
-bright_blue = "#7287fd"
-bright_magenta = "#ea76cb"
+bright_blue = "#6d82f7"
+bright_magenta = "#d361b6"
 
 # Milky latte glass: 62% of each pane stays, with the faint tooth of steamed
 # milk (grain), over the pastel fade behind. The backdrop lifts anything
