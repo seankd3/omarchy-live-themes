@@ -3,7 +3,8 @@ mode = "light"
 # Flexoki Light: archival ink on vellum. Flexoki paper (#FFFCF0) and its
 # 50 and 100 bases are the glass, black ink for text and base-700 for muted
 # text, the 600 hues for the terminal (green and cyan a step deeper, to
-# 4.5:1) and the 400 hues as its bright row. Flexoki blue is the cobalt ink
+# 4.5:1) and the 400 hues as its bright row (yellow and cyan a step deeper, to
+# 3:1). Flexoki blue is the cobalt ink
 # of focus; borders are editorial hairlines, never shadows.
 accent = "#205ea6"
 selection = "#dad8ce"
@@ -34,9 +35,9 @@ magenta = "#a02f6f"
 brown = "#683b15"
 
 bright_red = "#d14d41"
-bright_yellow = "#d0a215"
+bright_yellow = "#b68d00"
 bright_green = "#879a39"
-bright_cyan = "#3aa99f"
+bright_cyan = "#31a299"
 bright_blue = "#4385be"
 bright_magenta = "#ce5d97"
 

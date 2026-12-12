@@ -4,7 +4,8 @@ mode = "dark"
 # mist, the light the mist-silver of stock Solitude's border gradient. Stock palette,
 # with muted lifted until the glass can show the paper's light and still hold
 # it at 4.5:1, and the raised shade a step off the background so it is its
-# own pane of glass.
+# own pane of glass. Red, bright green and dark_foreground are lifted in
+# hue to 3:1 on the background.
 accent = "#798186"
 selection = "#343d41"
 muted = "#9aa0a4"
@@ -15,7 +16,7 @@ darker_background = "#080a0b"
 lighter_background = "#171b1e"
 
 foreground = "#cacccc"
-dark_foreground = "#4b4e55"
+dark_foreground = "#5e6168"
 light_foreground = "#cbc2be"
 bright_foreground = "#a5aeb4"
 
@@ -24,7 +25,7 @@ active_tab_background = "#798186"
 hyprland_active_border = "rgba(798186ee) rgba(caccccee) 45deg"
 hyprland_inactive_border = "rgb(1e1e1e)"
 
-red = "#565d60"
+red = "#5b6265"
 yellow = "#d9dbdc"
 orange = "#de6145"
 green = "#9fa5a9"
@@ -35,7 +36,7 @@ brown = "#5d6367"
 
 bright_red = "#de6145"
 bright_yellow = "#c9c2b4"
-bright_green = "#343d41"
+bright_green = "#596367"
 bright_cyan = "#707070"
 bright_blue = "#5d6367"
 bright_magenta = "#9a9a9a"

@@ -5,7 +5,7 @@ mode = "light"
 # deep enough to read on the white: the normal colours at least 5:1 on the
 # background, the bright ones and muted (terminal colour 8, secondary text)
 # 4.5:1.
-accent = "#3d9ad1"
+accent = "#3996cd"
 selection = "#cde4f3"
 muted = "#4a5766"
 

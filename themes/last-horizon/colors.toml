@@ -4,8 +4,8 @@ mode = "dark"
 # twilight rim of rose-ash and dusty bronze along each window's top, dust
 # and embers drifting up behind smoked glass.
 # Stock palette, with muted lifted to a rose-ash grey the glass can hold at
-# 4.5:1 while the pictures read through it, and the raised shade a step off
-# the background.
+# 4.5:1 while the pictures read through it, the raised shade a step off the
+# background, and dark_foreground lifted in hue to 3:1 on it.
 accent = "#b59790"
 selection = "#584e51"
 muted = "#a59895"
@@ -16,7 +16,7 @@ darker_background = "#060606"
 lighter_background = "#151314"
 
 foreground = "#fafcfb"
-dark_foreground = "#584e51"
+dark_foreground = "#655b5e"
 light_foreground = "#cfd3cd"
 bright_foreground = "#e2dddc"
 

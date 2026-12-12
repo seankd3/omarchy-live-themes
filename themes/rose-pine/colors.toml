@@ -2,9 +2,10 @@ mode = "light"
 
 # Rosé Pine Dawn: tranquil morning mist over warm parchment, with pine,
 # foam, iris and rose light drifting in soft organic shapes. Dawn's base,
-# surface and overlay are the glass, Dawn text and a deepened subtle are the ink, and
-# foam is the focus. The normal terminal row is Dawn deepened in hue to
-# 4.5:1 on base; the bright row is Dawn as published.
+# surface and overlay are the glass, Dawn text (deepened in hue to 7:1) and a deepened
+# subtle are the ink, and foam is the focus. The normal terminal row is
+# Dawn deepened in hue to 4.5:1 on base; the bright row is Dawn as
+# published, with gold and rose deepened in hue to 3:1.
 accent = "#56949f"
 selection = "#dfdad9"
 muted = "#5f5b78"
@@ -14,7 +15,7 @@ dark_background = "#f2e9e1"
 darker_background = "#e9dfd6"
 lighter_background = "#fffaf3"
 
-foreground = "#575279"
+foreground = "#534e75"
 dark_foreground = "#797593"
 light_foreground = "#6e6a86"
 bright_foreground = "#464261"
@@ -34,9 +35,9 @@ magenta = "#7b6890"
 brown = "#67402b"
 
 bright_red = "#b4637a"
-bright_yellow = "#ea9d34"
+bright_yellow = "#c67e00"
 bright_green = "#286983"
-bright_cyan = "#d7827e"
+bright_cyan = "#ca7773"
 bright_blue = "#56949f"
 bright_magenta = "#907aa9"
 
