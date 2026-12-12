@@ -18,7 +18,7 @@ so the material under it shows, and "_clear" lists keys to take out with it
 (a material picked lands whole). Each apply is a version of the theme, which
 undo and restore put back, after the panel has closed too. A preview is a
 control being dragged, shown on the desktop and written nowhere else; `live`
-takes a preview a line on stdin and answers each on stdout, so a drag runs
+takes a {slug, patch} per line on stdin and answers each on stdout, so a drag runs
 one process for all of its steps.
 
 It runs from a checkout's tools/, or installed in
@@ -118,11 +118,14 @@ def save_material(slug, body, refresh):
 
 def live():
     """The panel's previews over one pipe for as long as it is open: a JSON
-    patch a line on stdin, each answered with a line on stdout once Hyprland
+    theme and patch per line on stdin, each answered with a line on stdout once Hyprland
     has it, a refused one with its reason, so the panel keeps one in flight."""
     for line in sys.stdin:
         try:
-            themes.preview(json.loads(line))
+            request = json.loads(line)
+            if not isinstance(request, dict) or not request.get("slug"):
+                raise themes.Refused("a live preview needs its theme and patch")
+            themes.preview(request["slug"], request.get("patch"))
             answer = {"ok": True}
         except ValueError as e:
             answer = {"ok": False, "error": str(e)}
@@ -168,7 +171,7 @@ def command(argv):
     """The answer to the command line. A preview, the panel's argv exactly,
     is answered before argparse loads."""
     if argv[:2] == ["preview", "--json"] and len(argv) == 3:
-        themes.preview(parsed(argv[2]))
+        themes.preview(themes.active_slug(), parsed(argv[2]))
         return {"ok": True}
     import argparse
     ap = argparse.ArgumentParser(prog="studio-ctl", description="The Theme Studio panel's door to a theme.")
@@ -187,7 +190,7 @@ def command(argv):
     if args.command == "open-web":
         return open_web(slug)
     if args.command == "preview":
-        themes.preview(parsed(args.json))
+        themes.preview(slug, parsed(args.json))
         return {"ok": True}
     if args.command == "switch":
         themes.switch(args.slug)

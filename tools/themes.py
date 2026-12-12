@@ -140,7 +140,7 @@ HEX = re.compile(r"#[0-9a-fA-F]{6}")
 BORDER = re.compile(r"(?:rgba?\([0-9a-fA-F]{6,8}\)\s*)+(?:\d{1,3}deg)?")
 
 
-def checked(key, value):
+def checked(key, value, *, snap=True):
     """A value for key as colors.toml holds it; None takes the key out."""
     key = materials.ALIASES.get(key, key)
     field = FIELDS.get(key)
@@ -156,6 +156,9 @@ def checked(key, value):
             raise Refused(f"{key} must be a number") from None
         if not field["min"] <= n <= field["max"]:
             raise Refused(f"{key} must be between {field['min']} and {field['max']}")
+        # A material captures the existing number, even between slider stops.
+        if not snap:
+            return str(int(n)) if n.is_integer() else str(n)
         return f"{round(round(n / field['step']) * field['step'], 6):g}"
     text = str(value) if isinstance(value, (str, int)) else ""
     ok = {
@@ -556,11 +559,12 @@ def save_material(name, base, scope, settings, slug=""):
     for key, value in settings.items():
         if key not in MATERIAL_KEYS:
             raise Refused(f"'{key}' is not a material setting")
-        if (v := checked(key, value)) is not None:
+        if (v := checked(key, value, snap=False)) is not None:
             own[key] = v
     head = f"# {name.replace('-', ' ').capitalize()}: made in Theme Studio" + (f", started from {base}" if base else "") + ".\n"
     if scope == "theme":
-        edit(slug, texts={"material.toml": head + (f'base = "{base}"\n' if base else "") + "".join(f'{k} = "{v}"\n' for k, v in own.items())},
+        edit(slug, {"material": None, "_clear": list(own)},
+             texts={"material.toml": head + (f'base = "{base}"\n' if base else "") + "".join(f'{k} = "{v}"\n' for k, v in own.items())},
              label=f"material.toml on {base or 'nothing'}")
         return locate(slug)[0] / "material.toml"
     folder = materials.user_materials()
@@ -611,6 +615,16 @@ def rebuild(folder):
     return written
 
 
+@contextmanager
+def staged_theme(slug):
+    """Use omarchy-theme-set's own lock. A switch cannot replace the
+    staged directory between checking its name and writing its files."""
+    lock = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "omarchy-theme-set.lock"
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield bool(slug) and slug == active_slug()
+
+
 def publish(slug, folder, surface, refresh):
     """The theme's files built after a change, and, when it is applied, the
     desktop shown it: a surface change restaged and Hyprland's config
@@ -618,7 +632,11 @@ def publish(slug, folder, surface, refresh):
     its palette."""
     if surface:
         names = ["colors.toml", *build(folder)]
-        if refresh and slug == active_slug():
+        if not refresh:
+            return
+        with staged_theme(slug) as active:
+            if not active:
+                return
             for name in names:
                 if (STAGED / name).is_file():
                     materials.write_atomic(STAGED / name, (folder / name).read_text())
@@ -692,7 +710,7 @@ def show(changes):
         tell_engine()
 
 
-def preview(patch):
+def preview(slug, patch):
     """A control being dragged, shown: its settings in the applied theme as
     Omarchy staged it, and Hyprland told. The theme's own folder is written
     when the control is let go (edit)."""
@@ -705,7 +723,9 @@ def preview(patch):
             raise Refused(f"{key!r} is not a setting a preview shows")
         shown[key] = checked(key, value)
     colors = STAGED / "colors.toml"
-    if colors.is_file():
+    with staged_theme(slug) as active:
+        if not active or not colors.is_file():
+            return
         text = colors.read_text()
         materials.write_atomic(colors, materials.serialize(text, materials.parse(text) | shown))
         show(shown)

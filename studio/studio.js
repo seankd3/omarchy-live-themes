@@ -1803,7 +1803,8 @@ async function saveMaterial(e) {
     const res = await api("/api/materials/save", { name, base, scope, slug: state.slug, settings: Object.fromEntries(tuned.map(k => [k, state.raw[k]])) });
     state.materials = res.materials;
     $("materialDialog").close();
-    await commit({ material: scope === "user" ? name : null, _clear: tuned });
+    if (scope === "user") await commit({ material: name, _clear: tuned });
+    else await take(await api(`/api/theme/${encodeURIComponent(state.slug)}`));
     renderMaterials();
     toast(scope === "user" ? `Saved ${name} to your library, and ${title(state.slug)} is on it` : `Saved ${title(state.slug)}'s own material.toml`);
   } catch (err) {

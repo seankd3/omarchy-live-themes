@@ -197,6 +197,7 @@ def plugin():
           and "p[e.key] = root.graded[e.key] || e.value" in qml,
           "a mood previews the inks while dragged, applies every changed colour in one apply when let go, and Reset shows while it is off zero")
 
+    check('root.run(["state"], true)' in qml, "opening the panel resets grading to the palette read from disk")
     strings = json.loads((PLUGIN / "i18n/en.json").read_text())
     check(all(isinstance(v, str) for v in strings.values()), "en.json is flat")
     used = set()
@@ -489,7 +490,7 @@ def pipe(env, hypr, staged, held, colors):
 
     def say(line):
         start = time.perf_counter()
-        live.stdin.write(line + "\n")
+        live.stdin.write('{"slug":"gruvbox","patch":' + line + '}\n')
         live.stdin.flush()
         return json.loads(live.stdout.readline()), time.perf_counter() - start
 
@@ -508,6 +509,14 @@ def pipe(env, hypr, staged, held, colors):
     for line, why in (("not json", "a line that is no JSON"), ('{"red": "#ff0000"}', "a setting no preview shows"), ('{"glass": 5}', "a slider out of its span")):
         answer, _ = say(line)
         check(answer["ok"] is False and answer["error"] and hypr.take() == [], f"the live pipe answers {why} with its reason and goes on")
+    active = staged.parent / "theme.name"
+    active.write_text("plain-night\n")
+    before_switch = (staged / "colors.toml").read_bytes()
+    say('{"glass": 0.77}')
+    check((staged / "colors.toml").read_bytes() == before_switch and not hypr.take(),
+          "a drag in the old panel leaves the newly active theme alone")
+    active.write_text("gruvbox\n")
+    hypr.take()
     times = []
     for i in range(60):
         answer, took = say(json.dumps({"glass": round(0.3 + i / 100, 2)}))

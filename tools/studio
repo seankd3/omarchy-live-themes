@@ -406,8 +406,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_error(HTTPStatus.NOT_FOUND)
             slug, action = m.groups()
             if action == "show":
-                if slug == themes.active_slug():
-                    themes.preview(body.get("patch"))
+                themes.preview(slug, body.get("patch"))
                 return self._send_json({"ok": True})
             if action == "upload-wallpaper":
                 return self._send_json(save_wallpaper(slug, body))

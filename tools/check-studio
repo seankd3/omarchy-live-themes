@@ -193,11 +193,16 @@ def writes(studio, home):
     target.mkdir(parents=True)
     (target / "colors.toml").write_text('background = "#f2f2f2"\nforeground = "#202020"\nmuted = "#5c5c5c"\naccent = "#2a6fdb"\n')
     shutil.copy(ROOT / "lenses/still.frag", target / "backdrop.frag")
+    with (target / "colors.toml").open("a") as f:
+        f.write('material = "smoked"\ngloss = "0.6"\nreach = "138"\n')
     found = (target / "colors.toml").read_text()
-    status, _ = s.json("POST", "/api/materials/save", {"name": "local", "base": "metal", "scope": "theme", "slug": slug, "settings": {"gloss": "0.6"}})
+    status, _ = s.json("POST", "/api/materials/save", {"name": "local", "base": "metal", "scope": "theme", "slug": slug, "settings": {"gloss": "0.6", "reach": "138"}})
     check(status == 200 and (target / "material.toml").is_file(), "a theme material is written to the theme's material.toml")
     _, t = s.json("GET", f"/api/theme/{slug}")
-    check(t.get("hasThemeMaterial") and t.get("themeMaterial") == {"base": "metal", "gloss": "0.6"}, "the theme reads it back, on metal")
+    check(not {"gloss", "reach", "material"} & t["raw"].keys() and t["undo"] == 0 and len(t["versions"]) == 2,
+          "saving a theme material moves the overrides and clears their old keys in one version")
+    check(t["themeMaterial"].get("reach") == "138", "a material keeps shader reach between slider steps")
+    check(t.get("hasThemeMaterial") and t.get("themeMaterial") == {"base": "metal", "gloss": "0.6", "reach": "138"}, "the theme reads it back, on metal")
     check(t.get("resolved") == materials.settings(target)[0] and t["resolved"].get("gloss") == "0.6" and t.get("inheritedSources", {}).get("gloss") == "theme",
           "its settings are metal under material.toml under colors.toml")
     png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()

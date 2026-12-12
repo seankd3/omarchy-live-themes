@@ -133,7 +133,7 @@ Item {
         }
       } catch (e) { }
     }
-    root.run(["state"])
+    root.run(["state"], true)
     Qt.callLater(function() { focusScope.forceActiveFocus() })
   }
 
@@ -174,7 +174,10 @@ Item {
   // Settings shown on the desktop at once: down the live pipe now, or, with
   // a line in flight, merged into the next.
   function send(patch) {
-    root.pendingPreview = Object.assign({}, root.pendingPreview || {}, patch)
+    if (!root.studio) return
+    var slug = root.studio.slug
+    var pending = root.pendingPreview?.slug === slug ? root.pendingPreview.patch : {}
+    root.pendingPreview = { slug: slug, patch: Object.assign({}, pending, patch) }
     root.flush()
   }
 
@@ -187,9 +190,9 @@ Item {
 
   function unpend(keys) {
     if (!root.pendingPreview) return
-    var next = Object.assign({}, root.pendingPreview)
+    var next = Object.assign({}, root.pendingPreview.patch)
     keys.forEach(function(key) { delete next[key] })
-    root.pendingPreview = Object.keys(next).length > 0 ? next : null
+    root.pendingPreview = Object.keys(next).length ? { slug: root.pendingPreview.slug, patch: next } : null
   }
 
   // The live pipe's answer to the line in flight.
