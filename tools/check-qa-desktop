@@ -28,7 +28,6 @@ from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from types import SimpleNamespace
 
-import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +42,7 @@ def hold(ok, what):
 
 
 # Loaded with arguments that would end at once (2) were it to run.
-sys.argv = ["qa-desktop", "--reuse", "--out", tempfile.mkdtemp(), "no-such-film"]
+sys.argv = ["qa-desktop", "--reuse", "--out", "/dev/null", "no-such-film"]
 try:
     spec = spec_from_loader("qa_desktop", SourceFileLoader("qa_desktop", str(ROOT / "tools/qa-desktop")))
     Q = module_from_spec(spec)
@@ -53,7 +52,12 @@ except SystemExit:
     sys.exit("FAIL loading the tool ran it")
 
 
-def capture(out, theme):
+def capture(theme):
+    with tempfile.TemporaryDirectory() as name:
+        return score(Path(name), theme)
+
+
+def score(out, theme):
     caps = out / "caps" / SLUG
     caps.mkdir(parents=True)
     black = Image.new("RGB", (400, 300))
@@ -70,18 +74,24 @@ def capture(out, theme):
 
 colors = (ROOT / "themes" / SLUG / "colors.toml").read_text()
 shell = lambda text, glass: f'[bar]\ntext = "{text}"\nbackground = "{glass}"\n[menu]\ntext = "{text}"\nbackground = "{glass}"\n'
-clear = capture(Path(tempfile.mkdtemp()), {"colors.toml": colors, "shell.toml": shell("#ffffff", "#000000")})
-murky = capture(Path(tempfile.mkdtemp()), {"colors.toml": colors, "shell.toml": shell("#777777", "#707070")})
+clear = capture({"colors.toml": colors, "shell.toml": shell("#ffffff", "#000000")})
+murky = capture({"colors.toml": colors, "shell.toml": shell("#777777", "#707070")})
 hold(clear["5 legible"]["ok"] and not murky["5 legible"]["ok"], "legibility reads the session's shell.toml: "
      f"{clear['5 legible']['detail']} | {murky['5 legible']['detail']}")
 
-old = capture(Path(tempfile.mkdtemp()), None)
+old = capture(None)
 hold(old["1 config"]["ok"] and not old["5 legible"]["ok"] and "capture again" in old["5 legible"]["detail"],
      f"an old capture scores and asks for a new one: {old['5 legible']['detail']}")
 
-empty = Path(tempfile.mkdtemp())
-run = subprocess.run([str(ROOT / "tools/qa-desktop"), "--reuse", "--out", str(empty), SLUG], capture_output=True, text=True)
-results = json.loads((empty / "results.json").read_text()) if (empty / "results.json").exists() else []
+for incomplete in ({}, {"theme.name": "nord", "colors.toml": colors}):
+    checks = capture(incomplete)
+    hold(all(not checks[k]["ok"] for k in checks if k != "6 shader"),
+         f"no desktop verdict passes for an invalid capture: {checks['1 config']['detail']}")
+
+with tempfile.TemporaryDirectory() as name:
+    empty = Path(name)
+    run = subprocess.run([str(ROOT / "tools/qa-desktop"), "--reuse", "--out", str(empty), SLUG], capture_output=True, text=True)
+    results = json.loads((empty / "results.json").read_text()) if (empty / "results.json").exists() else []
 hold(run.returncode == 1 and "Traceback" not in run.stderr and results
      and all("no capture" in results[0]["checks"][n]["detail"] for n in ("1 config", "2 layout", "3 tiles", "4 halo", "5 legible")),
      f"a film never captured fails in the table (exit {run.returncode}{', ' + run.stderr.strip().splitlines()[-1] if run.stderr.strip() else ''})")
@@ -99,7 +109,7 @@ def ask(outside, fits):
         returncode=outside if cmd == [Q.DOOR, "--within"] else fits))
     Q.os = SimpleNamespace(execv=lambda *a: (_ for _ in ()).throw(Execed()))
     try:
-        status = Q.main(["--all", "--out", tempfile.mkdtemp()])
+        status = Q.main(["--all"])
     except Execed:
         status = "exec"
     return status, len(looked)

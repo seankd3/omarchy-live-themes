@@ -39,8 +39,8 @@ switches. For each film:
               captures with its verdicts; DIR/results.json; a table on stdout.
 
 Each capture keeps the colors.toml and shell.toml its session drew from
-(facts.json's theme), and every verdict reads them there, never this
-checkout's. Exits 1 on any failure. --reuse analyses DIR's captures again
+(facts.json's theme), and uses them for layout and legibility.
+Shader compilation still checks the checkout. Exits 1 on any failure. --reuse analyses DIR's captures again
 without a desktop or the GPU, on any checkout. A run that draws asks
 tools/yield before anything else, as every GPU tool does: while someone is
 at the screen it waits in yield's queue (exit 75), and DIR fills when it
@@ -86,6 +86,12 @@ def palette(text):
 
 # Inside the hidden desktop: system python3, standard library only (the
 # sandbox's home is a new user's, with no uv cache and no network).
+
+def capture_theme():
+    current = Path.home() / ".local/state/omarchy/current"
+    files = [current / "theme.name", current / "theme/colors.toml", current / "theme/shell.toml"]
+    return {p.name: p.read_text() for p in files if p.is_file()}
+
 
 def inside(out, slugs):
     def hypr(*args):
@@ -167,8 +173,7 @@ def inside(out, slugs):
         facts["options"] = {n: option(n) for n in ("general:gaps_out", "general:gaps_in", "decoration:rounding", "general:border_size")}
         facts["monitors"] = [{k2: m[k2] for k2 in ("x", "y", "width", "height", "scale", "reserved")} for m in hj("monitors")]
         facts["layers"] = hj("layers")
-        theme = Path.home() / ".local/state/omarchy/current/theme"
-        facts["theme"] = {n: (theme / n).read_text() for n in ("colors.toml", "shell.toml") if (theme / n).exists()}
+        facts["theme"] = capture_theme()
         ws = hj("activeworkspace")["id"]
         lua(f"o.workspace_mode({{ workspace = '{ws}', mode = 'dwindle' }})")
         grab(caps / "empty-before.png")
@@ -272,15 +277,23 @@ def check(slug, out, gpu):
     put("6 shader", cf.returncode == 0 and (g is None or g["2880x1800"] <= GPU_BUDGET_MS), shader_detail)
 
     facts_path = caps / "facts.json"
-    if not facts_path.exists():
+    F = json.loads(facts_path.read_text()) if facts_path.exists() else {}
+    # Older captures kept neither file. Their shell cannot be reconstructed.
+    theme = F.get("theme")
+    if theme is None and F:
+        theme = {"colors.toml": (ROOT / "themes" / slug / "colors.toml").read_text()}
+    if not F:
+        problem = "no capture (the desktop did not reach this film)"
+    elif F.get("theme_set") or theme.get("theme.name", slug).strip() != slug:
+        problem = f"the desktop did not apply {slug}"
+    elif "colors.toml" not in theme:
+        problem = "no colors.toml in the capture, capture again"
+    else:
+        problem = ""
+    if problem:
         for n in ("1 config", "2 layout", "3 tiles", "4 halo", "5 legible"):
-            put(n, False, "no capture (the desktop did not reach this film)")
+            put(n, False, problem)
         return res
-    F = json.loads(facts_path.read_text())
-    # A capture from before facts.json kept the session's theme: the sandbox
-    # installed this checkout's colors.toml as it is, and the shell.toml it
-    # generated went with the sandbox.
-    theme = F["theme"] if "theme" in F else {"colors.toml": (ROOT / "themes" / slug / "colors.toml").read_text()}
     pal = palette(theme["colors.toml"])
     res["applied"] = F["applied"]
     put("1 config", F["plugin"] and not F["configerrors"],
@@ -472,7 +485,7 @@ def sheet(results, out):
     from PIL import Image, ImageDraw, ImageFont
     import numpy as np
     font = lambda size, bold=False: ImageFont.truetype(
-        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/liberation/LiberationSans-Regular.ttf", size)
+        "LiberationSans-Bold.ttf" if bold else "LiberationSans-Regular.ttf", size)
     shots = ["empty-before", "tiled", "floating", "menu", "empty-after"]
     tw, th = 576, 360
     label_w, pad, head = 300, 12, 70
@@ -533,7 +546,7 @@ def main(args):
             return fits
     named = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] not in valued)]
     library = "--all" in args or not named
-    asked = sorted(p.name for p in (ROOT / "themes").iterdir()) if library else named
+    asked = sorted(p.name for p in (ROOT / "themes").iterdir() if p.is_dir()) if library else named
     slugs = [slug for slug in asked if film(ROOT / "themes" / slug)]
     if not library and slugs != asked:
         print(f"qa-desktop: {next(s for s in asked if s not in slugs)} is not a film theme", file=sys.stderr)
