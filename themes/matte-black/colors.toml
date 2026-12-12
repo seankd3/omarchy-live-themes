@@ -4,7 +4,8 @@ mode = "dark"
 # glass, with one warm industrial safety-amber reserved for what is in hand.
 # Stock Matte Black's palette, with muted lifted a step past the stock
 # light_foreground grey, in its cool hue, so secondary text reads 4.5:1 on
-# every shade of the glass with the pictures clear behind it.
+# every shade of the glass with the pictures clear behind it. The reds,
+# brown and dark_foreground are lifted in hue to 3:1 on the background.
 accent = "#e68e0d"
 selection = "#2a2a2a"
 muted = "#9a9a9d"
@@ -15,7 +16,7 @@ darker_background = "#090909"
 lighter_background = "#1e1e1e"
 
 foreground = "#bebebe"
-dark_foreground = "#555555"
+dark_foreground = "#616161"
 light_foreground = "#8a8a8d"
 bright_foreground = "#bebebe"
 
@@ -25,20 +26,20 @@ hyprland_active_border = "rgba(e68e0dee)"
 hyprland_inactive_border = "rgba(2c2c2caa)"
 
 red = "#D35F5F"
-yellow = "#b91c1c"
+yellow = "#bc201f"
 orange = "#c63d3d"
 green = "#FFC107"
 cyan = "#bebebe"
 blue = "#e68e0d"
 magenta = "#D35F5F"
-brown = "#631e1e"
+brown = "#954b47"
 
-bright_red = "#B91C1C"
-bright_yellow = "#b90a0a"
+bright_red = "#bc201f"
+bright_yellow = "#c01813"
 bright_green = "#FFC107"
 bright_cyan = "#eaeaea"
 bright_blue = "#f59e0b"
-bright_magenta = "#B91C1C"
+bright_magenta = "#bc201f"
 
 # Anodized matte: 90% of each pane stays, with a fine tooth (grain) like bead-
 # blasted metal, so the pictures behind are a dim warmth, never detail.

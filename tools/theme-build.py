@@ -57,6 +57,13 @@ BTOP_FLOORS = {
     **dict.fromkeys(BTOP_GRAPHS, 3.0),
 }
 SYNTAX_HUES = ("red", "orange", "yellow", "green", "cyan", "blue", "magenta")
+# The contrast each colors.toml key keeps on the plain background, where a
+# terminal draws it: the theme skill's floors with Omarchy's own checker's.
+PALETTE_FLOORS = {
+    "foreground": 7.0,
+    **dict.fromkeys(("accent", "dark_foreground", *SYNTAX_HUES, "brown",
+                     *(f"bright_{h}" for h in SYNTAX_HUES if h != "orange")), 3.0),
+}
 STOCK_THEMES = Path(os.environ.get("OMARCHY_PACKAGED_THEMES_PATH") or "/usr/share/omarchy/themes")
 # Every app theme the builder emits, rendered from templates/<name>.tpl. A row
 # marked stock-wins is left out when the stock Omarchy theme of the same name
@@ -805,6 +812,13 @@ def verify_theme(theme_dir):
     glasses = tuple(contract["glass"][k] for k in ("base", "raised", "sunken", "deep"))
     surfaces = tuple(contract["surface"][k] for k in ("base", "hover", "selected", "muted", "overlay"))
     planes = (*glasses, *surfaces)
+
+    raw, _ = materials.settings(theme_dir)
+    bg = contract["glass"]["base"]
+    for key, floor in PALETTE_FLOORS.items():
+        ink = normalize_hex(raw.get(key), None)
+        if ink and contrast(ink, bg) < floor:
+            problems.append(f"{theme_dir.name}/colors.toml: {key} ({ink}) on background {bg} = {contrast(ink, bg):.4f} < {floor}")
 
     # Guarantee 1: Glass gap >= 10/255
     for k, v in contract["surface"].items():

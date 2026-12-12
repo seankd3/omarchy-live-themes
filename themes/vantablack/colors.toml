@@ -3,7 +3,8 @@ mode = "dark"
 # Vantablack: Omarchy's own stark monochrome wallpapers, lit only where
 # windows cast razor-clean silver-graphite caustics and a silver light
 # circles the window in hand. Stock Vantablack's greys, muted
-# lifted a step so secondary text reads 4.5:1 on the lighter shade too.
+# lifted a step so secondary text reads 4.5:1 on the lighter shade too, and dark_foreground to 3:1 on the
+# background.
 accent = "#8d8d8d"
 selection = "#1a1a1a"
 muted = "#8a8a8a"
@@ -14,7 +15,7 @@ darker_background = "#070707"
 lighter_background = "#1a1a1a"
 
 foreground = "#ffffff"
-dark_foreground = "#505050"
+dark_foreground = "#5a5a5a"
 light_foreground = "#ececec"
 bright_foreground = "#ffffff"
 
