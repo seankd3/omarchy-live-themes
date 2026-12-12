@@ -1,129 +1,56 @@
 #!/usr/bin/env python3
 """The Theme Studio panel's door to a theme (shell-plugin/cinema.studio):
-the web studio's own rules (tools/studio) behind a command line, each answer
-the theme's state as JSON on stdout, each refusal a line on stderr and exit 1.
+tools/themes.py behind a command line, each answer the theme's state as JSON
+on stdout, each refusal a line on stderr and exit 1.
 
     studio-ctl state [--theme <slug>]
     studio-ctl apply --json '<patch>' [--theme <slug>] [--no-refresh]
     studio-ctl preview --json '<patch>'
     studio-ctl live
     studio-ctl switch <slug>
-    studio-ctl save-material --json '{"name": ..., "values": {...}}' [--theme <slug>] [--no-refresh]
-    studio-ctl revert --json '{"snapshot": "..."}' [--theme <slug>] [--no-refresh]
-    studio-ctl open-web
+    studio-ctl save-material --json '{"name": ...}' [--theme <slug>] [--no-refresh]
+    studio-ctl undo [--theme <slug>] [--no-refresh]
+    studio-ctl restore --json '{"version": <n>}' [--theme <slug>] [--no-refresh]
+    studio-ctl open-web [--theme <slug>]
 
 A patch is colors.toml settings: a value sets a key, "" or null takes it out
 so the material under it shows, and "_clear" lists keys to take out with it
-(a material picked lands whole). A patch of the surface alone (the sliders
-and the light) restages the applied theme's own files and reloads Hyprland's
-config, which film.lua reads them with; any other runs omarchy-theme-refresh,
-so every app takes its palette. A preview is a control being dragged: its
-settings go into the applied theme as Omarchy staged it, and Hyprland shows
-them at once, without loading tools/studio; `live` takes a preview a line
-on stdin and answers each on stdout, so a drag runs one process for all of
-its steps. A theme is read where Omarchy stages it
-from: the user's folder (a link into a checkout is followed and edited
-there), else this checkout's, else Omarchy's own, which is never written: its
-colors.toml is copied into the user's folder first, which Omarchy lays over
-its own.
+(a material picked lands whole). Each apply is a version of the theme, which
+undo and restore put back, after the panel has closed too. A preview is a
+control being dragged, shown on the desktop and written nowhere else; `live`
+takes a {slug, patch} per line on stdin and answers each on stdout, so a drag runs
+one process for all of its steps.
 
 It runs from a checkout's tools/, or installed in
 ~/.local/share/omarchy-cinema/tools/ beside studio-root, which names the
-checkout whose templates, lenses and studio it builds with.
+checkout whose themes, templates, lenses and studio it builds with.
 """
 
-import importlib.machinery
-import importlib.util
 import json
-import os
-import re
-import socket
 import sys
-import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent if (HERE / "studio").is_file() else Path((HERE.parent / "studio-root").read_text().strip())
+ROOT = HERE.parent if (HERE / "themes.py").is_file() else Path((HERE.parent / "studio-root").read_text().strip())
 sys.path.insert(0, str(ROOT / "tools"))
-import materials  # noqa: E402
+import themes  # noqa: E402
 
-
-def lazy(name, path=None):
-    """A module loaded on first use, so a preview, called for each step of a
-    drag, never waits for what only the other commands need."""
-    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(path))) if path else importlib.util.find_spec(name)
-    spec.loader = importlib.util.LazyLoader(spec.loader)
-    module = sys.modules[name] = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-argparse, shutil, subprocess = lazy("argparse"), lazy("shutil"), lazy("subprocess")
-studio = lazy("studio", ROOT / "tools/studio")
-
-USER_THEMES = Path.home() / ".config/omarchy/themes"
-STATE = Path.home() / ".local/state/omarchy"
-STAGED = STATE / "current/theme"
-SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
-HEX = re.compile(r"#[0-9a-fA-F]{6}")
 WEB = ("127.0.0.1", 4173)
-SNAPSHOT_MAX = 256 * 1024
-RELOAD_EVERY = 0.12
-
-
-def number(lo, hi, step, default=0):
-    return {"min": lo, "max": hi, "step": step, "default": default}
-
-
-# The surface the panel sculpts, one slider each, in order: each the span
-# the engine clamps it to (plugin/main.cpp's MATERIAL_KEYS, glassOf, film.lua's
-# frost, theme-build.py's radius) and what it is with no setting.
-CONTROLS = {
-    "glass": number(0.2, 1, 0.01, 0.85),
-    "frost": number(0, 8, 1, 3),
-    "refract": number(0, 1, 0.01),
-    "specular": number(0, 1, 0.01),
-    "rim": number(-1, 1, 0.01),
-    "tooth": number(0, 1, 0.01),
-    "radius": number(0, 24, 1),
-}
-# The surface: what the sliders and the light set, which no app's palette
-# reads, and the plugin's own settings, which it reads again at once.
-SURFACE = CONTROLS | {"light_angle": number(0, 359, 1, 135)}
+CONTROLS = ("glass", "frost", "refract", "specular", "rim", "tooth", "radius")
 # The palette the panel edits, in the order it shows them: the theme's own
 # inks, then the colours every app's syntax and terminal take. Every theme
-# has the first three; the rest, left out, are what theme-build.py makes
-# of the theme without them.
+# has the first three; the rest, left out, are what theme-build.py makes of
+# the theme without them.
 REQUIRED_COLORS = ("background", "foreground", "accent")
 CORE_COLORS = (*REQUIRED_COLORS, "muted", "selection", "active_border_color")
 SEMANTIC_COLORS = ("red", "orange", "yellow", "green", "cyan", "blue", "magenta", "brown")
 # Where theme-build.py's flat tokens hold a colour colors.toml leaves out.
 EFFECTIVE = {"background": "glass_base", "muted": "palette_muted", "selection": "selection", "active_border_color": "palette_accent"} | {
     k: f"palette_{k}" for k in ("foreground", "accent", *SEMANTIC_COLORS)}
-# What the engine (backdrop.so) reads from the staged colors.toml, which
-# `cinema live` has it read again; and what a drag may preview, the inks among
-# it shown on the desktop's glass as the picker moves.
-ENGINE = {"glass", "frost", "refract", "specular", "rim", "tooth", "light_angle", "background", "accent", "muted"}
-PREVIEW = SURFACE.keys() | {"background", "accent", "muted"}
-# What a patch may set, and what each value must be.
-FIELDS = SURFACE | {k: HEX for k in CORE_COLORS + SEMANTIC_COLORS} | {
-    "lens": materials.NAME, "material": materials.NAME,
-    "mode": re.compile("dark|light"),
-}
-# Each contrast the panel shows, and the floor theme-build.py holds it to.
-FLOORS = {"fgOnGlass": 4.5, "mutedOnGlass": 4.5, "onAccent": 4.5, "focusOnGlass": 3, "minGlassGap": 10}
 
 
 def fail(message):
     raise SystemExit(f"studio-ctl: {message}")
-
-
-def label(slug):
-    return slug.replace("-", " ").title()
-
-
-def active_slug():
-    return studio.active_theme_slug()
 
 
 def amount(settings, key):
@@ -132,42 +59,7 @@ def amount(settings, key):
     try:
         return float(settings[key])
     except (KeyError, ValueError):
-        return FIELDS[key]["default"]
-
-
-def locate(slug):
-    """(folder, stock): where a theme's colors.toml is, and whether that is
-    Omarchy's own folder, read only."""
-    if not SLUG.fullmatch(slug or ""):
-        fail(f"no theme {slug!r}")
-    stock = studio.STOCK_THEMES / slug
-    for folder in ((USER_THEMES / slug).resolve(), ROOT / "themes" / slug, stock):
-        if (folder / "colors.toml").is_file():
-            return folder, folder == stock
-    fail(f"no theme {slug!r}")
-
-
-def editable(slug):
-    """The theme's folder to write, Omarchy's colors.toml copied into the
-    user's first when only Omarchy has it."""
-    folder, stock = locate(slug)
-    if stock:
-        mine = USER_THEMES / slug
-        mine.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(folder / "colors.toml", mine / "colors.toml")
-        folder = mine
-    return folder
-
-
-def themes():
-    active = active_slug()
-    slugs = {d.name for base in (USER_THEMES, studio.STOCK_THEMES) if base.is_dir() for d in base.iterdir() if d.is_dir() and SLUG.fullmatch(d.name)}
-    return [{"value": s, "label": label(s), "active": s == active} for s in sorted(slugs, key=label)]
-
-
-def lenses(folder):
-    own = [{"value": "", "label": "Theme Film"}] if (folder / "backdrop.frag").is_file() else []
-    return own + [{"value": lens["name"], "label": lens["title"]} for lens in studio.lenses()]
+        return themes.FIELDS[key]["default"]
 
 
 def swatches(keys, raw, resolved, flat):
@@ -175,245 +67,88 @@ def swatches(keys, raw, resolved, flat):
     theme-build.py makes of the theme without it."""
     def shown(k):
         value = str(resolved.get(k, ""))
-        return value.lower() if HEX.fullmatch(value) else flat[EFFECTIVE[k]]
-    return [{"key": k, "value": shown(k), "set": k in raw, "optional": k not in REQUIRED_COLORS, "preview": k in PREVIEW} for k in keys]
+        return value.lower() if themes.HEX.fullmatch(value) else flat[EFFECTIVE[k]]
+    return [{"key": k, "value": shown(k), "set": k in raw, "optional": k not in REQUIRED_COLORS, "preview": k in themes.PREVIEW} for k in keys]
 
 
 def state(slug=None):
-    slug = slug or active_slug()
-    folder, stock = locate(slug)
-    text = (folder / "colors.toml").read_text()
-    raw = materials.parse(text)
-    own = materials.read(folder / "material.toml")
-    preview = studio.compute_preview(slug, raw, own)
-    resolved = preview["resolved_colors"]
-    name = preview["material"]
-    lens = studio.active_lens(folder, resolved)
+    slug = slug or themes.active_slug()
+    folder, stock = themes.locate(slug)
+    raw = themes.materials.read(folder / "colors.toml")
+    seen = themes.look(slug, raw, themes.materials.read(folder / "material.toml"))
+    resolved, name = seen["resolved"], seen["material"]
+    world = themes.world(folder, resolved)
     return {
         "slug": slug,
-        "displayName": label(slug),
+        "displayName": themes.label(slug),
         "stockOnly": stock,
         "mode": "light" if resolved.get("mode") == "light" else "dark",
         "material": name,
-        "activeLens": "" if lens == "backdrop.frag" else lens,
+        "activeLens": "" if world == "backdrop.frag" else world,
         "hasCustomFilm": (folder / "backdrop.frag").is_file(),
         "raw": raw,
         "resolved": resolved,
-        "sources": {k: "theme" if src in ("colors", "theme") else name for k, src in preview["sources"].items()}
+        "sources": {k: "theme" if src in ("colors", "theme") else name for k, src in seen["sources"].items()}
         | {k: "default" for k in CONTROLS if k not in resolved},
-        "snapshot": text,
-        "metrics": preview["metrics"],
-        "floors": FLOORS,
-        "controls": [{"key": k, **span, "value": amount(resolved, k), "set": k in raw} for k, span in CONTROLS.items()],
+        "metrics": seen["metrics"],
+        "floors": seen["floors"],
+        "controls": [{"key": k, **{p: themes.FIELDS[k][p] for p in ("min", "max", "step", "default")}, "value": amount(resolved, k), "set": k in raw} for k in CONTROLS],
         "lightAngle": amount(resolved, "light_angle"),
-        "palette": {"core": swatches(CORE_COLORS, raw, resolved, preview["flat"]),
-                    "semantic": swatches(SEMANTIC_COLORS, raw, resolved, preview["flat"])},
-        "materials": [{"name": m["name"], "label": label(m["name"]), "source": m["source"], "values": m["settings"]} for m in studio.material_catalog()],
-        "lenses": lenses(folder),
-        "themes": themes(),
+        "palette": {"core": swatches(CORE_COLORS, raw, resolved, seen["flat"]),
+                    "semantic": swatches(SEMANTIC_COLORS, raw, resolved, seen["flat"])},
+        "materials": [{"name": m["name"], "label": m["label"], "source": m["source"], "values": m["settings"]} for m in themes.material_catalog()],
+        "lenses": ([{"value": "", "label": "Theme Film"}] if (folder / "backdrop.frag").is_file() else [])
+        + [{"value": lens["name"], "label": lens["title"]} for lens in themes.lenses()],
+        "themes": [{"value": t["slug"], "label": t["label"], "description": t["description"], "active": t["active"]} for t in themes.catalog()],
+        "undo": themes.versions(slug)["undo"],
     }
 
 
-def checked(key, value):
-    """A patch's value for key as colors.toml holds it; None takes it out."""
-    rule = FIELDS.get(key)
-    if rule is None:
-        fail(f"{key!r} is not a setting the panel sets")
-    if value is None or value == "":
-        return None
-    if isinstance(rule, dict):
-        try:
-            n = float(value)
-        except (TypeError, ValueError):
-            fail(f"{key} must be a number")
-        if not rule["min"] <= n <= rule["max"]:
-            fail(f"{key} must be between {rule['min']} and {rule['max']}")
-        return f"{round(round(n / rule['step']) * rule['step'], 6):g}"
-    if not isinstance(value, str) or not rule.fullmatch(value):
-        fail(f"{key} cannot be {value!r}")
-    return value.lower() if rule is HEX else value
-
-
-def hypr(request):
-    """Hyprland's answer on its socket, "" with no Hyprland to ask."""
-    path = Path(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent")) / "hypr" / os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "") / ".socket.sock"
-    try:
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(2)
-            s.connect(str(path))
-            s.sendall(request.encode())
-            return b"".join(iter(lambda: s.recv(65536), b"")).decode(errors="replace")
-    except OSError:
-        return ""
-
-
-# Whether the plugin in Hyprland reads the theme on `cinema live`, asked once
-# a process; and when an older one last had Hyprland's config reloaded, which
-# is held to once each RELOAD_EVERY seconds.
-engine = {"live": True, "reloaded": -RELOAD_EVERY}
-
-
-def tell_engine():
-    """The plugin reads the staged theme again: at once where it answers
-    `cinema live`; one loaded before it, until the next login, by a config
-    reload, waited for so the latest preview always lands."""
-    if engine["live"]:
-        engine["live"] = not hypr("/cinema live").startswith("unknown")
-        if engine["live"]:
-            return
-    time.sleep(max(0, engine["reloaded"] + RELOAD_EVERY - time.monotonic()))
-    engine["reloaded"] = time.monotonic()
-    hypr("/reload")
-
-
-def show(changes):
-    """Hyprland shows the staged theme's surface at once: the plugin reads it
-    again with no cross-fade, and the corners and frost are set as film.lua
-    sets them, the corners not while a Corners toggle holds them."""
-    lua = []
-    if "radius" in changes and not any((STATE / f"toggles/hypr/corners-{s}.lua").is_file() for s in ("rounded", "sharp")):
-        lua.append(f"rounding = {changes['radius']}")
-    if "frost" in changes:
-        lua.append(f"blur = {{ size = {changes['frost']} }}")
-    if lua:
-        hypr(f"/eval hl.config({{ decoration = {{ {', '.join(lua)} }} }})")
-    if changes.keys() & ENGINE:
-        tell_engine()
-
-
-def preview(patch):
-    """A control being dragged, shown: its settings in the applied theme as
-    Omarchy staged it, and Hyprland told. The theme's own folder is written
-    when the control is let go (apply)."""
-    if not isinstance(patch, dict) or not patch:
-        fail("a preview is a JSON object of settings")
-    changes = {}
-    for key, value in patch.items():
-        key = materials.ALIASES.get(key, key)
-        if key not in PREVIEW or value is None or value == "":
-            fail(f"{key!r} is not a setting a preview shows")
-        changes[key] = checked(key, value)
-    colors = STAGED / "colors.toml"
-    if colors.is_file():
-        text = colors.read_text()
-        materials.write_atomic(colors, materials.serialize(text, materials.parse(text) | changes))
-        show(changes)
-    return {"ok": True}
+def save_material(slug, body, refresh):
+    if not isinstance(body, dict):
+        fail("a material is {name, base}")
+    current = state(slug)
+    settings = {k: v for k, v in current["resolved"].items() if k in themes.MATERIAL_KEYS}
+    themes.save_material(body.get("name", ""), body.get("base") or current["material"], "user", settings, slug, refresh)
 
 
 def live():
     """The panel's previews over one pipe for as long as it is open: a JSON
-    patch a line on stdin, each answered with a line on stdout once Hyprland
+    theme and patch per line on stdin, each answered with a line on stdout once Hyprland
     has it, a refused one with its reason, so the panel keeps one in flight."""
     for line in sys.stdin:
         try:
-            answer = preview(json.loads(line))
-        except (ValueError, SystemExit) as e:
-            answer = {"ok": False, "error": str(e).removeprefix("studio-ctl: ")}
+            request = json.loads(line)
+            if not isinstance(request, dict) or not request.get("slug"):
+                raise themes.Refused("a live preview needs its theme and patch")
+            themes.preview(request["slug"], request.get("patch"))
+            answer = {"ok": True}
+        except ValueError as e:
+            answer = {"ok": False, "error": str(e)}
         sys.stdout.write(json.dumps(answer) + "\n")
         sys.stdout.flush()
 
 
-def solid(folder, text):
-    """Whether colors.toml's text makes the theme solid: glass 1, which
-    film.lua and the terminals' glass read as no glass at all."""
-    return amount(materials.merge(materials.parse(text), materials.read(folder / "material.toml")), "glass") >= 1
+def open_web(slug):
+    import shutil
+    import socket
+    import subprocess
+    import time
 
+    def listening():
+        try:
+            with socket.create_connection(WEB, timeout=0.2):
+                return True
+        except OSError:
+            return False
 
-def refresh(slug, wanted):
-    """The applied theme restaged from its folder, when it is this one."""
-    if not wanted or slug != active_slug():
-        return
-    subprocess.run(["omarchy-theme-refresh"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-    if studio.FOOT_HOOK.is_file():
-        subprocess.run(["bash", str(studio.FOOT_HOOK)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-
-
-def restage(slug, folder, names, wanted):
-    """The applied theme's own files that a surface change rewrote, put where
-    Omarchy staged them (each only where its staging holds one, so a file
-    Omarchy keeps out stays out), and Hyprland's config reloaded to read them."""
-    if not wanted or slug != active_slug():
-        return
-    for name in names:
-        if (STAGED / name).is_file():
-            materials.write_atomic(STAGED / name, (folder / name).read_text())
-    hypr("/reload")
-
-
-def write(slug, text, wanted, surface=False):
-    """colors.toml written and the theme's files built from it; a surface
-    change builds no folder icons and refreshes no app."""
-    folder = editable(slug)
-    materials.write_atomic(folder / "colors.toml", text)
-    if surface:
-        restage(slug, folder, ["colors.toml", *studio.build_theme_dir(folder)], wanted)
-    else:
-        studio.rebuild(folder)
-        refresh(slug, wanted)
-    return state(slug)
-
-
-def apply(slug, patch, wanted):
-    if not isinstance(patch, dict):
-        fail("a patch is a JSON object")
-    clear = patch.pop("_clear", [])
-    if not isinstance(clear, list) or not all(isinstance(k, str) and re.fullmatch(r"[a-z0-9_]+", k) for k in clear):
-        fail("_clear is a list of setting names")
-    changes = {materials.ALIASES.get(k, k): None for k in clear}
-    for key, value in patch.items():
-        key = materials.ALIASES.get(key, key)
-        changes[key] = checked(key, value)
-    folder, _ = locate(slug)
-    text = (folder / "colors.toml").read_text()
-    colors = {k: v for k, v in (materials.parse(text) | changes).items() if v is not None}
-    after = materials.serialize(text, colors)
-    return write(slug, after, wanted, surface=changes.keys() <= SURFACE.keys() and solid(folder, text) == solid(folder, after))
-
-
-def save_material(slug, body, wanted):
-    if not isinstance(body, dict) or not isinstance(body.get("values", {}), dict):
-        fail("a material is {name, base, values}")
-    current = state(slug)
-    settings = {k: v for k, v in current["resolved"].items() if k in studio.MATERIAL_KEYS} | body.get("values", {})
-    try:
-        saved = studio.save_material({"name": body.get("name", ""), "base": body.get("base") or current["material"], "scope": "user", "settings": settings})
-    except ValueError as e:
-        fail(str(e))
-    return apply(slug, {"material": saved["name"], "_clear": list(materials.material(saved["name"]))}, wanted)
-
-
-def revert(slug, body, wanted):
-    snapshot = body.get("snapshot") if isinstance(body, dict) else None
-    if not isinstance(snapshot, str) or len(snapshot) > SNAPSHOT_MAX:
-        fail("a revert is {snapshot: <colors.toml text>}")
-    return write(slug, snapshot, wanted)
-
-
-def switch(slug):
-    locate(slug)
-    done = subprocess.run(["omarchy-theme-set", slug], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    if done.returncode != 0:
-        fail(done.stderr.strip() or f"omarchy-theme-set {slug} failed")
-    return state(slug)
-
-
-def listening():
-    try:
-        with socket.create_connection(WEB, timeout=0.2):
-            return True
-    except OSError:
-        return False
-
-
-def open_web():
     if not listening():
         subprocess.Popen([sys.executable, str(ROOT / "tools/studio"), "--no-open"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 2
         while not listening() and time.monotonic() < deadline:
             time.sleep(0.05)
-    url = f"http://{WEB[0]}:{WEB[1]}"
+    url = f"http://{WEB[0]}:{WEB[1]}/?theme={slug or themes.active_slug()}"
     opener = next((c for c in ("omarchy-launch-webapp", "omarchy-launch-browser", "xdg-open") if shutil.which(c)), None)
     if opener is None:
         fail(f"nothing here opens a browser; the studio is at {url}")
@@ -428,38 +163,51 @@ def parsed(text):
         fail(f"--json is not JSON: {e}")
 
 
-def command():
-    """The answer to the command line. A preview, the panel's argv exactly,
-    is read before argparse loads."""
-    if len(sys.argv) == 4 and sys.argv[1:3] == ["preview", "--json"]:
-        return preview(parsed(sys.argv[3]))
+def command(argv):
+    import argparse
     ap = argparse.ArgumentParser(prog="studio-ctl", description="The Theme Studio panel's door to a theme.")
     sub = ap.add_subparsers(dest="command", required=True)
-    for name in ("state", "apply", "save-material", "revert"):
+    for name in ("state", "apply", "save-material", "undo", "restore", "open-web"):
         p = sub.add_parser(name)
         p.add_argument("--theme")
-        if name != "state":
+        if name in ("apply", "save-material", "restore"):
             p.add_argument("--json", required=True)
+        if name not in ("state", "open-web"):
             p.add_argument("--no-refresh", dest="refresh", action="store_false")
     sub.add_parser("preview").add_argument("--json", required=True)
     sub.add_parser("switch").add_argument("slug")
-    sub.add_parser("open-web")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    slug = args.theme if "theme" in args and args.theme else themes.active_slug()
     if args.command == "open-web":
-        return open_web()
-    if args.command == "switch":
-        return switch(args.slug)
-    if args.command == "state":
-        return state(args.theme)
+        return open_web(slug)
     if args.command == "preview":
-        return preview(parsed(args.json))
-    run = {"apply": apply, "save-material": save_material, "revert": revert}[args.command]
-    return run(args.theme or active_slug(), parsed(args.json), args.refresh)
+        themes.preview(slug, parsed(args.json))
+        return {"ok": True}
+    if args.command == "switch":
+        themes.switch(args.slug)
+        return state(args.slug)
+    if args.command == "apply":
+        patch = parsed(args.json)
+        if not isinstance(patch, dict):
+            fail("a patch is a JSON object")
+        themes.edit(slug, patch, refresh=args.refresh)
+    elif args.command == "save-material":
+        save_material(slug, parsed(args.json), args.refresh)
+    elif args.command == "undo":
+        themes.restore(slug, "undo", args.refresh)
+    elif args.command == "restore":
+        body = parsed(args.json)
+        themes.restore(slug, body.get("version") if isinstance(body, dict) else None, args.refresh)
+    return state(slug)
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["live"]:
         live()
     else:
-        json.dump(command(), sys.stdout)
+        try:
+            answer = command(sys.argv[1:])
+        except themes.Refused as e:
+            fail(str(e))
+        json.dump(answer, sys.stdout)
         sys.stdout.write("\n")

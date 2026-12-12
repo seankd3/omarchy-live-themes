@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -20,11 +21,7 @@ Item {
   property var manifest: null
   property bool opened: false
 
-  // The theme's state as studio-ctl last gave it, and its colors.toml as
-  // the panel first saw it, which Revert puts back.
   property var studio: null
-  property string snapshot: ""
-  property string snapshotSlug: ""
   property string problem: ""
 
   // Calls wait in `queue` and run one at a time, in the order asked, each
@@ -46,9 +43,8 @@ Item {
   readonly property color quiet: Qt.darker(ink, 1.4)
   readonly property color accent: Commons.Color.accent
   readonly property color surface: Commons.Color.popups.background
-  readonly property bool editing: materialName.activeFocus || paletteFocus
+  readonly property bool editing: materialName.activeFocus || paletteFocus || themeMenu.popupOpen
   property bool paletteFocus: false
-  readonly property bool modified: !!studio && studio.snapshot !== snapshot
 
   // The tabs, 1, 2 and 3 on the keyboard.
   readonly property var tabs: ["surface", "color", "world"]
@@ -71,7 +67,7 @@ Item {
   ]
 
   // The contrasts the header pill reads, the first under its floor shown.
-  readonly property var metrics: ["fgOnGlass", "mutedOnGlass", "minGlassGap"]
+  readonly property var metrics: root.studio ? Object.keys(root.studio.floors) : []
   readonly property string failing: {
     if (!root.studio) return ""
     for (var i = 0; i < root.metrics.length; i++)
@@ -124,7 +120,6 @@ Item {
 
   function open(payloadJson) {
     root.opened = true
-    root.snapshotSlug = ""
     root.problem = ""
     if (payloadJson) {
       try {
@@ -135,7 +130,7 @@ Item {
         }
       } catch (e) { }
     }
-    root.run(["state"])
+    root.run(["state"], true)
     Qt.callLater(function() { focusScope.forceActiveFocus() })
   }
 
@@ -176,7 +171,10 @@ Item {
   // Settings shown on the desktop at once: down the live pipe now, or, with
   // a line in flight, merged into the next.
   function send(patch) {
-    root.pendingPreview = Object.assign({}, root.pendingPreview || {}, patch)
+    if (!root.studio) return
+    var slug = root.studio.slug
+    var pending = root.pendingPreview?.slug === slug ? root.pendingPreview.patch : {}
+    root.pendingPreview = { slug: slug, patch: Object.assign({}, pending, patch) }
     root.flush()
   }
 
@@ -189,9 +187,9 @@ Item {
 
   function unpend(keys) {
     if (!root.pendingPreview) return
-    var next = Object.assign({}, root.pendingPreview)
+    var next = Object.assign({}, root.pendingPreview.patch)
     keys.forEach(function(key) { delete next[key] })
-    root.pendingPreview = Object.keys(next).length > 0 ? next : null
+    root.pendingPreview = Object.keys(next).length ? { slug: root.pendingPreview.slug, patch: next } : null
   }
 
   // The live pipe's answer to the line in flight.
@@ -255,12 +253,8 @@ Item {
     try { answer = JSON.parse(out) } catch (e) { }
     if (!answer || typeof answer.slug !== "string") return
     root.problem = ""
-    var anchors = call.anchors || !root.grading || root.snapshotSlug !== answer.slug
+    var anchors = call.anchors || !root.grading || !root.studio || root.studio.slug !== answer.slug
     root.studio = answer
-    if (root.snapshotSlug !== answer.slug) {
-      root.snapshotSlug = answer.slug
-      root.snapshot = answer.snapshot
-    }
     if (anchors) root.anchor()
   }
 
@@ -310,11 +304,11 @@ Item {
   function snap(v, step) { return step > 0 ? Math.round(Math.round(v / step) * step * 1e6) / 1e6 : v }
 
   function pickMaterial(m) {
-    var clear = Object.keys(m.values)
-    var controls = root.studio ? root.studio.controls : []
-    for (var i = 0; i < controls.length; i++)
-      if (controls[i].key !== "radius" && clear.indexOf(controls[i].key) === -1) clear.push(controls[i].key)
-    root.apply({ material: m.name, _clear: clear })
+    root.apply({ material: m.name, _clear: Object.keys(m.values) })
+  }
+
+  function undo() {
+    if (root.studio && root.studio.undo !== null) root.run(["undo", "--theme", root.studio.slug], true)
   }
 
   function saveMaterial() {
@@ -593,15 +587,19 @@ Item {
     Binding { target: window.contentItem; property: "LayoutMirroring.childrenInherit"; value: true }
 
     // A card as tall as what it holds, never past the screen.
-    readonly property real topGap: Style.gapsOut + Style.space(34)
-    readonly property real room: (window.screen ? window.screen.height : 1080) - topGap - Style.gapsOut
+    // The compositor positions the card inside the usable area. Limit its
+    // height to that same area, including a bar on either horizontal edge.
+    readonly property var monitor: screen ? Hyprland.monitorFor(screen) : null
+    readonly property var reserved: monitor?.lastIpcObject?.reserved ?? [0, 0, 0, 0]
+    readonly property real room: (screen ? screen.height : 1080) - reserved[1] - reserved[3] - 2 * Style.gapsOut
     readonly property real chrome: frame.inset * 2 + header.height + tabStrip.height + footer.height + frame.spacing * 3
 
     visible: root.opened || card.opacity > 0
     anchors { top: true; right: true }
-    margins { top: window.topGap; right: Style.gapsOut }
+    margins { top: Style.gapsOut; right: Style.gapsOut }
     implicitWidth: Style.space(348)
     implicitHeight: Math.ceil(window.chrome + scroller.height)
+    exclusionMode: ExclusionMode.Normal
     exclusiveZone: 0
     color: "transparent"
     WlrLayershell.namespace: "cinema-studio"
@@ -619,6 +617,9 @@ Item {
           if (root.editing) focusScope.forceActiveFocus()
           else if (root.paletteKey !== "") root.paletteKey = ""
           else root.requestClose()
+        } else if (!root.editing && event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
+          event.accepted = true
+          root.undo()
         } else if (!root.editing && event.key >= Qt.Key_1 && event.key < Qt.Key_1 + root.tabs.length) {
           event.accepted = true
           root.tab = event.key - Qt.Key_1
@@ -658,7 +659,7 @@ Item {
             width: parent.width
             height: Math.max(themeMenu.implicitHeight, closeButton.implicitHeight)
 
-            Dropdown {
+            SearchableDropdown {
               id: themeMenu
               anchors.left: parent.left
               anchors.right: pill.left
@@ -1675,7 +1676,7 @@ Item {
                   foreground: root.ink
                   text: strings.t("web")
                   tooltipText: strings.t("webTip")
-                  onClicked: root.run(["open-web"])
+                  onClicked: if (root.studio) root.run(["open-web", "--theme", root.studio.slug])
                 }
               }
             }
@@ -1705,12 +1706,12 @@ Item {
               Button {
                 anchors.left: parent.left
                 bordered: true
-                enabled: root.modified
+                enabled: !!root.studio && root.studio.undo !== null
                 opacity: enabled ? 1 : 0.4
                 foreground: root.ink
-                text: strings.t("revert")
-                tooltipText: strings.t("revertTip")
-                onClicked: root.run(["revert", "--theme", root.snapshotSlug, "--json", JSON.stringify({ snapshot: root.snapshot })], true)
+                text: strings.t("undo")
+                tooltipText: strings.t("undoTip")
+                onClicked: root.undo()
               }
               Button {
                 id: doneButton

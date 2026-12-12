@@ -18,60 +18,61 @@ const params = new URLSearchParams(location.search);
 
 // ---- The settings, as data
 
-// The inspector's rows, by group. A range's fallback is what the engine reads
-// without the key (main.cpp's SMaterial, film.lua).
-const range = (key, label, min, max, step, fallback, extra = {}) => ({ kind: "range", key, label, min, max, step, fallback, ...extra });
-const choice = (kind, key, label, options, fallback) => ({ kind, key, label, options, fallback });
-const opaque = s => num(s, "glass", 0.85) >= 1;
+const { fields: FIELDS, materialKeys: MATERIAL_KEYS, preview: PREVIEW_KEYS } = await (await fetch("/api/fields")).json();
+const range = (key, label, extra = {}) => {
+  const field = FIELDS[key];
+  const percent = extra.unit === "%";
+  const display = v => percent ? Math.round(100 * (extra.reverse ? 1 - v : v)) : v;
+  const setting = v => percent ? String((extra.reverse ? 100 - v : v) / 100) : v;
+  const [min, max] = [display(field.min), display(field.max)].sort((a, b) => a - b);
+  return { kind: "range", key, label, fallback: field.default, ...extra,
+    min, max, step: percent ? 100 * field.step : field.step, display, setting };
+};
+const choice = (kind, key, label, names = {}) => ({
+  kind, key, label, fallback: FIELDS[key].default,
+  options: FIELDS[key].options.map(v => [v, names[v] ?? v.charAt(0).toUpperCase() + v.slice(1)]),
+});
+const opaque = s => num(s, "glass", FIELDS.glass.default) >= 1;
 const MATERIAL_GROUPS = [
-  { title: "Surface & Opacity", rows: [
-    range("glass", "Glass", 0, 1, 0.01, 0.85, { hint: "1 is opaque" }),
-    range("frost", "Frost", 0, 8, 1, 3, { off: opaque }),
+  { title: "Surface", rows: [
+    range("glass", "Transparency", { unit: "%", reverse: true }),
+    range("frost", "Blur", { off: opaque }),
   ] },
-  { title: "Microsurface", rows: [
-    range("tooth", "Tooth", 0, 1, 0.01, 0),
-    range("tooth_scale", "Tooth scale", 1, 32, 0.5, 1, { unit: "px" }),
-    range("tooth_stretch", "Stretch", 0, 1, 0.01, 0),
-    range("tooth_order", "Order", 0, 1, 0.01, 0),
+  { title: "Texture", rows: [
+    range("tooth", "Texture", { unit: "%" }),
+    range("tooth_scale", "Texture scale", { unit: "px" }),
+    range("tooth_stretch", "Stretch", { unit: "%" }),
+    range("tooth_order", "Order", { unit: "%" }),
   ] },
-  { title: "Specular & Edge", rows: [
-    range("specular", "Specular", 0, 1, 0.01, 0),
-    range("gloss", "Gloss", 0, 1, 0.01, 0),
-    range("rim", "Rim", -1, 1, 0.01, 0),
-    range("rim_width", "Rim width", 1, 64, 1, 4, { unit: "px" }),
-    range("refract", "Refract", 0, 1, 0.01, 0, { off: opaque }),
-    range("emission", "Emission", 0, 1, 0.01, 0),
+  { title: "Light & edges", rows: [
+    range("specular", "Sheen", { unit: "%" }),
+    range("gloss", "Gloss", { unit: "%" }),
+    range("rim", "Edge light", { unit: "%" }),
+    range("rim_width", "Edge width", { unit: "px" }),
+    range("refract", "Bevel", { unit: "%", off: opaque }),
+    range("emission", "Emission", { unit: "%" }),
   ] },
   { title: "Form, Chrome & Motion", closed: true, rows: [
-    range("radius", "Radius", 0, 24, 1, 0, { unit: "px" }),
-    range("rounding_power", "Squircle power", 2, 5, 0.1, 2),
-    choice("seg", "elevation", "Elevation", [["flat", "Flat"], ["bevel", "Bevel"], ["shadow", "Shadow"], ["glow", "Glow"]], "flat"),
-    choice("seg", "shadow_sharp", "Shadow edge", [["false", "Soft"], ["true", "Hard offset"]], "false"),
-    choice("seg", "motion", "Motion", [["glide", "Glide"], ["snap", "Snap"], ["spring", "Spring"], ["step", "Step"]], "glide"),
-    choice("seg", "density", "Density", [["tight", "Tight"], ["balanced", "Balanced"], ["airy", "Airy"]], "balanced"),
-    choice("seg", "control_shape", "Controls", [["match", "Match"], ["pill", "Pill"]], "match"),
-    choice("seg", "line", "Line", [["foreground", "Neutral"], ["accent", "Accent"]], "foreground"),
-    choice("seg", "line_width", "Line width", [["1", "1 px"], ["2", "2 px"]], "1"),
+    range("radius", "Corners", { unit: "px" }),
+    range("rounding_power", "Squircle power"),
+    choice("seg", "elevation", "Elevation"),
+    choice("seg", "shadow_sharp", "Shadow edge", { false: "Soft", true: "Hard offset" }),
+    choice("seg", "motion", "Motion"),
+    choice("seg", "density", "Density"),
+    choice("seg", "control_shape", "Controls"),
+    choice("seg", "line", "Line", { foreground: "Neutral" }),
+    choice("seg", "line_width", "Line width", { 1: "1 px", 2: "2 px" }),
   ] },
   { title: "Typography", closed: true, rows: [
-    choice("seg", "label_font", "Label font", [["mono", "Mono"], ["sans", "Sans"]], "mono"),
-    choice("seg", "label_case", "Label case", [["none", "Normal"], ["upper", "UPPER"]], "none"),
-    range("label_tracking", "Tracking", 0, 0.2, 0.01, 0.04, { unit: "em" }),
-    choice("select", "label_weight", "Label weight", [["400", "400 Regular"], ["500", "500 Medium"], ["600", "600 Semibold"], ["700", "700 Bold"]], "500"),
-    choice("select", "alert", "Alert colour", [["red", "Red"], ["orange", "Orange"], ["yellow", "Yellow"], ["accent", "Accent"]], "red"),
+    choice("seg", "label_font", "Label font"),
+    choice("seg", "label_case", "Label case", { none: "Normal", upper: "UPPER" }),
+    range("label_tracking", "Tracking", { unit: "em" }),
+    choice("select", "label_weight", "Label weight", { 300: "300 Light", 400: "400 Regular", 500: "500 Medium", 600: "600 Semibold", 700: "700 Bold" }),
+    choice("select", "alert", "Alert colour"),
   ] },
 ];
-const WORLD_ROWS = [range("reach", "Shader reach", 0, 1200, 50, 600, { unit: "px" })];
-// What a new material takes from the theme: its surface and how its windows
-// stand and move, the keys the engine's own materials hold.
-const CAPTURED = new Set([...MATERIAL_GROUPS.slice(0, 3).flatMap(g => g.rows.map(r => r.key)), "rounding_power", "elevation", "shadow_sharp", "motion", "density", "line"]);
+const WORLD_ROWS = [range("reach", "Shader reach", { unit: "px" })];
 
-// main.cpp's MATERIAL_KEYS: each surface term, without its key, and its range.
-const TERMS = {
-  tooth: [0, 0, 1], tooth_scale: [1, 1, 32], tooth_stretch: [0, 0, 1], tooth_order: [0, 0, 1],
-  specular: [0, 0, 1], gloss: [0, 0, 1], rim: [0, -1, 1], rim_width: [4, 1, 64],
-  light_angle: [135, 0, 360], refract: [0, 0, 1], emission: [0, 0, 1],
-};
 // film.lua's ELEVATION and LIFT: each window's shadow (range px, render
 // power, its colour's alpha focused and not) and how far it falls from the
 // key light; a glow is the accent's and stays centred. A sharp shadow
@@ -160,24 +161,27 @@ const state = {
   lenses: [],
   userDir: "~/.config/omarchy/materials",
   slug: "",
-  raw: {},             // colors.toml's own keys: what Save writes
-  original: {},
-  inherited: {},       // what its material gives (tools/studio, resolve())
+  active: false,
+  raw: {},
+  held: {},
+  inherited: {},
   inheritedSources: {},
   material: "",
   themeMaterial: {},
   hasThemeMaterial: false,
   settings: {},        // inherited under raw: what everything draws
-  scenes: {},          // the theme's own shaders
-  originalScenes: {},
+  scenes: {},
+  shaderDraft: {},
   lensSources: {},
   wallpapers: [],
   wallpaper: "",
   scene: "",
   contract: null,
   metrics: null,
+  floors: {},
   problems: [],
-  dirty: false,
+  versions: [],
+  undo: null,
   emptyView: false,
   gray: false,
   menu: false,
@@ -376,7 +380,7 @@ function holdOf(muted, background) {
   const l = Math.max(limit, 0);
   return [side, limit, l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055];
 }
-const term = key => clamp(num(state.settings, key, TERMS[key][0]), TERMS[key][1], TERMS[key][2]);
+const term = key => clamp(num(state.settings, key, FIELDS[key].default), FIELDS[key].min, FIELDS[key].max);
 function lightAngle() { return term("light_angle"); }
 
 // The CinemaTheme block as main.cpp's themeBlock() fills it at rest: one
@@ -428,7 +432,7 @@ function filmFor(wallpaper) {
 }
 const isLens = scene => scene.startsWith("lenses/");
 const lensName = scene => scene.slice("lenses/".length, -".frag".length);
-const sceneSource = scene => isLens(scene) ? state.lensSources[lensName(scene)] : state.scenes[scene];
+const sceneSource = scene => isLens(scene) ? state.lensSources[lensName(scene)] : state.shaderDraft[scene] ?? state.scenes[scene];
 async function ensureLens(scene) {
   if (!isLens(scene) || state.lensSources[lensName(scene)] !== undefined) return;
   state.lensSources[lensName(scene)] = await fetchText(`/api/lens/${encodeURIComponent(lensName(scene))}`);
@@ -453,8 +457,10 @@ function dropFilm() {
   film = null;
 }
 
+let builtSource = null;
 function buildFilm() {
   const source = sceneSource(state.scene) || "";
+  builtSource = source;
   const written = (/^\/\/ omarchy-cinema contract (\d+)\s*$/.exec(source.split("\n")[0] || "") || [])[1];
   const log = $("shaderLog");
   log.textContent = "";
@@ -492,7 +498,6 @@ function buildFilm() {
   if (feedTex) gl.deleteTexture(feedTex);
   feedTex = makeTexture(128, 128, gl.R8, gl.RED, gl.UNSIGNED_BYTE, chars, gl.NEAREST);
   syncStatus();
-  updateHealthBadge();
   wake();
 }
 
@@ -920,26 +925,20 @@ function tick() {
   wake();
 }
 
-// ---- Edits
 
-let previewTimer = 0;
-function schedulePreview(delay = 90) {
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(runPreview, delay);
+let lookTimer = 0;
+function lookSoon(delay = 90) {
+  clearTimeout(lookTimer);
+  lookTimer = setTimeout(lookAgain, delay);
 }
-async function runPreview() {
+async function lookAgain() {
   if (!state.slug) return;
   const slug = state.slug;
   try {
-    const res = await api("/api/preview", { slug, colors: state.raw });
+    const res = await api("/api/look", { slug, colors: state.raw });
     if (slug !== state.slug) return;
-    state.inherited = res.inherited;
-    state.inheritedSources = res.inherited_sources;
-    state.material = res.material;
-    state.contract = res.contract;
-    state.metrics = res.metrics;
+    Object.assign(state, { inherited: res.inherited, inheritedSources: res.inheritedSources, material: res.material, contract: res.contract, metrics: res.metrics });
     settle();
-    renderSpecimen(res.themeCss, res.contract, res.metrics);
     syncAll();
     await chooseScene();
   } catch (e) {
@@ -947,26 +946,70 @@ async function runPreview() {
   }
 }
 
-// One door for every edit: colors.toml's key set (or removed with null), the
-// settings settled, and what reads it redrawn.
-function edit(key, value) {
-  if (value === null || value === undefined || value === "") delete state.raw[key];
+let pending = Promise.resolve(), preview = null;
+function enqueue(action) {
+  preview = null;
+  const next = pending.then(action);
+  pending = next.catch(e => toast(e.message));
+  return next;
+}
+
+function showOnDesktop(key, value) {
+  if (!state.active || !PREVIEW_KEYS.includes(key) || value === null || value === "") return;
+  if (!preview) {
+    const patch = {}, slug = state.slug;
+    enqueue(async () => {
+      if (preview === patch) preview = null;
+      await api(`/api/theme/${encodeURIComponent(slug)}/show`, { patch }).catch(() => {});
+    });
+    preview = patch;
+  }
+  preview[key] = value;
+}
+
+function draft(key, value) {
+  const gone = value === null || value === undefined || value === "";
+  state.held[key] = gone ? null : String(value);
+  if (gone) delete state.raw[key];
   else state.raw[key] = String(value);
   settle();
-  markDirty(true);
   if (key === "density") retile();
-  const resolving = value === null || key === "material";
-  schedulePreview(resolving ? 0 : 90);
+  lookSoon(gone || key === "material" ? 0 : 90);
   syncAll(key);
   if (key === "lens") chooseScene();
+  showOnDesktop(key, value);
   wake();
 }
 
-function markDirty(flag) {
-  state.dirty = flag;
-  $("resetBtn").disabled = !flag;
-  $("saveBtn").classList.toggle("dirty", flag);
-  $("tomlPreview").textContent = tomlText(state.raw);
+function commit(patch, scenes) {
+  for (const [k, v] of Object.entries(patch)) if (k !== "_clear") draft(k, v);
+  for (const k of patch._clear || []) if (!(k in patch)) draft(k, null);
+  const slug = state.slug;
+  const held = state.held;
+  const sent = [...Object.keys(patch), ...(patch._clear || [])].map(k => [k, held[k]]);
+  return enqueue(async () => {
+    const url = `/api/theme/${encodeURIComponent(slug)}`;
+    let data;
+    try {
+      data = await api(url + "/edit", { patch, scenes });
+    } catch (e) {
+      toast(`Not kept: ${e.message}`);
+      data = await api(url);
+    }
+    for (const [key, value] of sent) if (held[key] === value) delete held[key];
+    if (held === state.held) await take(data);
+  });
+}
+const edit = (key, value) => commit({ [key]: value ?? null });
+
+function walkBack(path, body = {}) {
+  const slug = state.slug;
+  return enqueue(async () => {
+    const data = await api(`/api/theme/${encodeURIComponent(slug)}/${path}`, body);
+    if (slug !== state.slug) return;
+    await take(data);
+    $("versionsDialog").close();
+  });
 }
 
 // ---- Inspector: rows built once a theme, synced on every edit
@@ -988,7 +1031,8 @@ function axisRow(spec) {
     row.append(readout);
     control = el("input", "control");
     Object.assign(control, { type: "range", min: spec.min, max: spec.max, step: spec.step });
-    control.addEventListener("input", () => edit(spec.key, control.value));
+    control.addEventListener("input", () => draft(spec.key, spec.setting(control.value)));
+    control.addEventListener("change", () => edit(spec.key, spec.setting(control.value)));
     row.append(control);
   } else if (spec.kind === "seg") {
     control = el("div", "segmented small fill control");
@@ -1017,11 +1061,11 @@ function axisRow(spec) {
     dot.title = set ? `Overridden in colors.toml. Click to reset to ${state.inheritedSources[spec.key] ? sourceLabel(spec.key) + "'s" : "the default"}` : `Inherited from ${sourceLabel(spec.key)}`;
     src.textContent = set ? "" : sourceLabel(spec.key) === "default" ? "" : sourceLabel(spec.key);
     if (spec.kind === "range") {
-      const v = clamp(num(state.settings, spec.key, spec.fallback), spec.min, spec.max);
-      if (document.activeElement !== control) control.value = v;
+      const v = clamp(spec.display(num(state.settings, spec.key, spec.fallback)), spec.min, spec.max);
+      control.value = v;
       control.style.setProperty("--p", `${((v - spec.min) / (spec.max - spec.min)) * 100}%`);
       const digits = spec.step < 0.1 ? 2 : spec.step < 1 ? 1 : 0;
-      readout.textContent = v.toFixed(digits) + (spec.unit ? ` ${spec.unit}` : "") + (spec.hint && v >= spec.max ? " · opaque" : "");
+      readout.textContent = v.toFixed(digits) + (spec.unit || "");
     } else if (spec.kind === "seg") {
       control.querySelectorAll(".seg").forEach(b => b.classList.toggle("active", b.dataset.val === value));
     } else {
@@ -1059,7 +1103,7 @@ function renderAxes() {
 
 function syncAll(changed) {
   for (const r of rows) r.sync();
-  if (!changed || ["material", "glass", "frost"].includes(changed) || TERMS[changed] || HEX.test(state.raw[changed] || "")) drawSwatchesSoon();
+  if (!changed || ["material", "glass", "frost"].includes(changed) || FIELDS[changed]?.kind === "number" || HEX.test(state.raw[changed] || "")) drawSwatchesSoon();
   syncCompass();
   syncIdentity();
   syncStatus();
@@ -1078,13 +1122,12 @@ function syncIdentity() {
 }
 
 function syncStatus() {
-  const g = clamp(num(state.settings, "glass", 0.85), 0, 1);
-  const mode = g >= 1 ? "Opaque" : `Glass ${g.toFixed(2)} · Frost ${clamp(num(state.settings, "frost", 3), 0, 8)}`;
+  updateHealthBadge();
   const broken = $("shaderLog").classList.contains("has-error");
   const status = $("shaderStatus");
   status.classList.toggle("error", broken);
-  status.querySelector("b").textContent = broken ? "Shader error" : sceneLabel(state.scene || "");
-  status.querySelector("em").textContent = mode;
+  const name = state.scene === "backdrop.frag" ? title(state.slug) : sceneLabel(state.scene || "");
+  status.querySelector("b").textContent = broken ? "Shader error" : name;
 }
 
 // ---- Material grid
@@ -1119,9 +1162,9 @@ function renderMaterials() {
 }
 
 function pickMaterial(name) {
-  if (name === "@theme") return edit("material", null);
-  if (name === "" && state.hasThemeMaterial) return edit("material", null);
-  edit("material", name || null);
+  const clear = Object.keys(materialSettings(name)).filter(k => k in state.raw);
+  if (name === "@theme" || (name === "" && state.hasThemeMaterial)) return commit({ material: null });
+  commit({ material: name || null, _clear: clear });
 }
 
 function activeTile() {
@@ -1322,10 +1365,10 @@ function buildCompass() {
     if (e.shiftKey) d = Math.round(d / 15) * 15 % 360;
     return d;
   };
-  root.addEventListener("pointerdown", e => { dragging = true; root.setPointerCapture(e.pointerId); edit("light_angle", angleAt(e)); });
-  root.addEventListener("pointermove", e => { if (dragging) edit("light_angle", angleAt(e)); });
-  root.addEventListener("pointerup", () => { dragging = false; });
-  root.addEventListener("pointercancel", () => { dragging = false; });
+  root.addEventListener("pointerdown", e => { dragging = true; root.setPointerCapture(e.pointerId); draft("light_angle", angleAt(e)); });
+  root.addEventListener("pointermove", e => { if (dragging) draft("light_angle", angleAt(e)); });
+  root.addEventListener("pointerup", () => { if (dragging) edit("light_angle", Math.round(lightAngle())); dragging = false; });
+  root.addEventListener("pointercancel", () => { if (dragging) edit("light_angle", Math.round(lightAngle())); dragging = false; });
   root.addEventListener("keydown", e => {
     const step = e.shiftKey ? 15 : 1;
     const d = { ArrowLeft: step, ArrowUp: step, ArrowRight: -step, ArrowDown: -step }[e.key];
@@ -1400,13 +1443,8 @@ async function forkLens() {
   await ensureLens(scene);
   const source = sceneSource(scene);
   if (!source) return;
-  state.scenes["backdrop.frag"] = source;
-  delete state.raw.lens;
-  settle();
-  markDirty(true);
-  await chooseScene();
-  syncAll();
-  toast(`Forked ${sceneLabel(scene)} into backdrop.frag. Save to keep it.`);
+  await commit({ lens: null }, { "backdrop.frag": source });
+  toast(`Forked ${sceneLabel(scene)} into backdrop.frag`);
 }
 
 function renderWallpapers() {
@@ -1487,7 +1525,8 @@ function renderPalette() {
         hex.spellcheck = false;
         const badge = el("span", "wcag");
         const apply = v => { if (HEX.test(v)) edit(key, v.toLowerCase()); };
-        picker.addEventListener("input", () => apply(picker.value));
+        picker.addEventListener("input", () => draft(key, picker.value.toLowerCase()));
+        picker.addEventListener("change", () => apply(picker.value));
         hex.addEventListener("change", () => {
           const v = hex.value.trim();
           apply(/^[0-9a-f]{6}$/i.test(v) ? "#" + v : v);
@@ -1508,11 +1547,11 @@ function renderPaletteBadges() {
   $("paletteGroups").querySelectorAll(".swatch-row").forEach(row => {
     const key = row.dataset.key, value = setting(key, "");
     const sw = row.querySelector(".swatch");
+    const hex = row.querySelector(".hex");
+    if (document.activeElement !== hex) hex.value = value;
     if (!sw) return;
     sw.style.background = HEX.test(value) ? value : "transparent";
     sw.querySelector("input").value = HEX.test(value) ? value : "#000000";
-    const hex = row.querySelector(".hex");
-    if (document.activeElement !== hex) hex.value = value;
     const badge = row.querySelector(".wcag");
     const on = setting(row.dataset.on, "");
     if (HEX.test(value) && HEX.test(on) && key !== row.dataset.on) {
@@ -1529,62 +1568,45 @@ function renderPaletteBadges() {
   });
 }
 
-// ---- Shader tab
 
 function syncShaderTab() {
   const lens = isLens(state.scene);
   const editor = $("shaderSource");
-  editor.value = sceneSource(state.scene) || "";
+  if (document.activeElement !== editor) editor.value = sceneSource(state.scene) || "";
   editor.readOnly = lens;
   $("lensBanner").hidden = !lens;
   $("lensBannerTitle").textContent = lens ? `${sceneLabel(state.scene)} is a shared lens` : "";
   $("shaderFile").textContent = state.scene;
   $("applyPresetBtn").disabled = lens;
   $("presetSelect").disabled = lens;
+  syncUseShader();
 }
-
-// ---- Specimen and checks
-
-function renderSpecimen(themeCss, contract, metrics) {
-  $("specimen-theme-css").textContent = themeCss || "";
-  $("specimenTitle").textContent = title(state.slug);
-  const swEl = $("glassLayerSwatches");
-  swEl.innerHTML = "";
-  for (const [name, hex] of Object.entries(contract.glass)) {
-    if (typeof hex !== "string" || !hex.startsWith("#")) continue;
-    const div = el("div", "spec-swatch", `<strong>${esc(name)}</strong><br>${esc(hex)}`);
-    div.style.background = hex;
-    div.style.color = contract.text.base;
-    swEl.append(div);
+function syncUseShader() {
+  const pending = state.scene in state.shaderDraft && state.shaderDraft[state.scene] !== state.scenes[state.scene];
+  $("useShaderBtn").disabled = !pending || $("shaderLog").classList.contains("has-error");
+  $("useShaderBtn").textContent = pending ? "Use shader" : "Shader in use";
+}
+function draftShader(source) {
+  if (isLens(state.scene)) return;
+  state.shaderDraft[state.scene] = source;
+  buildFilm();
+  syncUseShader();
+}
+async function useShader() {
+  const scene = state.scene, source = state.shaderDraft[scene];
+  if (source === undefined) return;
+  await commit({}, { [scene]: source });
+  if (state.scenes[scene] === source) {
+    delete state.shaderDraft[scene];
+    toast(`${scene} is in use`);
   }
-  const rowsHtml = [
-    ["FG / Glass", `${metrics.fgOnGlass}:1`, metrics.fgOnGlass >= 4.5],
-    ["Muted / Glass", `${metrics.mutedOnGlass}:1`, metrics.mutedOnGlass >= 4.5],
-    ["On Accent", `${metrics.onAccent}:1`, metrics.onAccent >= 4.5],
-    ["Focus / Glass", `${metrics.focusOnGlass}:1`, metrics.focusOnGlass >= 3.0],
-    ["Glass Gap", `${metrics.minGlassGap}/255`, metrics.minGlassGap >= 10],
-  ];
-  $("specimenMetrics").innerHTML = rowsHtml.map(([label, val, ok]) => `<div class="metric-row"><span>${label}</span><span class="${ok ? "pass" : "fail"}">${val}</span></div>`).join("");
-  const c = state.settings;
-  $("termPreview").innerHTML =
-    `<span style="color:${c.green || "#3f9"}">user@omarchy</span> <span style="color:${c.cyan || "#5df"}">~/themes/${esc(state.slug)}</span>\n` +
-    `<span style="color:${c.accent || "#3cf"}">❯</span> git status -sb\n` +
-    `<span style="color:${c.green || "#3f9"}">M</span>  colors.toml\n` +
-    `<span style="color:${c.yellow || "#fd5"}">??</span> material.toml\n` +
-    `<span style="color:${c.red || "#f66"}">ERR</span> <span style="color:${c.muted || "#89a"}">0 errors · contract ${CONTRACT_VERSION}</span>`;
-  const ansi = ["red", "orange", "yellow", "green", "cyan", "blue", "magenta", "brown", "bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta", "accent", "foreground"];
-  $("ansiSwatches").innerHTML = ansi.map(k => `<div class="ansi-chip" style="background:${c[k] || "#333"}" title="${k}: ${c[k] || ""}"></div>`).join("");
-  updateHealthBadge();
+  syncUseShader();
 }
 
+
+const METRICS = [["fgOnGlass", "Text on glass", ":1"], ["mutedOnGlass", "Muted text on glass", ":1"], ["onAccent", "Text on the accent", ":1"], ["focusOnGlass", "Focus ring on glass", ":1"], ["minGlassGap", "Closest glass layers", "/255"]];
 function issues() {
-  const m = state.metrics, out = [];
-  if (m) {
-    if (m.fgOnGlass < 4.5) out.push(`Foreground on glass is ${m.fgOnGlass}:1, under 4.5:1`);
-    if (m.mutedOnGlass < 4.5) out.push(`Muted text on glass is ${m.mutedOnGlass}:1, under 4.5:1`);
-    if (m.onAccent < 4.5) out.push(`Text on the accent is ${m.onAccent}:1, under 4.5:1`);
-    if (m.minGlassGap < 10) out.push(`The closest glass layers are ${m.minGlassGap}/255 apart, under 10/255`);
-  }
+  const m = state.metrics || {}, out = METRICS.filter(([k]) => m[k] < state.floors[k]).map(([k, label, unit]) => `${label} is ${m[k]}${unit}, under ${state.floors[k]}${unit}`);
   return [...out, ...(state.problems || [])];
 }
 function updateHealthBadge() {
@@ -1598,11 +1620,19 @@ function updateHealthBadge() {
     text.textContent = `${list.length} check${list.length > 1 ? "s" : ""}`;
   } else {
     badge.className = "health ok";
-    text.textContent = `WCAG ${state.metrics ? state.metrics.mutedOnGlass.toFixed(1) : "–"}:1`;
+    text.textContent = `Text ${state.metrics ? state.metrics.fgOnGlass.toFixed(1) : "–"}:1`;
   }
 }
+function openChecks() {
+  const m = state.metrics || {}, list = issues();
+  if ($("shaderLog").classList.contains("has-error")) list.unshift($("shaderLog").textContent);
+  $("healthBody").innerHTML =
+    `<div class="metrics">${METRICS.map(([k, label, unit]) => `<div class="metric-row"><span>${label}</span><span class="${m[k] >= state.floors[k] ? "pass" : "fail"}">${m[k] ?? "–"}${unit}</span></div>`).join("")}</div>` +
+    (list.length ? `<ul class="problem-list">${list.map(p => `<li>${esc(p)}</li>`).join("")}</ul>`
+      : `<p class="all-pass">Every contrast, glass gap and contract ${CONTRACT_VERSION} shader check passes.</p>`);
+  $("healthDialog").showModal();
+}
 
-// ---- Themes
 
 async function refreshThemeList(selectSlug) {
   const data = await api("/api/themes");
@@ -1610,24 +1640,28 @@ async function refreshThemeList(selectSlug) {
   const sel = $("themeSelect"), cloneSel = $("newBaseSelect");
   sel.innerHTML = "";
   cloneSel.innerHTML = `<option value="">Blank starter</option>`;
-  const groups = [["Showcase", data.themes.filter(t => t.showcase)], ["Stock", data.themes.filter(t => !t.showcase)]];
-  for (const [label, list] of groups) {
-    if (!list.length) continue;
+  const families = new Map();
+  for (const t of data.themes) {
+    if (!families.has(t.familyTitle)) families.set(t.familyTitle, []);
+    families.get(t.familyTitle).push(t);
+  }
+  for (const [label, list] of families) {
     const og = el("optgroup"), cog = el("optgroup");
     og.label = label;
-    cog.label = `Clone ${label.toLowerCase()}`;
+    cog.label = label;
     for (const t of list) {
-      const opt = el("option", "", esc(`${t.displayName}${t.active ? "  ·  live" : ""}`));
+      const opt = el("option", "", esc(`${t.label}${t.active ? "  ·  on the desktop" : ""}`));
       opt.value = t.slug;
+      opt.title = t.description;
       og.append(opt);
-      const copt = el("option", "", esc(t.displayName));
+      const copt = el("option", "", esc(t.label));
       copt.value = t.slug;
       cog.append(copt);
     }
     sel.append(og);
     cloneSel.append(cog);
   }
-  const pick = selectSlug || state.slug || data.active || data.themes[0]?.slug;
+  const pick = [selectSlug, state.slug, data.active, data.themes[0]?.slug].find(s => s && data.themes.some(t => t.slug === s));
   sel.value = pick;
   return pick;
 }
@@ -1638,87 +1672,91 @@ async function refreshMaterials() {
   state.userDir = data.userDir;
 }
 
-async function loadTheme(slug) {
-  const data = await api(`/api/theme/${encodeURIComponent(slug)}`);
-  state.slug = data.slug;
-  state.raw = { ...data.raw_colors };
-  state.original = { ...data.raw_colors };
-  state.inherited = data.inherited;
-  state.inheritedSources = data.inherited_sources;
-  state.material = data.material;
-  state.themeMaterial = data.theme_material;
-  state.hasThemeMaterial = data.has_theme_material;
-  state.scenes = {};
-  state.lensSources = {};
+async function take(data) {
+  const moved = state.slug === data.slug && state.active !== data.active;
+  const materialsChanged = data.material !== state.material || data.hasThemeMaterial !== state.hasThemeMaterial;
+  Object.assign(state, {
+    slug: data.slug, active: data.active, inherited: data.inherited, inheritedSources: data.inheritedSources,
+    material: data.material, themeMaterial: data.themeMaterial, hasThemeMaterial: data.hasThemeMaterial,
+    problems: data.problems || [], contract: data.contract, metrics: data.metrics, floors: data.floors,
+    wallpapers: data.wallpapers, versions: data.versions, undo: data.undo, scenes: {},
+  });
+  state.raw = { ...data.raw };
+  for (const [k, v] of Object.entries(state.held)) if (v === null) delete state.raw[k]; else state.raw[k] = v;
   for (const [k, v] of Object.entries(data.scenes)) {
     if (isLens(k)) state.lensSources[lensName(k)] = v;
     else state.scenes[k] = v;
   }
-  state.originalScenes = { ...state.scenes };
-  state.problems = data.problems || [];
-  state.contract = data.contract;
-  state.metrics = data.metrics;
-  state.wallpapers = data.wallpapers;
+  settle();
+  if (materialsChanged) await refreshMaterials().then(renderMaterials);
+  renderPaletteBadges();
+  syncAll();
+  await chooseScene();
+  if (builtSource !== (sceneSource(state.scene) || "")) buildFilm();
+  syncShaderTab();
+  syncHistory();
+  $("tomlPreview").textContent = tomlText(state.raw);
+  if (moved) await refreshThemeList(state.slug);
+}
+
+async function loadTheme(slug) {
+  const data = await api(`/api/theme/${encodeURIComponent(slug)}`);
+  state.held = {};
+  state.shaderDraft = {};
+  state.lensSources = {};
   state.scene = "";
   state.glyphImg = data.hasGlyphs ? await new Promise(resolve => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
-    img.src = `/themes/${encodeURIComponent(slug)}/glyphs.png`;
+    img.src = `/api/glyphs/${encodeURIComponent(slug)}`;
   }) : null;
-  settle();
+  await take(data);
   retile();
   $("themeSelect").value = slug;
-  markDirty(false);
   renderMaterials();
   renderPalette();
-  syncAll();
-  renderSpecimen(data.themeCss, data.contract, data.metrics);
   const wanted = params.get("wallpaper");
   await loadWallpaper(state.wallpapers.includes(wanted) ? wanted : state.wallpapers[0] || "");
-  syncShaderTab();
-  $("themeMaterialPath").textContent = `themes/${slug}/material.toml`;
+  history.replaceState(null, "", `?${new URLSearchParams({ ...Object.fromEntries(params), theme: slug })}`);
 }
 
-async function saveTheme() {
-  try {
-    $("saveBtn").disabled = true;
-    const res = await api(`/api/theme/${encodeURIComponent(state.slug)}/save`, { colors: state.raw, scenes: state.scenes });
-    state.original = { ...state.raw };
-    state.originalScenes = { ...state.scenes };
-    state.problems = [...(res.problems || []), ...(res.shaderErrors || [])];
-    markDirty(false);
-    updateHealthBadge();
-    toast(res.ok ? `Saved and built ${state.slug}` : `Saved with ${state.problems.length} check warning${state.problems.length > 1 ? "s" : ""}`);
-  } catch (e) {
-    toast(`Save failed: ${e.message}`);
-  } finally {
-    $("saveBtn").disabled = false;
+
+const stamp = at => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function syncHistory() {
+  $("undoBtn").disabled = state.undo === null;
+  $("undoBtn").title = state.undo === null ? "Nothing to undo" : `Undo (Ctrl+Z): back to ${state.versions.find(v => v.id === state.undo)?.label ?? "the version before"}`;
+  $("versionsBtn").disabled = !state.versions.length;
+  $("applyBtn").disabled = state.active;
+  $("applyBtn").textContent = state.active ? "On the desktop" : "Use on desktop";
+  $("versionsList").innerHTML = "";
+  for (const v of state.versions) {
+    const row = el("li", "version" + (v.current ? " current" : ""));
+    row.append(el("span", "version-label", esc(v.label)), el("time", "version-at", esc(stamp(v.at))));
+    const b = el("button", "btn btn-quiet", v.current ? "Now" : "Restore");
+    b.type = "button";
+    b.disabled = v.current;
+    b.addEventListener("click", () => walkBack("restore", { version: v.id }));
+    row.append(b);
+    $("versionsList").append(row);
   }
 }
 
-async function applyThemeLive() {
+async function useOnDesktop() {
   try {
     $("applyBtn").disabled = true;
-    const res = await api(`/api/theme/${encodeURIComponent(state.slug)}/apply`, { colors: state.raw, scenes: state.scenes });
-    state.original = { ...state.raw };
-    state.originalScenes = { ...state.scenes };
-    if (res.save) state.problems = [...(res.save.problems || []), ...(res.save.shaderErrors || [])];
-    markDirty(false);
-    updateHealthBadge();
-    await refreshThemeList(state.slug);
-    toast(res.ok ? `${title(state.slug)} is live on the desktop` : `Apply failed: ${res.apply?.stderr || res.apply?.error || "unknown error"}`);
+    await take(await api(`/api/theme/${encodeURIComponent(state.slug)}/apply`, {}));
+    toast(`${title(state.slug)} is on the desktop`);
   } catch (e) {
-    toast(`Apply failed: ${e.message}`);
-  } finally {
-    $("applyBtn").disabled = false;
+    toast(`Could not put it on the desktop: ${e.message}`);
+    syncHistory();
   }
 }
 
 // ---- Custom material
 
 function tunedKeys() {
-  return Object.keys(state.raw).filter(k => CAPTURED.has(k));
+  return Object.keys(state.raw).filter(k => MATERIAL_KEYS.includes(k));
 }
 function openMaterialDialog() {
   $("materialName").value = "";
@@ -1741,41 +1779,29 @@ async function saveMaterial(e) {
   const name = $("materialName").value.trim().toLowerCase();
   const base = $("materialBase").value;
   const scope = document.querySelector('input[name="materialScope"]:checked').value;
-  const tuned = tunedKeys();
-  const settings = Object.fromEntries(tuned.map(k => [k, state.raw[k]]));
-  try {
-    const res = await api("/api/materials/save", { name, base, scope, slug: state.slug, settings });
-    state.materials = res.materials;
-    for (const k of tuned) delete state.raw[k];
-    if (scope === "user") {
-      state.raw.material = name;
-    } else {
-      delete state.raw.material;
-      state.themeMaterial = { ...(base ? { base } : {}), ...settings };
-      state.hasThemeMaterial = true;
+  const slug = state.slug;
+  const settings = Object.fromEntries(tunedKeys().map(k => [k, state.raw[k]]));
+  await enqueue(async () => {
+    try {
+      const res = await api("/api/materials/save", { name, base, scope, slug, settings });
+      state.materials = res.materials;
+      if (state.slug === slug) await take(res.theme);
+      renderMaterials();
+      $("materialDialog").close();
+      toast(scope === "user" ? `Saved ${name} to your library` : `Saved ${title(slug)}'s material`);
+    } catch (err) {
+      $("materialError").textContent = err.message;
     }
-    settle();
-    markDirty(true);
-    $("materialDialog").close();
-    renderMaterials();
-    await runPreview();
-    toast(scope === "user" ? `Saved ${name} to your library. Save the theme to use it.` : `Saved this theme's material.toml. Save the theme to keep colors.toml in step.`);
-  } catch (err) {
-    $("materialError").textContent = err.message;
-  }
+  });
 }
 
 // ---- Wiring
 
-$("themeSelect").addEventListener("change", e => loadTheme(e.target.value));
+$("themeSelect").addEventListener("change", e => {
+  const slug = e.target.value;
+  enqueue(() => loadTheme(slug));
+});
 $("wallpaperSelect").addEventListener("change", e => loadWallpaper(e.target.value));
-
-function setView(view) {
-  $("viewControl").querySelectorAll(".seg").forEach(b => b.classList.toggle("active", b.dataset.val === view));
-  $("stage").className = `stage view-${view}`;
-  requestAnimationFrame(arrange);
-}
-$("viewControl").querySelectorAll(".seg").forEach(b => b.addEventListener("click", () => setView(b.dataset.val)));
 
 function setTab(tab) {
   document.querySelectorAll(".tabs .tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
@@ -1783,10 +1809,10 @@ function setTab(tab) {
 }
 document.querySelectorAll(".tabs .tab").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
 
-$("deriveShadesBtn").addEventListener("click", () => {
+$("deriveShadesBtn").addEventListener("click", async () => {
   const bg = setting("background", "#0d1117"), fg = setting("foreground", "#eef4ff"), acc = setting("accent", "#38bdf8");
   const light = setting("mode") === "light";
-  const derived = {
+  await commit({
     lighter_background: mixHex(bg, light ? "#ffffff" : fg, light ? 0.45 : 0.06),
     dark_background: mixHex(bg, "#000000", light ? 0.08 : 0.35),
     darker_background: mixHex(bg, light ? "#000000" : acc, 0.14),
@@ -1796,59 +1822,31 @@ $("deriveShadesBtn").addEventListener("click", () => {
     active_tab_background: acc,
     hyprland_active_border: `rgba(${acc.slice(1)}ee) rgba(${mixHex(acc, fg, 0.35).slice(1)}ee) 90deg`,
     hyprland_inactive_border: `rgba(${mixHex(bg, fg, 0.3).slice(1)}aa)`,
-  };
-  Object.assign(state.raw, derived);
-  settle();
-  markDirty(true);
+  });
   renderPalette();
-  syncAll();
-  schedulePreview(0);
   toast("Derived the glass shades, selection, muted ink and borders");
 });
 
 let shaderTimer = 0;
 $("shaderSource").addEventListener("input", () => {
-  if (isLens(state.scene)) return;
-  state.scenes[state.scene] = $("shaderSource").value;
-  markDirty(true);
   clearTimeout(shaderTimer);
-  shaderTimer = setTimeout(buildFilm, 300);
+  shaderTimer = setTimeout(() => draftShader($("shaderSource").value), 300);
 });
 $("applyPresetBtn").addEventListener("click", async () => {
   if (isLens(state.scene)) return;
-  const preset = $("presetSelect").value;
-  const res = await api(`/api/presets/${encodeURIComponent(preset)}/${encodeURIComponent(state.slug)}`);
-  state.scenes[state.scene] = res.source;
+  const res = await api(`/api/presets/${encodeURIComponent($("presetSelect").value)}/${encodeURIComponent(state.slug)}`);
   $("shaderSource").value = res.source;
-  markDirty(true);
-  buildFilm();
-  toast(`Loaded the ${$("presetSelect").selectedOptions[0].textContent.toLowerCase()} preset`);
+  draftShader(res.source);
+  toast(`Loaded the ${$("presetSelect").selectedOptions[0].textContent.toLowerCase()} preset. Use shader keeps it.`);
 });
+$("useShaderBtn").addEventListener("click", useShader);
 $("forkLensBtn").addEventListener("click", forkLens);
 $("forkLensBtn2").addEventListener("click", forkLens);
 
-$("saveBtn").addEventListener("click", saveTheme);
-$("applyBtn").addEventListener("click", applyThemeLive);
-$("resetBtn").addEventListener("click", async () => {
-  state.raw = { ...state.original };
-  state.scenes = { ...state.originalScenes };
-  settle();
-  markDirty(false);
-  renderPalette();
-  state.scene = "";
-  await runPreview();
-  syncShaderTab();
-  toast("Reset unsaved changes");
-});
-
-$("healthBadge").addEventListener("click", () => {
-  const list = issues();
-  if ($("shaderLog").classList.contains("has-error")) list.unshift($("shaderLog").textContent);
-  $("healthBody").innerHTML = list.length
-    ? `<ul class="problem-list">${list.map(p => `<li>${esc(p)}</li>`).join("")}</ul>`
-    : `<p style="margin:0;color:var(--ok)">Every WCAG 4.5:1 contrast, 10/255 glass gap and contract ${CONTRACT_VERSION} shader check passes.</p>`;
-  $("healthDialog").showModal();
-});
+$("undoBtn").addEventListener("click", () => walkBack("undo"));
+$("versionsBtn").addEventListener("click", () => $("versionsDialog").showModal());
+$("applyBtn").addEventListener("click", () => enqueue(useOnDesktop));
+$("healthBadge").addEventListener("click", openChecks);
 
 $("newThemeBtn").addEventListener("click", () => {
   $("newSlug").value = "";
@@ -1863,16 +1861,16 @@ $("newThemeForm").addEventListener("submit", async e => {
   e.preventDefault();
   $("newThemeError").textContent = "";
   try {
-    const res = await api("/api/themes/create", {
+    const theme = await api("/api/themes/create", {
       slug: $("newSlug").value.trim().toLowerCase(),
       cloneFrom: $("newBaseSelect").value,
       mode: $("newModeSelect").value,
       preset: $("newPresetSelect").value,
     });
     $("newThemeDialog").close();
-    await refreshThemeList(res.theme.slug);
-    await loadTheme(res.theme.slug);
-    toast(`Created ${res.theme.slug}`);
+    await refreshThemeList(theme.slug);
+    await enqueue(() => loadTheme(theme.slug));
+    toast(`Made ${theme.displayName} in your themes`);
   } catch (err) {
     $("newThemeError").textContent = err.message;
   }
@@ -1966,13 +1964,13 @@ $("captureBgBtn").addEventListener("click", async () => {
 });
 
 addEventListener("keydown", e => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+  const tag = e.target?.tagName, typing = (tag === "INPUT" && e.target.type !== "range") || tag === "TEXTAREA" || tag === "SELECT";
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey && !typing) {
     e.preventDefault();
-    saveTheme();
+    if (state.undo !== null) walkBack("undo");
     return;
   }
-  const tag = e.target?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "v" && !e.repeat) speaking = true;
   if (e.key === "n") $("openWinBtn").click();
   if (e.key === "g") setGray(!state.gray);
@@ -1981,7 +1979,6 @@ addEventListener("keydown", e => {
 addEventListener("keyup", e => { if (e.key === "v") speaking = false; });
 new ResizeObserver(() => arrange()).observe(canvas);
 
-// ---- Boot, and the page's own address: ?theme=&tab=&view=&wallpaper=&gray=1&empty=1&menu=1&dialog=material|new
 
 renderAxes();
 buildCompass();
@@ -1991,10 +1988,10 @@ state.lenses = lensData.lenses;
 const initial = await refreshThemeList(params.get("theme"));
 await loadTheme(initial);
 if (params.get("tab")) setTab(params.get("tab"));
-if (params.get("view")) setView(params.get("view"));
 if (params.get("gray") === "1") setGray(true);
 if (params.get("empty") === "1") setEmpty(true);
 if (params.get("menu") === "1") setMenu(true);
 if (params.get("dialog") === "material") openMaterialDialog();
 if (params.get("dialog") === "new") $("newThemeBtn").click();
+if (params.get("dialog") === "versions") $("versionsDialog").showModal();
 document.documentElement.dataset.ready = "1";

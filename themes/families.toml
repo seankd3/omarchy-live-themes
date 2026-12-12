@@ -1,0 +1,27 @@
+[worlds]
+title = "Showcase worlds"
+themes = ["jarvis", "tron-legacy", "oblivion", "evangelion", "the-matrix", "roadster", "wii", "nancy-grace-roman"]
+
+[instruments]
+title = "Showcase materials"
+themes = ["liquid-glass", "ferrofluid", "zen-pond", "optical-prism", "drafting-table", "tektronix"]
+
+[flagship]
+title = "Flagship dark"
+themes = ["tokyo-night", "catppuccin", "nord", "gruvbox"]
+
+[paper]
+title = "Light and paper"
+themes = ["catppuccin-latte", "flexoki-light", "rose-pine", "lupine", "white"]
+
+[botanical]
+title = "Botanical and warm dark"
+themes = ["everforest", "kanagawa", "jade-horse", "miasma", "ristretto"]
+
+[atmospheric]
+title = "Sci-fi, retro and atmospheric"
+themes = ["lumon", "retro-82", "hackerman", "starship", "ethereal"]
+
+[tactical]
+title = "Monochrome, obsidian and tactical"
+themes = ["matte-black", "vantablack", "solitude", "last-horizon", "anduril-bluechip"]

@@ -1,11 +1,12 @@
 # Omarchy Live Themes
 
-A live-theming toolkit, nine showcase themes, and live material upgrades for
-23 stock [Omarchy](https://omarchy.org) themes whose background is alive and
-drawn around your windows, in the same frame as the windows. Windows turn to
-glass with their text kept solid, and Files, its folders, btop, T3 Code, the
-shell bar, and the dictation popup take the theme's full material look. The
-world keeps moving while you can see it, and holds still with *No animations*.
+A live-theming toolkit, fourteen showcase themes, and live material upgrades
+for 24 stock [Omarchy](https://omarchy.org) themes whose background is alive
+and drawn around your windows, in the same frame as the windows. Windows turn
+to glass with their text kept solid, and Files, its folders, btop, T3 Code,
+the shell bar, and the dictation popup take the theme's full material look.
+The world keeps moving while you can see it, and holds still with *No
+animations*.
 
 ## Live in motion
 
@@ -14,17 +15,27 @@ world keeps moving while you can see it, and holds still with *No animations*.
 | ![Tron Legacy live](assets/tron-legacy-live.gif) **Tron Legacy** in motion | ![Wii live](assets/wii-live.gif) **Wii** in motion |
 | ![Dictation OSD live](assets/dictation-osd-live.gif) **Themed dictation OSD** | |
 
-## Showcase themes
+The themes come in the families of [`themes/families.toml`](themes/families.toml),
+which the Theme Studio's pickers group them by, in the same order as here.
+
+## Showcase worlds
 
 | | |
 |---|---|
 | ![Jarvis](themes/jarvis/preview.png) **Jarvis** (Iron Man) | ![Tron Legacy](themes/tron-legacy/preview.png) **Tron Legacy** |
 | ![Oblivion](themes/oblivion/preview.png) **Oblivion** | ![Evangelion](themes/evangelion/preview.png) **Evangelion** |
 | ![The Matrix](themes/the-matrix/preview.png) **The Matrix** | ![Roadster](themes/roadster/preview.png) **Roadster** (the 2026 Tesla Roadster's UI) |
-| ![Wii](themes/wii/preview.png) **Wii** (Nintendo Wii System Menu) | ![Liquid Glass](themes/liquid-glass/preview.png) **Liquid Glass** (optical frosted crystal & chromatic rims) |
-| ![Nancy Grace Roman](themes/nancy-grace-roman/preview.png) **Nancy Grace Roman** (NASA Roman & JWST deep-space mosaics with twinkling starlight glass) | |
+| ![Wii](themes/wii/preview.png) **Wii** (Nintendo Wii System Menu) | ![Nancy Grace Roman](themes/nancy-grace-roman/preview.png) **Nancy Grace Roman** (NASA Roman & JWST deep-space mosaics with twinkling starlight glass) |
 
-## Upgraded stock Omarchy themes (23)
+## Showcase materials
+
+| | |
+|---|---|
+| ![Liquid Glass](themes/liquid-glass/preview.png) **Liquid Glass** (optical frosted crystal & chromatic rims) | ![Ferrofluid](themes/ferrofluid/preview.png) **Ferrofluid** (heavy black magnetic fluid that heaves toward nearby windows) |
+| ![Zen Pond](themes/zen-pond/preview.png) **Zen Pond** (a shallow-water pond over an ink-jade bed, with koi under the glass) | ![Optical Prism](themes/optical-prism/preview.png) **Optical Prism** (flint glass on an anodized optical bench) |
+| ![Drafting Table](themes/drafting-table/preview.png) **Drafting Table** (archival vellum and a non-photo-blue grid) | ![Tektronix](themes/tektronix/preview.png) **Tektronix** (an oscilloscope graticule in P31 phosphor) |
+
+## Upgraded stock Omarchy themes (24)
 
 Every stock Omarchy theme gets a live world, its own `backdrop.frag` or a lens
 from `lenses/` named in `colors.toml` (`lens = "oil-brushstrokes"`), material
@@ -36,8 +47,31 @@ editor themes and skipping hardware-gated themes on non-matching machines), and
 - **Flagship dark:** `tokyo-night`, `catppuccin`, `nord`, `gruvbox`
 - **Light and paper:** `catppuccin-latte`, `flexoki-light`, `rose-pine`, `lupine`, `white`
 - **Botanical and warm dark:** `everforest`, `kanagawa`, `jade-horse`, `miasma`, `ristretto`
-- **Sci-fi, retro, and atmospheric:** `lumon`, `retro-82`, `hackerman`, `starship`
-- **Monochrome, obsidian, and tactical:** `matte-black`, `vantablack`, `solitude`, `last-horizon`, `anduril-bluechip`
+- **Sci-fi, retro and atmospheric:** `lumon`, `retro-82`, `hackerman`, `starship`, `ethereal`
+- **Monochrome, obsidian and tactical:** `matte-black`, `vantablack`, `solitude`, `last-horizon`, `anduril-bluechip`
+
+## Theme Studio
+
+Open **Appearance > Theme Studio** in the Omarchy menu. Search by theme
+name, family, mode or material. **Surface** changes how windows look,
+**Color** edits the palette, and **World** sets the background and light.
+
+Choose **Open Web Workbench** or run `tools/live-theme studio` to try a
+theme on a simulated desktop. You can also create themes and materials,
+add wallpapers and edit shaders. **Use shader** checks the shader with
+`glslang` before saving it.
+
+Drag a control to preview a change. Release it to keep the change.
+Increasing **Transparency** makes windows clearer in both editors.
+Changes to the active theme appear on the desktop. For another theme,
+choose **Use on desktop** when you're ready to switch.
+
+**Undo** (Ctrl+Z) works across both editors and after a restart. The
+workbench's **Versions** menu restores any of the last 40 versions.
+The full history in `~/.local/state/omarchy-cinema/versions/` includes
+the original files and any hand edits found at the next Studio change.
+New themes and edits to Omarchy's stock themes go into
+`~/.config/omarchy/themes/`. Editing a linked theme updates its source.
 
 ## Material icon sets
 
@@ -123,7 +157,7 @@ minutes:
 
 - **One CLI (`tools/live-theme`):**
   - `tools/live-theme new my-theme --light` (or `--dark`) scaffolds a working
-    live theme with material tokens and a contract-16 starter shader.
+    live theme with material tokens and a starter shader for the current contract.
   - `tools/live-theme check themes/my-theme` compiles the shader and verifies
     all four guarantees (glass gap >= 10/255, WCAG text >= 4.5:1, control
     contrast >= 3:1, zero-blur elevation).

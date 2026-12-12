@@ -6,6 +6,8 @@
   "contrast.tip": "Text on glass %1 · Muted %2 · Glass gap %3",
   "metric.fgOnGlass": "Text %1",
   "metric.mutedOnGlass": "Muted %1",
+  "metric.onAccent": "Accent %1",
+  "metric.focusOnGlass": "Focus %1",
   "metric.minGlassGap": "Gap %1",
   "tab.surface": "Surface",
   "tab.color": "Color",
@@ -60,7 +62,7 @@
   "light.rim": "Rim",
   "web": "Open Web Workbench ↗",
   "webTip": "Edit shaders and upload wallpapers in the browser studio",
-  "revert": "Revert",
-  "revertTip": "Put the theme back as it was when the studio opened",
+  "undo": "Undo",
+  "undoTip": "Put the theme back one version (Ctrl+Z); every change is kept, here and in the workbench",
   "done": "Done"
 }

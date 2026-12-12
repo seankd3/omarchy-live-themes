@@ -7,7 +7,6 @@
 <title>Theme Studio</title>
 <link rel="icon" type="image/png" href="/studio/icon.png">
 <link rel="stylesheet" href="/studio/studio.css">
-<style id="specimen-theme-css"></style>
 </head>
 <body>
 <header class="topbar">
@@ -24,26 +23,20 @@
     <button id="newThemeBtn" class="btn btn-quiet" type="button">+ New Theme</button>
   </div>
 
-  <div class="segmented" id="viewControl" role="tablist" aria-label="Stage view">
-    <button class="seg active" data-val="desktop" role="tab" type="button">Desktop</button>
-    <button class="seg" data-val="specimen" role="tab" type="button">Specimen</button>
-    <button class="seg" data-val="split" role="tab" type="button">Split</button>
-  </div>
-
   <div class="bar-group end">
     <button id="healthBadge" class="health ok" type="button" title="Contrast, glass and shader checks"><i></i><span>Checks OK</span></button>
-    <button id="resetBtn" class="btn btn-quiet" type="button" disabled>Reset</button>
-    <button id="saveBtn" class="btn btn-secondary" type="button" title="Save and build the theme (Ctrl+S)">Save</button>
-    <button id="applyBtn" class="btn btn-primary" type="button" title="Save, build and apply to the desktop">Apply Live</button>
+    <button id="undoBtn" class="btn btn-quiet" type="button" disabled>Undo</button>
+    <button id="versionsBtn" class="btn btn-secondary" type="button" title="Every change kept, to put back">Versions</button>
+    <button id="applyBtn" class="btn btn-primary" type="button" title="Put this theme on the desktop">Use on desktop</button>
   </div>
 </header>
 
 <main class="workspace">
-  <section id="stage" class="stage view-desktop">
+  <section id="stage" class="stage">
     <div class="pane desktop-pane">
       <canvas id="desk"></canvas>
       <div class="hud" role="toolbar" aria-label="Desktop">
-        <span id="shaderStatus" class="hud-status"><i></i><b>Loading</b><em></em></span>
+        <span id="shaderStatus" class="hud-status"><i></i><b>Loading</b></span>
         <label class="hud-select">
           <select id="wallpaperSelect" aria-label="Wallpaper"></select>
           <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
@@ -61,59 +54,13 @@
       </div>
     </div>
 
-    <div class="pane specimen-pane">
-      <div class="specimen-shell">
-        <div class="spec-sidebar">
-          <div class="spec-label">Workspace</div>
-          <div class="spec-nav-item active">Inbox</div>
-          <div class="spec-nav-item">Projects</div>
-          <div class="spec-nav-item">Themes</div>
-          <div class="spec-nav-item muted">Archive</div>
-          <div class="spec-divider"></div>
-          <div class="spec-label">Glass layers</div>
-          <div class="spec-swatches" id="glassLayerSwatches"></div>
-          <div class="spec-label">Contrast</div>
-          <div class="spec-metrics" id="specimenMetrics"></div>
-        </div>
-        <div class="spec-main">
-          <div class="spec-header">
-            <div>
-              <div class="spec-label">Live material preview</div>
-              <h2 class="spec-title" id="specimenTitle">Theme</h2>
-            </div>
-            <div class="spec-actions">
-              <button class="spec-btn spec-btn-secondary" type="button">Cancel</button>
-              <button class="spec-btn spec-btn-primary" type="button">Apply Changes</button>
-            </div>
-          </div>
-          <div class="spec-grid">
-            <div class="spec-card">
-              <div class="spec-label">Controls &amp; inputs</div>
-              <input class="spec-input" type="text" value="omarchy-live-theme" readonly>
-              <div class="spec-row">
-                <span class="spec-pill accent">Active Focus</span>
-                <span class="spec-pill success">Pass 4.5:1</span>
-                <span class="spec-pill warning">Warning</span>
-                <span class="spec-pill error">Alert</span>
-              </div>
-              <p class="spec-body">Primary body text reads cleanly on every surface, while <span class="spec-muted">muted secondary copy</span> holds at least 4.5:1 contrast.</p>
-            </div>
-            <div class="spec-card spec-terminal">
-              <div class="spec-label">Terminal &amp; ANSI</div>
-              <div class="term-lines" id="termPreview"></div>
-              <div class="ansi-grid" id="ansiSwatches"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
   </section>
 
   <aside class="inspector">
     <nav class="tabs" role="tablist" aria-label="Inspector">
-      <button class="tab active" data-tab="material" role="tab" type="button">Material</button>
+      <button class="tab active" data-tab="material" role="tab" type="button">Surface</button>
+      <button class="tab" data-tab="palette" role="tab" type="button">Color</button>
       <button class="tab" data-tab="world" role="tab" type="button">World</button>
-      <button class="tab" data-tab="palette" role="tab" type="button">Palette</button>
       <button class="tab" data-tab="shader" role="tab" type="button">Shader</button>
     </nav>
 
@@ -192,6 +139,7 @@
             </select>
           </label>
           <button id="applyPresetBtn" class="btn btn-quiet" type="button">Load preset</button>
+          <button id="useShaderBtn" class="btn btn-primary" type="button" disabled>Shader in use</button>
         </div>
         <textarea id="shaderSource" class="code-editor" spellcheck="false" aria-label="Fragment shader"></textarea>
         <pre id="shaderLog" class="shader-log"></pre>
@@ -210,6 +158,17 @@
     <button class="icon-close" type="button" data-close="healthDialog" aria-label="Close">×</button>
   </div>
   <div id="healthBody" class="modal-body"></div>
+</dialog>
+
+<dialog id="versionsDialog" class="modal">
+  <div class="modal-head">
+    <div>
+      <h3>Versions</h3>
+      <p class="modal-sub">Every change either Studio made, newest first. Restoring one is a change too, so it can be undone.</p>
+    </div>
+    <button class="icon-close" type="button" data-close="versionsDialog" aria-label="Close">×</button>
+  </div>
+  <ol id="versionsList" class="modal-body versions"></ol>
 </dialog>
 
 <dialog id="materialDialog" class="modal">

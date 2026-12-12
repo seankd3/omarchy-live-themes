@@ -6,19 +6,28 @@ its own so no material of the real user's is read or written:
 - a material's name, scope, keys and values, a lens's name and an upload's
   bytes and name are each refused when they are anything but what they say;
 - /api/materials, /api/lenses and /api/lens/<name> give what is on disk;
+- /api/themes lists the checkout's and Omarchy's themes once each, in
+  themes/families.toml's families and order, and the workbench opens one
+  only Omarchy has;
 - every theme's settings are tools/materials.py's, and kanagawa (a lens on
-  lacquer) and wii (opaque porcelain) are what they say;
+  lacquer) and wii (opaque porcelain) are what they say; /api/fields gives
+  the door's own spans;
 - a material saved to the user's library, and one saved to a theme, resolve
   through tools/materials.py as the studio said they would;
-- an upload lands in the theme's backgrounds/ under a name of slug letters.
+- an upload lands in the theme's backgrounds/ under a name of slug letters;
+- an edit goes through the panel's door: what it refuses is refused, a
+  shader that does not compile is never kept, each change is a version, and
+  Undo and restore walk them, material.toml too;
+- every theme is in exactly one family, and README names each.
 
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
-dark, and holds the page to what it draws: the five lens and film themes
-move on their own, a setting dragged changes the glass, an ink edited
-redraws the apps, Menu opens Omarchy's menu legibly over kanagawa,
-and it saves the five views a reviewer reads.
+dark, on the user's own copies of the themes it changes, and holds the page
+to what it draws: the five lens and film themes move on their own, a setting
+dragged changes the glass, an ink edited redraws the apps, Menu opens
+Omarchy's menu legibly over kanagawa, and it saves the five views a reviewer
+reads.
 
-    tools/check-studio [--shots DIR]
+    tools/check-studio [--smoke | --shots DIR]
 """
 
 import argparse
@@ -32,11 +41,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import materials  # noqa: E402
+
+CONTRACT = re.search(r"^// omarchy-cinema contract (\d+)$", (ROOT / "plugin/contract.glsl").read_text(), re.M).group(1)
 
 failures = []
 
@@ -91,8 +103,8 @@ def doors(studio, home):
     # Who may ask.
     check(s.request("GET", "/api/themes", headers={"Host": "evil.example:80"})[0] == 403, "a request naming another host is refused")
     check(s.request("GET", "/api/themes", headers={"Origin": "http://evil.example"})[0] == 403, "a request from another origin is refused")
-    check(s.request("POST", "/api/preview", {"slug": "wii", "colors": {}}, token=False)[0] == 403, "a write without the token is refused")
-    check(s.request("POST", "/api/preview", {"slug": "wii", "colors": {}}, headers={"X-Studio-Token": "wrong"})[0] == 403, "a write with a wrong token is refused")
+    check(s.request("POST", "/api/look", {"slug": "wii", "colors": {}}, token=False)[0] == 403, "a write without the token is refused")
+    check(s.request("POST", "/api/look", {"slug": "wii", "colors": {}}, headers={"X-Studio-Token": "wrong"})[0] == 403, "a write with a wrong token is refused")
     check(s.request("POST", "/api/materials/save", {"name": "x", "settings": {}}, token=False)[0] == 403, "a material saved without the token is refused")
     check(s.request("POST", "/api/theme/wii/upload-wallpaper", {"filename": "a.png", "data": ""}, token=False)[0] == 403, "an upload without the token is refused")
 
@@ -125,23 +137,35 @@ def doors(studio, home):
     status, src = s.request("GET", "/api/lens/woodblock-sea")
     check(status == 200 and src.decode() == (ROOT / "lenses/woodblock-sea.frag").read_text(), "/api/lens/woodblock-sea serves its source")
 
-    # Every theme's settings are the rule's.
     _, listing = s.json("GET", "/api/themes")
+    listed = [t["slug"] for t in listing.get("themes", [])]
+    checkout = {p.name for p in (ROOT / "themes").iterdir() if (p / "colors.toml").is_file()}
+    check(set(listed) == checkout | {"plain-night"} and len(listed) == len(set(listed)), f"/api/themes lists the checkout's {len(checkout)} themes and Omarchy's own, once each")
+    fam = {t["slug"]: t["familyTitle"] for t in listing.get("themes", [])}
+    check(fam.get("plain-night") == "Omarchy" and fam.get("wii") == "Showcase worlds" and fam.get("gruvbox") == "Flagship dark", "each theme is in its family, an Omarchy-only one in Omarchy")
+    order = list(dict.fromkeys(t["family"] for t in listing.get("themes", [])))
+    check(order == [*tomllib.loads((ROOT / "themes/families.toml").read_text()), "omarchy"], f"the families come in families.toml's order {order}")
     wrong = []
-    for theme in listing.get("themes", []):
-        _, t = s.json("GET", f"/api/theme/{theme['slug']}")
-        if t.get("resolved_colors") != materials.settings(ROOT / "themes" / theme["slug"])[0]:
-            wrong.append(theme["slug"])
-    check(len(listing.get("themes", [])) >= 30 and not wrong, f"{len(listing.get('themes', []))} themes resolve as tools/materials.py does" + (f" (not {wrong})" if wrong else ""))
+    for slug in listed:
+        _, t = s.json("GET", f"/api/theme/{slug}")
+        folder = ROOT / "themes" / slug if slug in checkout else home / "stock" / slug
+        if t.get("resolved") != materials.settings(folder)[0]:
+            wrong.append(slug)
+    check(not wrong, f"{len(listed)} themes resolve as tools/materials.py does" + (f" (not {wrong})" if wrong else ""))
+    _, plain = s.json("GET", "/api/theme/plain-night")
+    check(plain.get("stockOnly") is True and plain.get("world") == "still", "the workbench opens a theme only Omarchy has, which it could not before")
 
     _, k = s.json("GET", "/api/theme/kanagawa")
-    check(k.get("active_lens") == "woodblock-sea" and "lenses/woodblock-sea.frag" in k.get("scenes", {}), "kanagawa draws the woodblock-sea lens, its source in its scenes")
-    check(k.get("material") == "lacquer" and k.get("sources", {}).get("gloss") == "builtin" and k["raw_colors"].get("tooth") == "0.35", "kanagawa is lacquer, its gloss inherited and its tooth (grain) its own")
-    check(k.get("resolved_colors", {}).get("gloss") == "0.95" and "gloss" not in k.get("raw_colors", {}), "kanagawa's raw colours and resolved settings are told apart")
+    check(k.get("world") == "woodblock-sea" and "lenses/woodblock-sea.frag" in k.get("scenes", {}), "kanagawa draws the woodblock-sea lens, its source in its scenes")
+    check(k.get("material") == "lacquer" and k.get("inheritedSources", {}).get("gloss") == "builtin" and k["raw"].get("tooth") == "0.35", "kanagawa is lacquer, its gloss inherited and its tooth (grain) its own")
+    check(k.get("resolved", {}).get("gloss") == "0.95" and "gloss" not in k.get("raw", {}), "kanagawa's raw colours and resolved settings are told apart")
     _, w = s.json("GET", "/api/theme/wii")
-    check(w.get("material") == "porcelain" and w.get("resolved_colors", {}).get("glass") == "1", "wii is opaque porcelain")
-    check(w.get("active_lens") == "backdrop.frag" and "backdrop.frag" in w.get("scenes", {}), "wii draws its own backdrop.frag")
-    check(w.get("inherited_sources", {}).get("specular") == "builtin" and w.get("has_theme_material") is False, "wii's specular comes from porcelain, and it has no material.toml")
+    check(w.get("material") == "porcelain" and w.get("resolved", {}).get("glass") == "1", "wii is opaque porcelain")
+    check(w.get("world") == "backdrop.frag" and "backdrop.frag" in w.get("scenes", {}), "wii draws its own backdrop.frag")
+    check(w.get("inheritedSources", {}).get("specular") == "builtin" and w.get("hasThemeMaterial") is False, "wii's specular comes from porcelain, and it has no material.toml")
+    _, f = s.json("GET", "/api/fields")
+    check(f.get("fields", {}).get("glass", {}).get("min") == 0.2 and "alert" in f.get("materialKeys", []) and "accent" not in f.get("materialKeys", []),
+          "/api/fields gives the workbench the door's own spans: glass from 0.2, as the panel")
 
 
 def writes(studio, home):
@@ -156,35 +180,74 @@ def writes(studio, home):
     check(listed.get("source") == "user" and listed.get("base") == "porcelain", "/api/materials lists it as the user's, started from porcelain")
     theme = Path(tempfile.mkdtemp(prefix="check-studio-theme-"))
     (theme / "colors.toml").write_text('background = "#101418"\nforeground = "#e0e4ea"\nmaterial = "studio-check"\nrim = "0.1"\n')
-    _, preview = s.json("POST", "/api/preview", {"slug": "check-studio-none", "colors": materials.read(theme / "colors.toml")})
-    check(preview.get("resolved_colors") == materials.settings(theme)[0], "a theme naming it resolves in the studio as tools/materials.py resolves it")
+    _, seen = s.json("POST", "/api/look", {"slug": "gruvbox", "colors": materials.read(theme / "colors.toml")})
+    check(seen.get("resolved") == materials.settings(theme)[0], "a theme naming it resolves in the studio as tools/materials.py resolves it")
     shutil.rmtree(theme)
 
-    # A theme's own material and an upload, in a theme made for the check
-    # and removed after it.
-    slug = f"check-studio-{os.getpid()}"
-    target = ROOT / "themes" / slug
-    try:
-        target.mkdir()
-        (target / "colors.toml").write_text('background = "#f2f2f2"\nforeground = "#202020"\nmuted = "#5c5c5c"\naccent = "#2a6fdb"\n')
-        shutil.copy(ROOT / "lenses/still.frag", target / "backdrop.frag")
-        status, _ = s.json("POST", "/api/materials/save", {"name": "local", "base": "metal", "scope": "theme", "slug": slug, "settings": {"gloss": "0.6"}})
-        check(status == 200 and (target / "material.toml").is_file(), "a theme material is written to the theme's material.toml")
-        _, t = s.json("GET", f"/api/theme/{slug}")
-        check(t.get("has_theme_material") and t.get("theme_material") == {"base": "metal", "gloss": "0.6"}, "the theme reads it back, on metal")
-        check(t.get("resolved_colors") == materials.settings(target)[0] and t["resolved_colors"].get("gloss") == "0.6" and t.get("sources", {}).get("gloss") == "theme",
-              "its settings are metal under material.toml under colors.toml")
-        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
-        status, up = s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "../../Evil Name!.png", "data": "data:image/png;base64," + png})
-        check(status == 200 and up.get("filename") == "evil-name.png" and (target / "backgrounds/evil-name.png").is_file(), "an upload lands in backgrounds/ under a name of slug letters")
-        status, up = s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "evil name.png", "data": png})
-        check(status == 200 and up.get("filename") == "evil-name-2.png", "a second upload of that name takes the next name")
-        check(s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "a.png", "data": base64.b64encode(b"#!/bin/sh\n").decode()})[0] == 400, "an upload that is no image is refused")
-        big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * (12 * 1024 * 1024)).decode()
-        check(s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "a.png", "data": big})[0] == 400, "an upload over 12 MB is refused")
-        check(sorted(p.name for p in (target / "backgrounds").iterdir()) == ["evil-name-2.png", "evil-name.png"], "nothing else reached backgrounds/")
-    finally:
-        shutil.rmtree(target, ignore_errors=True)
+    slug = "check-studio"
+    target = home / "home/.config/omarchy/themes" / slug
+    target.mkdir(parents=True)
+    (target / "colors.toml").write_text('background = "#f2f2f2"\nforeground = "#202020"\nmuted = "#5c5c5c"\naccent = "#2a6fdb"\n')
+    shutil.copy(ROOT / "lenses/still.frag", target / "backdrop.frag")
+    with (target / "colors.toml").open("a") as f:
+        f.write('material = "smoked"\ngloss = "0.6"\nreach = "138"\n')
+    found = (target / "colors.toml").read_text()
+    status, _ = s.json("POST", "/api/materials/save", {"name": "local", "base": "metal", "scope": "theme", "slug": slug, "settings": {"gloss": "0.6", "reach": "138"}})
+    check(status == 200 and (target / "material.toml").is_file(), "a theme material is written to the theme's material.toml")
+    _, t = s.json("GET", f"/api/theme/{slug}")
+    check(not {"gloss", "reach", "material"} & t["raw"].keys() and t["undo"] == 0 and len(t["versions"]) == 2,
+          "saving a theme material moves the overrides and clears their old keys in one version")
+    check(t["themeMaterial"].get("reach") == "138", "a material keeps shader reach between slider steps")
+    check(t.get("hasThemeMaterial") and t.get("themeMaterial") == {"base": "metal", "gloss": "0.6", "reach": "138"}, "the theme reads it back, on metal")
+    check(t.get("resolved") == materials.settings(target)[0] and t["resolved"].get("gloss") == "0.6" and t.get("inheritedSources", {}).get("gloss") == "theme",
+          "its settings are metal under material.toml under colors.toml")
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+    status, up = s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "../../Evil Name!.png", "data": "data:image/png;base64," + png})
+    check(status == 200 and up.get("filename") == "evil-name.png" and (target / "backgrounds/evil-name.png").is_file(), "an upload lands in backgrounds/ under a name of slug letters")
+    status, up = s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "evil name.png", "data": png})
+    check(status == 200 and up.get("filename") == "evil-name-2.png", "a second upload of that name takes the next name")
+    check(s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "a.png", "data": base64.b64encode(b"#!/bin/sh\n").decode()})[0] == 400, "an upload that is no image is refused")
+    big = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * (12 * 1024 * 1024)).decode()
+    check(s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "a.png", "data": big})[0] == 400, "an upload over 12 MB is refused")
+    check(sorted(p.name for p in (target / "backgrounds").iterdir()) == ["evil-name-2.png", "evil-name.png"], "nothing else reached backgrounds/")
+
+    held = (target / "colors.toml").read_text()
+    for patch, why in (({"glass": "0.1"}, "glass under the panel's floor"), ({"tooth": '0.3"\nlens = "still'}, "a value that breaks its line"),
+                       ({"accent": "red"}, "an ink that is no colour"), ({"rest_fps": "30"}, "a key no Studio sets"), ({"alert": "pink"}, "a word that is no choice")):
+        check(s.json("POST", f"/api/theme/{slug}/edit", {"patch": patch})[0] == 400 and (target / "colors.toml").read_text() == held, f"an edit of {why} is refused")
+    for source, why in (("void main() {}", "a shader with no contract line"),
+                        (f"// omarchy-cinema contract {CONTRACT}\nvec4 backdrop(vec2 px) {{ return nope; }}\n", "a shader that does not compile")):
+        code, res = s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {"backdrop.frag": source}})
+        check(code == 400 and (target / "backdrop.frag").read_text() == (ROOT / "lenses/still.frag").read_text(), f"{why} is refused, the shader in use kept ({res.get('error', '')[:60]})")
+    for name in ("../colors.toml", "colors.toml", "material.toml", "backgrounds/../../x.frag"):
+        check(s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {name: "x"}})[0] == 400, f"a scene named {name!r}, no shader file of the theme's, is refused")
+    _, a = s.json("POST", f"/api/theme/{slug}/edit", {"patch": {"glass": "0.5"}})
+    _, b = s.json("POST", f"/api/theme/{slug}/edit", {"patch": {"accent": "#AA3300", "elevation": "glow"}})
+    check(b.get("raw", {}).get("glass") == "0.5" and b["raw"].get("accent") == "#aa3300" and b["raw"].get("elevation") == "glow", "edits land in colors.toml, checked and lowercased")
+    labels = [v["label"] for v in b.get("versions", [])]
+    check(labels[:2] == ["accent #AA3300, elevation glow", "glass 0.5"] and labels[-1] == "As found" and b.get("undo") == a["versions"][0]["id"],
+          f"each is a version, newest first, the theme as found last {labels}")
+    _, u1 = s.json("POST", f"/api/theme/{slug}/undo", {})
+    _, u2 = s.json("POST", f"/api/theme/{slug}/undo", {})
+    check(u1.get("raw", {}).get("accent") == "#2a6fdb" and u1["raw"].get("glass") == "0.5" and "glass" not in u2.get("raw", {}),
+          "Undo steps back one version, then the next")
+    while u2.get("undo") is not None:
+        _, u2 = s.json("POST", f"/api/theme/{slug}/undo", {})
+    check((target / "colors.toml").read_text() == found and not (target / "material.toml").exists(),
+          "Undo walks back to the theme as found, material.toml taken away again")
+    _, r = s.json("POST", f"/api/theme/{slug}/restore", {"version": b["versions"][0]["id"]})
+    check(r.get("raw", {}).get("elevation") == "glow" and r.get("hasThemeMaterial"), "a version restored puts every file back, material.toml too")
+    before = (target / "colors.toml").read_text()
+    check(s.json("POST", f"/api/theme/{slug}/show", {"patch": {"glass": "0.4"}})[0] == 200 and (target / "colors.toml").read_text() == before,
+          "a drag shown on a theme not on the desktop writes nothing")
+
+    data = tomllib.loads((ROOT / "themes/families.toml").read_text())
+    placed = [t for fam in data.values() for t in fam["themes"]]
+    checkout = sorted(p.name for p in (ROOT / "themes").iterdir() if (p / "colors.toml").is_file())
+    check(sorted(placed) == checkout, f"every theme is in exactly one family {sorted(set(checkout) ^ set(placed)) or ''}")
+    readme = (ROOT / "README.md").read_text()
+    unnamed = [t for t in placed if f"themes/{t}/preview.png" not in readme and f"`{t}`" not in readme] + [f["title"] for f in data.values() if f["title"] not in readme]
+    check(not unnamed, f"README names every family and every theme in it {unnamed or ''}")
 
 
 # ---- Headless Chromium over --remote-debugging-pipe: no packages needed.
@@ -302,15 +365,19 @@ def changed(a, b, levels=3):
     return sum(abs(x - y) >= levels for x, y in zip(a["grey"], b["grey"])) / len(a["grey"])
 
 
-def edited(browser, act):
-    """The share of pixels an edit changed, and the share the desktop
-    changed on its own over the same time just before it."""
-    a = sample(browser)
-    time.sleep(0.5)
-    b = sample(browser)
-    browser.eval(act)
-    time.sleep(0.5)
-    return changed(b, sample(browser)), changed(a, b)
+def edited(browser, act, *, animate=False):
+    if not animate:
+        browser.eval("(() => { const t = performance.now(); performance.now = () => t; })()")
+    try:
+        a = sample(browser)
+        time.sleep(0.5)
+        b = sample(browser)
+        browser.eval(act)
+        time.sleep(0.5)
+        return changed(b, sample(browser)), changed(a, b)
+    finally:
+        if not animate:
+            browser.eval("delete performance.now")
 
 
 def slide(key, value):
@@ -323,13 +390,45 @@ def slide(key, value):
 
 
 def shots(studio, out, home):
-    binary = next((b for b in ("chromium", "chromium-browser", "google-chrome") if shutil.which(b)), None)
+    binary = next((b for b in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
     if not binary:
-        raise SystemExit("--shots needs chromium on PATH")
-    out.mkdir(parents=True, exist_ok=True)
+        raise SystemExit("Browser checks need Chromium on PATH")
     profile = tempfile.mkdtemp(prefix="check-studio-chromium-")
     browser = Chromium(binary, profile)
     try:
+        browser.open(f"{studio.url}/?theme=optical-prism&gray=1&empty=1")
+        check(browser.eval("""(() => {
+            const desk = document.querySelector("#desk"), bar = document.querySelector(".hud");
+            const ready = desk.classList.contains("gray") && document.querySelector("#emptyBtn.active");
+            document.querySelector("#grayBtn").click();
+            document.querySelector("#openWinBtn").click();
+            return !!ready && !desk.classList.contains("gray") && !document.querySelector("#emptyBtn.active")
+              && desk.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
+        })()"""), "the toolbar switches views and leaves the entire preview visible")
+        frame = sample(browser)
+        check(not frame["error"] and frame["sd"] > 4, f"the workbench starts and draws a theme (spread {frame['sd']:.1f}, {frame['error'] or 'no shader errors'})")
+        browser.eval(slide("Transparency", "29"))
+        check(browser.eval("document.querySelector('.axis-value').textContent") == "29%", "transparency increases to the right, as in the panel")
+        # A release and a material save can happen before either request returns.
+        browser.eval("""(() => {
+            document.querySelector('.axis input[type=range]').dispatchEvent(new Event('change'));
+            document.querySelector('#newMaterialBtn').click();
+            document.querySelector('#materialName').value = 'prism';
+            document.querySelector('[name=materialScope][value=theme]').checked = true;
+            document.querySelector('#materialForm').requestSubmit();
+        })()""")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not browser.eval("document.querySelectorAll('#versionsList li').length >= 3"):
+            time.sleep(0.1)
+        _, saved = studio.json("GET", "/api/theme/optical-prism")
+        check(saved["themeMaterial"].get("glass") == "0.71" and "glass" not in saved["raw"],
+              "the material receives the last slider release with no override left behind")
+        _, previous = studio.json("POST", "/api/theme/optical-prism/undo", {})
+        check(not previous["hasThemeMaterial"] and previous["raw"].get("glass") == "0.71",
+              "one Undo removes the material and leaves the preceding slider edit")
+        if not out:
+            return
+        out.mkdir(parents=True, exist_ok=True)
         # The worlds move on their own.
         for slug in ("kanagawa", "gruvbox", "nord", "tokyo-night", "everforest"):
             browser.open(f"{studio.url}/?theme={slug}&empty=1")
@@ -347,9 +446,9 @@ def shots(studio, out, home):
         # white, where a lift toward white is under a level: its specular and
         # a rim above 0 show by the shade on the side turned from the light.
         cases = [
-            ("wii", "Tooth", "1"), ("wii", "Rim", "-1"), ("wii", "Specular", "1"), ("wii", "Rim", "1"),
-            ("matte-black", "Tooth", "1"), ("matte-black", "Rim width", "16"), ("matte-black", "Specular", "1"), ("matte-black", "Gloss", "1"),
-            ("kanagawa", "Specular", "1"), ("kanagawa", "Glass", "1"),
+            ("wii", "Texture", "100"), ("wii", "Edge light", "-100"), ("wii", "Sheen", "100"), ("wii", "Edge light", "100"),
+            ("matte-black", "Texture", "100"), ("matte-black", "Edge width", "16"), ("matte-black", "Sheen", "100"), ("matte-black", "Gloss", "100"),
+            ("kanagawa", "Sheen", "100"), ("kanagawa", "Transparency", "0"),
         ]
         for slug, key, value in cases:
             browser.open(f"{studio.url}/?theme={slug}")
@@ -378,7 +477,7 @@ def shots(studio, out, home):
           picker.dispatchEvent(new Event('input'));
         })()""")
         check(effect >= max(0.003, 2 * drift), f"wii: blue edited redraws the apps, {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
-        effect, drift = edited(browser, "document.getElementById('openWinBtn').click()")
+        effect, drift = edited(browser, "document.getElementById('openWinBtn').click()", animate=True)
         check(effect >= max(0.02, 2 * drift), f"wii: + Window opens another app over {effect:.2%} of the desktop (it drifts {drift:.2%} on its own)")
 
         # The four views.
@@ -407,13 +506,14 @@ def shots(studio, out, home):
         browser.shot(out / "05-menu-overlay.png")
         print(f"     saved {out / '05-menu-overlay.png'}")
 
-        # The creator, used as a person uses it: the dialog still open on
-        # matte-black, a name typed, saved to the library.
+        browser.open(f"{studio.url}/?theme=matte-black&dialog=material")
         browser.eval("""(() => {
           document.getElementById('materialName').value = 'warm-glaze';
           document.getElementById('materialForm').requestSubmit();
         })()""")
-        time.sleep(1.0)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not browser.eval("document.querySelector('#identityPill').textContent.includes('Warm Glaze')"):
+            time.sleep(0.1)
         saved = home / "home/.config/omarchy/materials/warm-glaze.toml"
         tile = browser.eval("[...document.querySelectorAll('#materialGrid .mat')].find(b => b.dataset.name === 'warm-glaze')?.className || ''")
         pill = browser.eval("document.getElementById('identityPill').textContent")
@@ -429,16 +529,21 @@ def shots(studio, out, home):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--smoke", action="store_true", help="check the running browser workbench and preview controls")
     ap.add_argument("--shots", type=Path, help="also open the studio in headless Chromium and save its views here")
     args = ap.parse_args()
     home = Path(tempfile.mkdtemp(prefix="check-studio-"))
-    env = os.environ | {"HOME": str(home / "home"), "XDG_CONFIG_HOME": str(home / "home/.config")}
+    env = os.environ | {"HOME": str(home / "home"), "XDG_CONFIG_HOME": str(home / "home/.config"), "OMARCHY_PACKAGED_THEMES_PATH": str(home / "stock")}
     (home / "home").mkdir()
-    os.environ.update({"HOME": env["HOME"], "XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"]})
+    (home / "stock/plain-night").mkdir(parents=True)
+    (home / "stock/plain-night/colors.toml").write_text('background = "#101418"\nforeground = "#dde3ea"\naccent = "#5fb3ff"\n')
+    for slug in ("wii", "matte-black", "kanagawa", "optical-prism") if args.shots or args.smoke else ():
+        shutil.copytree(ROOT / "themes" / slug, home / "home/.config/omarchy/themes" / slug, ignore=shutil.ignore_patterns("icons"))
+    os.environ.update({k: env[k] for k in ("HOME", "XDG_CONFIG_HOME", "OMARCHY_PACKAGED_THEMES_PATH")})
     studio = Studio(env)
     try:
         doors(studio, home)
-        if args.shots:
+        if args.shots or args.smoke:
             shots(studio, args.shots, home)
         writes(studio, home)
     finally:
