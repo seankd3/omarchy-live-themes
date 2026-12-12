@@ -32,6 +32,8 @@ body.theme-light {
   --modal-background: var(--omarchy-surface-overlay);
   --menu-background: var(--omarchy-surface-overlay);
   --prompt-background: var(--omarchy-surface-overlay);
+  --tooltip-background: var(--omarchy-surface-overlay);
+  --tooltip-color: var(--omarchy-text-base);
   --code-background: var(--omarchy-surface-base);
 
   --interactive-normal: var(--omarchy-surface-base);
@@ -124,5 +126,6 @@ body.theme-light {
 .prompt,
 .suggestion-container,
 .tooltip {
+  background: var(--omarchy-elev-fill);
   box-shadow: var(--omarchy-elev-overlay);
 }

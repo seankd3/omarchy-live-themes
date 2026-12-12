@@ -51,6 +51,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import materials  # noqa: E402
+import themes  # noqa: E402
 
 CONTRACT = re.search(r"^// omarchy-cinema contract (\d+)$", (ROOT / "plugin/contract.glsl").read_text(), re.M).group(1)
 
@@ -163,6 +164,8 @@ def doors(studio, home):
             wrong.append(slug)
     check(not wrong, f"{len(listed)} themes resolve as tools/materials.py does" + (f" (not {wrong})" if wrong else ""))
     _, plain = s.json("GET", "/api/theme/plain-night")
+    ansi = plain["contract"]["ansi"]
+    check(ansi[0] not in ansi[1:7] and ansi[1:7] == ansi[9:15], "a minimal palette supplies visible terminal colors and their bright variants")
     check(plain.get("stockOnly") is True and plain.get("world") == "still", "the workbench opens a theme only Omarchy has, which it could not before")
 
     _, k = s.json("GET", "/api/theme/kanagawa")
@@ -420,6 +423,43 @@ def slide(key, value):
     }})()"""
 
 
+def check_popups(browser, slug):
+    # Omarchy appends any inline T3 CSS last. Test the resulting cascade.
+    t, files = themes.builder().generate_files(ROOT / "themes" / slug)
+    css = files["t3code.css"] + json.loads(files["t3code.json"]).get("css", "")
+    actual = browser.eval(f"""(() => {{
+      document.documentElement.style.removeProperty('--omarchy-radius');
+      document.head.replaceChildren();
+      const sheet = document.createElement('style');
+      sheet.textContent = {json.dumps(css)};
+      document.head.append(sheet);
+      document.body.innerHTML = '<div data-slot="menu-popup"></div><button data-slot="button" class="bg-primary"></button>';
+      const popup = getComputedStyle(document.querySelector('div'));
+      const action = getComputedStyle(document.querySelector('button'));
+      const defaults = [popup.boxShadow !== 'none', popup.borderRadius, action.borderRadius];
+      document.documentElement.style.setProperty('--omarchy-radius', '6px');
+      return [...defaults, popup.borderRadius, action.borderRadius];
+    }})()""")
+    override = "9999px" if t["shape"]["control"] == 9999 else "6px"
+    check(actual == [True, f"{t['shape']['radius']}px", f"{t['shape']['control']}px", "6px", override],
+          f"{slug}: T3 keeps the popup edge and the theme's corners {actual}")
+
+
+def check_chrome(browser, studio, slug):
+    _, theme = studio.json("GET", f"/api/theme/{slug}")
+    t = theme["contract"]
+    actual = browser.eval("""(() => {
+      const style = selector => getComputedStyle(document.querySelector(selector));
+      const rgb = value => '#' + value.match(/\\d+/g).map(v => (+v).toString(16).padStart(2,'0')).join('');
+      const button = style('#applyBtn');
+      return [style('html').colorScheme, rgb(style('.topbar').backgroundColor), rgb(button.backgroundColor),
+              rgb(button.color), button.borderRadius, rgb(style('.tab.active').backgroundColor)];
+    })()""")
+    expected = [t["mode"], t["glass"]["deep"], t["accent"]["fill"], t["text"]["onAccent"],
+                f"{t['shape']['control']}px", t["surface"]["selected"]]
+    check(actual == expected, f"{slug}: Studio uses the desktop's bar, action and selection {actual}")
+
+
 def shots(studio, out, home):
     binary = next((b for b in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser") if shutil.which(b)), None)
     if not binary:
@@ -427,6 +467,8 @@ def shots(studio, out, home):
     profile = tempfile.mkdtemp(prefix="check-studio-chromium-")
     browser = Chromium(binary, profile)
     try:
+        for slug in ("matte-black", "optical-prism", "wii"):
+            check_popups(browser, slug)
         browser.open(f"{studio.url}/?theme=optical-prism&gray=1&empty=1")
         check(browser.eval("""(() => {
             const desk = document.querySelector("#desk"), bar = document.querySelector(".hud");
@@ -436,6 +478,7 @@ def shots(studio, out, home):
             return !!ready && !desk.classList.contains("gray") && !document.querySelector("#emptyBtn.active")
               && desk.getBoundingClientRect().bottom <= bar.getBoundingClientRect().top;
         })()"""), "the toolbar switches views and leaves the entire preview visible")
+        check_chrome(browser, studio, "optical-prism")
         frame = sample(browser)
         check(not frame["error"] and frame["sd"] > 4, f"the workbench starts and draws a theme (spread {frame['sd']:.1f}, {frame['error'] or 'no shader errors'})")
         browser.eval(slide("Transparency", "29"))
@@ -461,6 +504,8 @@ def shots(studio, out, home):
             browser.open(f"{studio.url}/?theme=matte-black")
             time.sleep(2.5)
             check_edit(browser, slide(key, "100"), f"matte-black: {key} at 100")
+        browser.open(f"{studio.url}/?theme=wii")
+        check_chrome(browser, studio, "wii")
         if not out:
             return
         out.mkdir(parents=True, exist_ok=True)

@@ -61,11 +61,17 @@ def scenes(folder, world):
     return out
 
 
+def appearance(slug, colors, own):
+    seen = themes.look(slug, colors, own)
+    seen["css"] = themes.builder().render_template("theme.css.tpl", seen["flat"])
+    return seen
+
+
 def payload(slug):
     folder, stock = themes.locate(slug)
     raw = materials.read(folder / "colors.toml")
     own = materials.read(folder / "material.toml")
-    seen = themes.look(slug, raw, own)
+    seen = appearance(slug, raw, own)
     world = themes.world(folder, seen["resolved"])
     try:
         problems = themes.builder().verify_theme(folder) if not stock else []
@@ -76,7 +82,7 @@ def payload(slug):
         "raw": raw, "resolved": seen["resolved"], "inherited": seen["inherited"], "inheritedSources": seen["inheritedSources"],
         "material": seen["material"], "themeMaterial": own, "hasThemeMaterial": (folder / "material.toml").is_file(),
         "world": world, "scenes": scenes(folder, world), "wallpapers": themes.wallpapers(folder),
-        "hasGlyphs": (folder / "glyphs.png").is_file(), "contract": seen["contract"], "metrics": seen["metrics"],
+        "hasGlyphs": (folder / "glyphs.png").is_file(), "contract": seen["contract"], "css": seen["css"], "metrics": seen["metrics"],
         "floors": seen["floors"], "problems": problems, **themes.versions(slug),
     }
 
@@ -376,7 +382,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 slug = body.get("slug", "")
                 folder, _ = themes.locate(slug)
                 colors = {str(k): str(v) for k, v in (body.get("colors") or {}).items() if v is not None}
-                return self._send_json(themes.look(slug, colors, materials.read(folder / "material.toml")))
+                return self._send_json(appearance(slug, colors, materials.read(folder / "material.toml")))
             if path == "/api/materials/save":
                 slug = body.get("slug", "")
                 saved = themes.save_material(body.get("name", ""), body.get("base") or "", body.get("scope", "user"), body.get("settings") or {}, slug)

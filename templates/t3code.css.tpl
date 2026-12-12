@@ -4,6 +4,8 @@
    all four glass shades. */
 
 :root, .dark {
+  --surface-grain: none;
+  --glass-opacity: 100% !important;
   --font-mono: monospace, monospace;
   --radius: var(--omarchy-radius, {{ radius }}px);
   --omarchy-motion-fast: {{ motion_fast }};
@@ -22,17 +24,11 @@
   to { opacity: 1; transform: scale(1); }
 }
 
-@keyframes omarchy-focus {
-  0%, 100% { box-shadow: inset 0 0 0 1px {{ focus }}; }
-  50% { box-shadow: inset 0 0 0 2px {{ focus }}; }
-}
-
 [data-slot="composer-host"],
 [data-slot="menu-popup"],
 [data-slot="popover-popup"],
 [data-slot="dialog-popup"],
 [data-slot="tooltip-popup"],
-[data-slot="button"],
 [data-thread-item],
 [data-thread-details-card],
 [data-user-message-bubble],
@@ -40,12 +36,11 @@
   border-radius: var(--omarchy-radius, {{ radius }}px);
 }
 
-/* Compact single-line inputs cap corner radius and keep inline clearance so
-   rounded corners never crowd leading text (such as the sidebar Search box). */
+[data-slot="button"],
 [data-slot="input"],
 [data-slot="input-control"],
 [data-slot="select-trigger"] {
-  border-radius: min(var(--omarchy-radius, {{ radius }}px), 10px);
+  border-radius: {{ t3_control_radius }};
 }
 
 [data-slot="button"],
@@ -101,7 +96,6 @@
 [data-slot="composer-host"]:focus-within {
   border-color: {{ focus }} !important;
   box-shadow: inset 0 0 0 1px {{ focus }} !important;
-  animation: omarchy-focus calc(var(--omarchy-motion-slow) * 6) var(--omarchy-ease-standard) infinite;
 }
 
 [data-slot="toggle-group"][data-variant="segmented"] {
@@ -118,7 +112,7 @@
   background: {{ fill_raised }} !important;
   color: {{ text_base }} !important;
   border: {{ line_width }}px solid {{ line_control }} !important;
-  border-radius: var(--omarchy-radius, {{ control_radius }}px);
+  border-radius: {{ t3_control_radius }};
   box-shadow: {{ elev_raised }} !important;
 }
 [data-slot="toggle-group"][data-variant="segmented"] [data-slot="toggle"]::before {
@@ -162,6 +156,7 @@
 }
 [data-slot="button"].bg-primary {
   background: {{ fill_accent }} !important;
+  color: {{ text_on_accent }} !important;
   box-shadow: {{ elev_accent }} !important;
   border-color: {{ accent_fill }} !important;
 }
@@ -209,8 +204,48 @@ span.size-6.rounded-full.bg-muted.ring-background {
   [data-slot="menu-popup"],
   [data-slot="popover-popup"],
   [data-slot="dialog-popup"],
-  [data-slot="tooltip-popup"],
-  [data-slot="composer-host"]:focus-within {
+  [data-slot="tooltip-popup"] {
     animation: none !important;
   }
+}
+
+*, ::before, ::after {
+  --tw-shadow: 0 0 #0000 !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+svg.lucide {
+  stroke-width: {{ t3_icon_stroke }};
+}
+
+[data-slot$="-popup"] {
+  --background: {{ surface_overlay }};
+  --popup-edge: {{ line_control }};
+  border-color: {{ line_control }} !important;
+}
+
+[data-slot=select-popup]>* {
+  border-color: {{ line_base }} !important;
+}
+
+[data-slot$="dialog-footer"], [data-slot=command-footer] {
+  background: none !important;
+  border-color: {{ line_base }} !important;
+}
+
+[data-slot$="-backdrop"] {
+  background: none !important;
+}
+
+[class*="backdrop-blur"][class*="bg-background/"]:not([data-slot$="-backdrop"]) {
+  background-color: var(--background) !important;
+}
+
+[class*="backdrop-blur"][class*="bg-popover/"] {
+  background-color: {{ surface_overlay }} !important;
+}
+
+[class*="backdrop-blur"][class*="bg-muted/"] {
+  background-color: {{ surface_muted }} !important;
 }

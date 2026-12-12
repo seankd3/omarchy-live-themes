@@ -122,8 +122,8 @@ FIELDS = {
     "alert": choice("red", "red", "orange", "yellow", "cyan", "accent", "foreground"),
 }
 MATERIAL_KEYS = {k for k, f in FIELDS.items() if f["kind"] in ("number", "choice") and k != "mode"}
-SURFACE = {"glass", "frost", "refract", "specular", "rim", "tooth", "radius", "light_angle"}
-PREVIEW = SURFACE | {"background", "accent", "muted"}
+SURFACE = {"glass", "frost", "refract", "specular", "rim", "tooth", "light_angle"}
+PREVIEW = SURFACE | {"radius", "background", "accent", "muted"}
 ENGINE = PREVIEW - {"radius"}
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
 BORDER = re.compile(r"(?:rgba?\([0-9a-fA-F]{6,8}\)\s*)+(?:\d{1,3}deg)?")
@@ -600,13 +600,13 @@ def staged_theme(slug):
 
 def publish(slug, folder, surface, refresh):
     if surface:
-        names = ["colors.toml", *build(folder)]
+        build(folder)
         if not refresh:
             return
         with staged_theme(slug) as active:
             if not active:
                 return
-            for name in names:
+            for name in ("colors.toml", "theme.json", "theme.css"):
                 if (STAGED / name).is_file():
                     materials.write_atomic(STAGED / name, (folder / name).read_text())
             hypr("/reload")

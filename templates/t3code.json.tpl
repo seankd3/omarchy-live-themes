@@ -65,6 +65,5 @@
     "terminalSelection": "{{ selection }}",
     "terminalScrollbar": "{{ line_control }}",
     "terminalScrollbarHover": "{{ text_muted }}"
-  },
-  "css": ":root{--surface-grain:none;--glass-opacity:100%!important}\n*,::before,::after{--tw-shadow:0 0 #0000!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}\n::selection{background:{{ selection }};color:{{ text_bright }}}\nsvg.lucide{stroke-width:{{ t3_icon_stroke }}}\n[data-slot$=\"-popup\"]{--background:{{ surface_overlay }};--popup-edge:{{ line_control }};border-color:{{ line_control }}!important;box-shadow:none!important}\n[data-slot=select-popup]>*{border-color:{{ line_base }}!important}\n[data-slot$=\"dialog-footer\"],[data-slot=command-footer]{background:none!important;border-color:{{ line_base }}!important}\n[data-slot$=\"-backdrop\"]{background:none!important}\n[class*=\"backdrop-blur\"][class*=\"bg-background/\"]:not([data-slot$=\"-backdrop\"]){background-color:var(--background)!important}\n[class*=\"backdrop-blur\"][class*=\"bg-popover/\"]{background-color:{{ surface_overlay }}!important}\n[class*=\"backdrop-blur\"][class*=\"bg-muted/\"]{background-color:{{ surface_muted }}!important}\n"
+  }
 }

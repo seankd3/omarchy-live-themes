@@ -53,6 +53,9 @@
   --omarchy-elev-raised: {{ elev_raised }};
   --omarchy-elev-overlay: {{ elev_overlay }};
   --omarchy-elev-fill: {{ fill_raised }};
+  --omarchy-elev-selected: {{ fill_selected }};
+  --omarchy-elev-accent: {{ fill_accent }};
+  --omarchy-elev-accent-edge: {{ elev_accent }};
 
   --omarchy-label-font: {{ label_font }};
   --omarchy-label-transform: {{ label_case }};
