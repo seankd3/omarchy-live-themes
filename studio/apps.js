@@ -605,14 +605,14 @@ export const BAR = 26;
 
 export function paintBar(x, W, H, s, ink, date) {
   const p = pen(x, s, ink, 12);
-  p.fill("darker_background", 0, 0, W, H);
+  p.fill("ground", 0, 0, W, H);
   const y = (H - p.lh) / 2, k = H * 0.24;
   icon(p, "grid", 16, H / 2, k * 0.8, "foreground", 1.2);
   [1, 2, 3, 4, 5].forEach(n => {
     const cx = 36 + (n - 1) * 20;
     if (n === 1) p.path(g => g.roundRect(cx - 8, H / 2 - 8, 16, 16, 8), { fill: "accent" });
     p.font(n === 1 ? "bold" : "");
-    p.text(n === 1 ? "darker_background" : "foreground", String(n), cx, y, "center");
+    p.text(n === 1 ? "onAccent" : "foreground", String(n), cx, y, "center");
   });
   p.font();
   const label = `${date.toLocaleDateString("en-US", { weekday: "long" })} ${date.toTimeString().slice(0, 5)}`;
@@ -623,7 +623,7 @@ export function paintBar(x, W, H, s, ink, date) {
 
 // ---- Omarchy's menu at its root (shell/plugins/menu/Menu.qml), in the
 // shell's menu colours (templates/shell.toml.tpl): the deepest glass ground,
-// a 2 px line.control border, and the cursor's row in focus, its text accent.
+// a 2 px line.control border, and base text over the selected row.
 
 const MENU = [["\u{f003b}", "Apps"], ["\u{f03d8}", "Appearance", "›"], ["\u{f14de}", "Trigger", "›"], ["\u{e615}", "Setup", "›"], ["\u{f0249}", "Install", "›"],
   ["\u{f0b4c}", "Remove", "›"], ["\u{f021}", "Update", "›"], ["\u{f09d1}", "Learn", "›"], ["\u{f011}", "System", "›"]];

@@ -743,9 +743,10 @@ function appTex(w, ink, key) {
   return tex;
 }
 
-function barTexture(ink, key) {
-  const date = new Date();
-  key = `${size} ${scale} ${date.toTimeString().slice(0, 5)} ${key}`;
+function barTexture() {
+  const date = new Date(), t = state.contract;
+  const ink = { ground: t.glass.deep, foreground: t.text.base, accent: t.accent.fill, onAccent: t.text.onAccent };
+  const key = `${size} ${scale} ${date.toTimeString().slice(0, 5)} ${JSON.stringify(ink)}`;
   if (key === bar.key) return bar.tex;
   if (bar.tex) gl.deleteTexture(bar.tex);
   const c = new OffscreenCanvas(Math.round(size[0] * scale), Math.round(BAR * scale)), x = c.getContext("2d");
@@ -767,10 +768,10 @@ function drawMenu() {
 // The menu card in the shell's menu colours, from the contract as
 // templates/shell.toml.tpl gives them.
 function menuTexture(box) {
-  const t = state.contract, light = t.mode === "light";
+  const t = state.contract;
   const colours = {
-    ground: t.glass.deep, text: t.text.base, border: t.line.control, cursorText: t.text.accent, radius: radius(),
-    cursor: t.focus + Math.round((light ? 0.18 : 0.22) * 255).toString(16),
+    ground: t.glass.deep, text: t.text.base, border: t.line.control, radius: radius(),
+    cursor: t.surface.selected, cursorText: t.text.base,
   };
   const key = `${box} ${scale} ${JSON.stringify(colours)}`;
   if (key === menu.key) return menu.tex;
@@ -904,7 +905,7 @@ function render(t, target = { fb: null, width: canvas.width, height: canvas.heig
       drawQuad();
     }
   });
-  glassBox(barTexture(ink, key), [0, 0, size[0], BAR], 0.999, 0);
+  glassBox(barTexture(), [0, 0, size[0], BAR], 0.999, 0);
 }
 
 let frameAsked = false, lastTime = 0;
@@ -933,10 +934,11 @@ function lookSoon(delay = 90) {
 }
 async function lookAgain() {
   if (!state.slug) return;
-  const slug = state.slug;
+  const slug = state.slug, colors = state.raw;
   try {
-    const res = await api("/api/look", { slug, colors: state.raw });
-    if (slug !== state.slug) return;
+    const res = await api("/api/look", { slug, colors });
+    if (colors !== state.raw) return;
+    $("themeCss").textContent = res.css;
     Object.assign(state, { inherited: res.inherited, inheritedSources: res.inheritedSources, material: res.material, contract: res.contract, metrics: res.metrics });
     settle();
     syncAll();
@@ -970,8 +972,8 @@ function showOnDesktop(key, value) {
 function draft(key, value) {
   const gone = value === null || value === undefined || value === "";
   state.held[key] = gone ? null : String(value);
+  state.raw = { ...state.raw, [key]: String(value) };
   if (gone) delete state.raw[key];
-  else state.raw[key] = String(value);
   settle();
   if (key === "density") retile();
   lookSoon(gone || key === "material" ? 0 : 90);
@@ -1115,8 +1117,6 @@ function syncIdentity() {
   const mode = setting("mode", "dark") === "light" ? "Light" : "Dark";
   const mat = state.material ? title(state.material) : "No material";
   $("identityPill").innerHTML = `${mode} · <b>${esc(mat)}</b>`;
-  $("themeDot").style.background = setting("accent", "#4c8dff");
-  $("themeDot").style.color = setting("accent", "#4c8dff");
   const where = state.hasThemeMaterial ? `material.toml on ${state.themeMaterial.base || "nothing"}` : state.material ? `colors.toml names ${state.material}` : "colors.toml names none";
   $("materialSource").textContent = where;
 }
@@ -1681,8 +1681,10 @@ async function take(data) {
     problems: data.problems || [], contract: data.contract, metrics: data.metrics, floors: data.floors,
     wallpapers: data.wallpapers, versions: data.versions, undo: data.undo, scenes: {},
   });
+  $("themeCss").textContent = data.css;
   state.raw = { ...data.raw };
   for (const [k, v] of Object.entries(state.held)) if (v === null) delete state.raw[k]; else state.raw[k] = v;
+  if (Object.keys(state.held).length) lookSoon(0);
   for (const [k, v] of Object.entries(data.scenes)) {
     if (isLens(k)) state.lensSources[lensName(k)] = v;
     else state.scenes[k] = v;

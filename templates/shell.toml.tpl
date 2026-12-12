@@ -84,9 +84,9 @@ border                    = "{{ line_control }}"
 border-alpha              = 1.0
 scrim                     = "{{ scrim }}"
 scrim-alpha               = {{ scrim_alpha }}
-selected-background       = "{{ focus }}"
-selected-background-alpha = {{ shell_selected_alpha }}
-selected-text             = "{{ text_accent }}"
+selected-background       = "{{ surface_selected }}"
+selected-background-alpha = 1.0
+selected-text             = "{{ text_base }}"
 selected-border           = "{{ focus }}"
 selected-border-alpha     = 0.92
 
@@ -98,9 +98,9 @@ border                    = "{{ line_control }}"
 border-alpha              = 1.0
 scrim                     = "{{ scrim }}"
 scrim-alpha               = {{ scrim_alpha }}
-selected-background       = "{{ focus }}"
-selected-background-alpha = {{ shell_selected_alpha }}
-selected-text             = "{{ text_accent }}"
+selected-background       = "{{ surface_selected }}"
+selected-background-alpha = 1.0
+selected-text             = "{{ text_base }}"
 selected-border           = "{{ focus }}"
 selected-border-alpha     = 0.92
 

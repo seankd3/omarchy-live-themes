@@ -442,11 +442,13 @@ def door(strings, used):
             check(code == 1 and err.startswith("studio-ctl: ") and (staged / "colors.toml").read_text() == mine and hypr.take() == [], f"preview refuses {why}")
         pipe(env, hypr, staged, held, colors)
 
+        (staged / "shell.toml").write_text('[lock]\nbackground = "#112233"\n')
         shutil.rmtree(themes / "gruvbox/icons", ignore_errors=True)
         code, s, err = run(env, "apply", "--json", '{"glass": 0.65, "light_angle": 200}')
         check(code == 0 and s["raw"]["glass"] == "0.65" and s["lightAngle"] == 200, f"apply sets the surface {err}")
         check(all((staged / n).read_text() == (themes / "gruvbox" / n).read_text() for n in ("colors.toml", "theme.json", "theme.css")),
               "a surface change restages the theme's files")
+        check((staged / "shell.toml").read_text() == '[lock]\nbackground = "#112233"\n', "a surface edit preserves staged shell overrides")
         check(not (staged / "gtk.css").exists(), "a file Omarchy did not stage stays out")
         check(hypr.take() == ["/reload"] and not refreshed.exists() and not (themes / "gruvbox/icons").exists(),
               "a surface change reloads Hyprland's config, with no omarchy-theme-refresh and no folder icons")
@@ -456,12 +458,12 @@ def door(strings, used):
         check(code == 0 and s["raw"]["glass"] == "0.65" and hypr.take() == ["/reload"] and not refreshed.exists(),
               f"Undo of a slider restages the original surface without restarting apps {err}")
         for patch, why in (({"glass": 1}, "glass turning solid"), ({"glass": 0.6}, "glass turning back from solid"),
-                           ({"accent": "#aabbcc"}, "an ink"), ({"material": "frosted"}, "a material")):
+                           ({"radius": 19}, "a corner change"), ({"accent": "#aabbcc"}, "an ink"), ({"material": "frosted"}, "a material")):
             refreshed.unlink(missing_ok=True)
             code, _, err = run(env, "apply", "--json", json.dumps(patch))
             check(code == 0 and refreshed.exists() and hypr.take() == [], f"{why} refreshes every app {err}")
         check((themes / "gruvbox/icons").is_dir(), "a full refresh draws the folder icons")
-        for what in ("material", "accent"):
+        for what in ("material", "accent", "radius"):
             refreshed.unlink(missing_ok=True)
             code, _, err = run(env, "undo")
             check(code == 0 and refreshed.exists() and hypr.take() == [], f"undoing the {what} refreshes every app {err}")

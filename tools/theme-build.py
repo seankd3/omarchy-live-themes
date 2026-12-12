@@ -283,7 +283,7 @@ def resolve_material(raw, slug):
     text_accent = step_until(
         accent_raw,
         text_base,
-        lambda c: all(contrast(c, p) >= 4.5 for p in (*glasses, surface_base, accent_soft)),
+        lambda c: all(contrast(c, p) >= 4.5 for p in (*all_planes, accent_soft)),
     )
     focus = step_until(
         accent_raw,
@@ -293,7 +293,7 @@ def resolve_material(raw, slug):
     alert_fg = step_until(
         alert_raw,
         text_base,
-        lambda c: contrast(c, glass_sunken) >= 4.5 and contrast(c, glass_base) >= 4.5,
+        lambda c: all(contrast(c, plane) >= 4.5 for plane in glasses),
     )
 
     # A foreground line still carries the accent's hue, so a neutral ink never
@@ -414,7 +414,8 @@ def resolve_material(raw, slug):
         elev_overlay = f"0 0 0 {line_width}px {line_control}"
 
     control_radius = 9999 if control_shape == "pill" else min(radius, 10)
-    ansi = [normalize_hex(raw.get(k), text_base if "foreground" in k else bg) for k in ANSI_KEYS]
+    palette = palette_map | {"background": bg, "muted": muted_raw}
+    ansi = [normalize_hex(raw.get(k), palette[k.removeprefix("bright_")]) for k in ANSI_KEYS]
 
     # Folder icon defaults (light: neutral silver-slate; dark: glowing accent)
     folder_stroke = line_control if is_light else accent_raw
@@ -616,6 +617,7 @@ def resolve_material(raw, slug):
         "folder_accent": folder_accent,
         "folder_inherits": folder_inherits,
         "folder_outline": folder_outline,
+        "t3_control_radius": f"{control_radius}px" if control_shape == "pill" else f"min(var(--omarchy-radius, {radius}px), 10px)",
         "t3_icon_stroke": "1.9" if is_light else "1.75",
     }
     return contract, flat
@@ -842,7 +844,7 @@ def verify_theme(theme_dir):
         for p in planes:
             if contrast(tv, p) < 4.5:
                 problems.append(f"{theme_dir.name}: text.{tk} ({tv}) on {p} = {contrast(tv, p):.2f} < 4.5")
-    for p in (*glasses, contract["surface"]["base"], contract["accent"]["soft"]):
+    for p in (*planes, contract["accent"]["soft"]):
         if contrast(contract["text"]["accent"], p) < 4.5:
             problems.append(f"{theme_dir.name}: text.accent on {p} = {contrast(contract['text']['accent'], p):.2f} < 4.5")
     if contrast(contract["text"]["onAccent"], contract["accent"]["fill"]) < 4.5:
@@ -858,6 +860,18 @@ def verify_theme(theme_dir):
         for p in (contract["glass"]["base"], contract["surface"]["base"]):
             if contrast(cv, p) < 3.0:
                 problems.append(f"{theme_dir.name}: {ck} ({cv}) on {p} = {contrast(cv, p):.2f} < 3.0")
+
+    shell = tomllib.loads(files["shell.toml"])
+    for name in ("bar", "menu", "launcher"):
+        section = shell[name]
+        ground = section["background"]
+        if name == "bar":
+            ink = section["active"]
+        else:
+            ground = blend(ground, section["selected-background"], section["selected-background-alpha"])
+            ink = section["selected-text"]
+        if contrast(ink, ground) < 4.5:
+            problems.append(f"{theme_dir.name}/shell.toml: {name} active text {ink} on {ground} = {contrast(ink, ground):.2f} < 4.5")
 
     # Check emitted t3code.json
     t3 = json.loads(files["t3code.json"])
@@ -1045,6 +1059,7 @@ OBSIDIAN_PAIRS = (
                                        "background-modifier-success")),
     ("text-on-accent", "interactive-accent", 4.5),
     ("text-on-accent", "interactive-accent-hover", 4.5),
+    ("tooltip-color", "tooltip-background", 4.5),
     ("tag-color", "tag-background", 4.5),
     ("checkbox-marker-color", "checkbox-color", 4.5),
     ("background-modifier-border-focus", "background-primary", 3.0),
