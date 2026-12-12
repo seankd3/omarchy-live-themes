@@ -64,13 +64,12 @@ play=https://seankd3.github.io/omarchy-live-themes/play
 
 $about
 
-Install with [Omarchy](https://omarchy.org) to use the palette and wallpaper.
+Copy this repository’s URL. Run \`omarchy theme install\` and paste the URL
+at the prompt to use the palette and wallpaper on [Omarchy](https://omarchy.org).
 
-    omarchy theme install https://github.com/seankd3/omarchy-$slug-theme
-
-[Try the live background]($play/?film=https://raw.githubusercontent.com/seankd3/omarchy-$slug-theme/HEAD/).
-The optional [Cinema engine]($repo) adds motion, interactive lighting and
-frosted glass. Omarchy’s animation and opacity controls still apply.
+You can also paste the GitHub URL into the [playground]($play/) to try the
+live background. The optional [Cinema engine]($repo) adds motion, interactive
+lighting and frosted glass. Omarchy’s animation and opacity controls still apply.
 
 ## Make your own
 
