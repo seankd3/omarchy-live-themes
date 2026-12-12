@@ -143,4 +143,7 @@ if REPLY="rejected: renderer preparation failed" activate >message 2>&1; then ex
 grep -q "did not activate" message
 cmp saved.frag engine/lenses/test.frag
 [[ engine/renderer.so -ef /proc/self/fd/4 ]]
+cp saved.frag lenses/test.frag
+REPLY=ok activate
+[[ engine/renderer.so -ef /proc/self/fd/4 ]]
 echo "check-engine-install: a failed live copy and a rejected retry both restore the original files"

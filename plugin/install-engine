@@ -27,6 +27,8 @@ exec 9<"$engine"
 flock 9
 tmp="" backup="" accepted=false
 pending=$engine/.renderer-pending
+was_pending=false
+if [[ -e $pending ]]; then was_pending=true; fi
 declare -a changed=()
 cleanup() {
   if [[ -n $tmp ]]; then rm -f "$tmp"; fi
@@ -40,6 +42,7 @@ cleanup() {
         rm -f "${changed[i]}"
       fi
     done
+    if [[ $was_pending == false ]]; then rm -f "$pending"; fi
   fi
   rm -rf "$backup"
 }
