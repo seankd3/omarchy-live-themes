@@ -107,16 +107,20 @@ publish
 [[ $(cat <&4) == renderer && $(cat engine/renderer.so) == next ]]
 echo "check-engine-install: repeat installs keep the inode, changes to the renderer, lens or material publish a new one"
 
-# Interrupt a data-only update after its lens landed but before the renderer
-# rename. The retry must still change the renderer inode.
-exec 4<engine/renderer.so
-echo interrupted >lenses/test.frag
-cat >"$tmp/bin/mv" <<'SH'
+fail_renderer_rename() {
+  cat >"$tmp/bin/mv" <<'SH'
 #!/bin/bash
 [[ ${!#} != */renderer.so ]] || exit 13
 exec /usr/bin/mv "$@"
 SH
-chmod +x "$tmp/bin/mv"
+  chmod +x "$tmp/bin/mv"
+}
+
+# Interrupt a data-only update after its lens landed but before the renderer
+# rename. The retry must still change the renderer inode.
+exec 4<engine/renderer.so
+echo interrupted >lenses/test.frag
+fail_renderer_rename
 if publish; then exit 1; fi
 rm "$tmp/bin/mv"
 cmp lenses/test.frag engine/lenses/test.frag
@@ -124,3 +128,19 @@ cmp lenses/test.frag engine/lenses/test.frag
 publish
 [[ ! engine/renderer.so -ef /proc/self/fd/4 ]]
 echo "check-engine-install: interrupted lens update completes on retry"
+
+# On a live install even a copy failure rolls the files back. A rejected
+# retry must never leave a bad lens for the next theme refresh.
+cp engine/lenses/test.frag saved.frag
+echo invalid >lenses/test.frag
+fail_renderer_rename
+activate() { (cd plugin && "$root/plugin/install-engine" ../build ../engine --activate); }
+exec 4<engine/renderer.so
+if REPLY=ok activate; then exit 1; fi
+rm "$tmp/bin/mv"
+cmp saved.frag engine/lenses/test.frag
+if REPLY="rejected: renderer preparation failed" activate >message 2>&1; then exit 1; fi
+grep -q "did not activate" message
+cmp saved.frag engine/lenses/test.frag
+[[ engine/renderer.so -ef /proc/self/fd/4 ]]
+echo "check-engine-install: a failed live copy and a rejected retry both restore the original files"

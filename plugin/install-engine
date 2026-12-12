@@ -25,16 +25,28 @@ build=$1 engine=$2
 install -d "$engine"/{lenses,materials}
 exec 9<"$engine"
 flock 9
-tmp="" backup=""
+tmp="" backup="" accepted=false
+pending=$engine/.renderer-pending
+declare -a changed=()
 cleanup() {
   if [[ -n $tmp ]]; then rm -f "$tmp"; fi
-  if [[ -n $backup ]]; then rm -rf "$backup"; fi
+  [[ -n $backup ]] || return 0
+  if [[ $accepted == false ]]; then
+    for i in "${!changed[@]}"; do
+      if [[ -e $backup/$i || -L $backup/$i ]]; then
+        # A failed rename may have left the original in place.
+        [[ $backup/$i -ef ${changed[i]} ]] || mv -fT "$backup/$i" "${changed[i]}"
+      else
+        rm -f "${changed[i]}"
+      fi
+    done
+  fi
+  rm -rf "$backup"
 }
 trap cleanup EXIT
 
 # Keep the previous inodes until the running bridge accepts the change.
 # A rejected lens must stay rejected on the next config reload too.
-declare -a changed=()
 if [[ ${3:-} == --activate ]]; then backup=$(mktemp -d "$engine/.previous.XXXXXX"); fi
 remember() {
   touch "$pending"
@@ -47,7 +59,6 @@ remember() {
 # validate a fresh instance, even for a lens or material change alone.
 # A failed copy can leave new data beside the old renderer. A retry must
 # finish that replacement even if every source now compares equal.
-pending=$engine/.renderer-pending
 publish() {
   local source=$1 target=$2 mode=$3
   if [[ $target != "$engine/renderer.so" || ! -e $pending ]] && cmp -s "$source" "$target"; then return; fi
@@ -72,15 +83,6 @@ publish ../film.lua "$engine/film.lua" 644
 publish "$build/backdrop.so" "$engine/backdrop.so" 755
 publish "$build/renderer.id" "$engine/renderer.id" 644
 publish "$build/renderer.so" "$engine/renderer.so" 755
-if [[ -n $backup ]] && ! activate_renderer; then
-  for i in "${!changed[@]}"; do
-    if [[ -e $backup/$i || -L $backup/$i ]]; then
-      mv -fT "$backup/$i" "${changed[i]}"
-    else
-      rm -f "${changed[i]}"
-    fi
-  done
-  rm -f "$pending"
-  exit 1
-fi
+if [[ -n $backup ]]; then activate_renderer; fi
+accepted=true
 rm -f "$pending"
