@@ -1,5 +1,5 @@
 // omarchy-cinema contract 19
-// Flint glass on an anodized optical bench.
+// Optical Prism: flint glass on an anodized optical bench.
 const vec3 SILVER = vec3(0.83, 0.91, 1.0);
 const vec3 FLINT = vec3(0.30, 0.51, 0.72);
 
