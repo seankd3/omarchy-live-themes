@@ -21,8 +21,8 @@ its own so no material of the real user's is read or written:
 - every theme is in exactly one family, and README names each.
 
 With --smoke it checks startup, toolbar actions, saving and undo, and the
-response to Texture and Gloss, Prism motion and steering, and a wallpaper
-export from the playground. Each pixel counts in proportion to its
+response to Texture and Gloss, Prism motion and steering, and reloading
+and exporting a playground film. Each pixel counts in proportion to its
 largest RGB change, up to full weight at three levels.
 
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
@@ -425,9 +425,10 @@ def slide(key, value):
 
 
 def check_playground(browser, studio):
-    # Serve one film from the checkout. No gallery or external repositories.
+    # Serve one gallery card from the checkout, with external repositories offline.
     files = {"/" + name: (ROOT / name).read_text() for name in (
         "themes/optical-prism/colors.toml", "themes/optical-prism/backdrop.frag", "materials/liquid-glass.toml")}
+    files["/README.md"] = "![Optical Prism](themes/optical-prism/preview.png)"
     fixture = """const files = %s, localFetch = window.fetch;
     window.fetch = async path => {
       const url = new URL(path, location.href);
@@ -440,13 +441,26 @@ def check_playground(browser, studio):
     script = browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": fixture}, session=True)
     try:
         browser.open(studio.url + "/play/index.html?film=../themes/optical-prism/",
-                     ready="!!(document.querySelector('#source')?.value || document.querySelector('#log')?.textContent)")
+                     ready="""!!document.querySelector('#films button') &&
+                           !!(document.querySelector('#source')?.value || document.querySelector('#log')?.textContent)""")
         status = browser.eval("document.getElementById('status').textContent")
         log = browser.eval("document.getElementById('log').textContent")
         compiled = status == "Optical Prism" and not log
         check(compiled, f"playground compiles Prism and its glass: {status} {log}")
         if not compiled:
             return
+        for button in ("#films button", "#load button"):
+            result = browser.eval("""(async button => {
+              const status = document.querySelector('#status'), source = document.querySelector('#source');
+              const original = source.value;
+              source.value = '';
+              document.querySelector(button).click();
+              const end = performance.now() + 30000;
+              while (status.textContent === 'Loading the film…' && performance.now() < end)
+                await new Promise(resolve => setTimeout(resolve, 50));
+              return [status.textContent, source.value === original, document.querySelector('#log').textContent];
+            })("%s")""" % button)
+            check(result == [status, True, ""], f"{button} reopens the bundled film offline: {result}")
         exported = browser.eval("""(async () => {
           const t = performance.now(), desk = document.querySelector('#desk'), r = desk.getBoundingClientRect();
           performance.now = () => t;
