@@ -206,13 +206,11 @@ def main():
             (OUT / "theme.crx").unlink(missing_ok=True)
 
     # What Chrome still needs, for whoever ran this by hand (the hook's output goes nowhere).
-    if CHROME_EXTERNAL.parent.is_dir() and CHROME_EXTERNAL.resolve() != OUT.resolve():
+    if CHROME_POLICY.exists():
+        print(f"Chrome keeps the theme colour managed by {CHROME_POLICY}.")
+    elif CHROME_EXTERNAL.parent.is_dir() and CHROME_EXTERNAL.resolve() != OUT.resolve():
         print(f"Chrome follows the theme once its extension directory links here (root, once):\n"
               f"  sudo ln -sfn {OUT} {CHROME_EXTERNAL}")
-    if CHROME_POLICY.exists():
-        print(f"Omarchy's browser policy sets Chrome's theme colour ({CHROME_POLICY}), which blocks every theme\n"
-              f"package; it writes the colour again on each theme switch while that directory exists:\n"
-              f"  sudo rm -r {CHROME_POLICY.parent}")
 
 
 if __name__ == "__main__":

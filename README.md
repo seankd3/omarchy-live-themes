@@ -131,6 +131,11 @@ overlays, Studio, app hooks and native Hyprland plugin. It targets Omarchy
 edge with Hyprland 0.57. CI builds the package on x86_64 and aarch64.
 At your next login, pick a theme with Super+Ctrl+T or `omarchy theme set wii`.
 
+Already installed a theme from the gallery? Cinema keeps its directory
+and your edits. That copy takes precedence over the bundled theme and
+updates separately. Voxtype keeps its own popup until you have a writable
+user configuration and run the installer again.
+
 ### Update while you work
 
 After pulling a trusted release, run `./install --update-engine` from the
@@ -167,8 +172,10 @@ it off).
 Log out, and from the console (step 2):
 `~/omarchy-live-themes/install --uninstall`. It takes away what the install added
 and only that, keeps what you changed since, and puts back the Voxtype settings
-it changed. An overlaid stock theme refreshes back to its stock self; a
-standalone showcase theme gives way to stock Tokyo Night.
+it changed. An overlaid stock theme returns to its stock appearance.
+A separately installed theme stays selected. Studio keeps your saved
+versions in `~/.local/state/omarchy-cinema/versions/`. If removing Cinema also
+removes the selected theme, Omarchy switches to Tokyo Night.
 
 ## Materials
 
