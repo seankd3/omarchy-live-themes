@@ -22,7 +22,7 @@ const params = new URLSearchParams(location.search);
 // (tools/themes.py's FIELDS): a number's span, step and value with no
 // setting, a choice's words. The inspector's rows only name and lay them out.
 const { fields: FIELDS, materialKeys: MATERIAL_KEYS, preview: PREVIEW_KEYS } = await (await fetch("/api/fields")).json();
-const range = (key, label, extra = {}) => ({ kind: "range", key, label, ...FIELDS[key], fallback: FIELDS[key].default, ...extra });
+const range = (key, label, extra = {}) => ({ ...FIELDS[key], kind: "range", key, label, fallback: FIELDS[key].default, ...extra });
 const choice = (kind, key, label, names = {}) => ({
   kind, key, label, fallback: FIELDS[key].default,
   options: FIELDS[key].options.map(v => [v, names[v] ?? v.charAt(0).toUpperCase() + v.slice(1)]),
@@ -1674,7 +1674,8 @@ async function refreshMaterials() {
 
 // The theme as the door last answered, with the controls still held over it.
 async function take(data) {
-  const wasActive = state.active, materialsChanged = data.material !== state.material || data.hasThemeMaterial !== state.hasThemeMaterial;
+  const moved = state.slug === data.slug && state.active !== data.active;
+  const materialsChanged = data.material !== state.material || data.hasThemeMaterial !== state.hasThemeMaterial;
   Object.assign(state, {
     slug: data.slug, active: data.active, inherited: data.inherited, inheritedSources: data.inheritedSources,
     material: data.material, themeMaterial: data.themeMaterial, hasThemeMaterial: data.hasThemeMaterial,
@@ -1696,7 +1697,7 @@ async function take(data) {
   syncShaderTab();
   syncHistory();
   $("tomlPreview").textContent = tomlText(state.raw);
-  if (wasActive !== state.active) await refreshThemeList(state.slug);
+  if (moved) await refreshThemeList(state.slug);
 }
 
 async function loadTheme(slug) {
@@ -1723,7 +1724,7 @@ async function loadTheme(slug) {
 
 // ---- History: Undo, Versions, and putting the theme on the desktop
 
-const clock24 = at => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const stamp = at => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function syncHistory() {
   $("undoBtn").disabled = state.undo === null;
   $("undoBtn").title = state.undo === null ? "Nothing to undo" : `Undo (Ctrl+Z): back to ${state.versions.find(v => v.id === state.undo)?.label ?? "the version before"}`;
@@ -1733,7 +1734,7 @@ function syncHistory() {
   $("versionsList").innerHTML = "";
   for (const v of state.versions) {
     const row = el("li", "version" + (v.current ? " current" : ""));
-    row.append(el("span", "version-label", esc(v.label)), el("time", "version-at", esc(clock24(v.at))));
+    row.append(el("span", "version-label", esc(v.label)), el("time", "version-at", esc(stamp(v.at))));
     const b = el("button", "btn btn-quiet", v.current ? "Now" : "Restore");
     b.type = "button";
     b.disabled = v.current;

@@ -197,13 +197,8 @@ def offered(slug):
 
 
 def families():
-    """slug -> (family, title), in themes/families.toml's order."""
-    data = tomllib.loads((CHECKOUT / "families.toml").read_text())
-    return {slug: (key, fam["title"]) for key, fam in data.items() for slug in fam["themes"]}
-
-
-def family_order():
-    return [*tomllib.loads((CHECKOUT / "families.toml").read_text()), "omarchy", "yours"]
+    """themes/families.toml: each family's title and themes, in order."""
+    return tomllib.loads((CHECKOUT / "families.toml").read_text())
 
 
 def label(slug):
@@ -219,10 +214,11 @@ def is_film(folder, settings, named):
 def catalog():
     """Every theme Omarchy offers here, in family order and by name within
     one: its family, mode, material, world, and whether it is applied."""
-    active, fams = active_slug(), families()
+    active, data = active_slug(), families()
+    fams = {slug: (key, fam["title"]) for key, fam in data.items() for slug in fam["themes"]}
+    order = [*data, "omarchy", "yours"]
     slugs = {d.name for base in (USER_THEMES, CHECKOUT, STOCK) if base.is_dir() for d in base.iterdir()
              if SLUG.fullmatch(d.name) and (d / "colors.toml").is_file()}
-    order = family_order()
     out = []
     for slug in slugs:
         if not offered(slug):
@@ -381,11 +377,13 @@ def writable(name):
 
 
 def history(slug):
-    path = VERSIONS / f"{slug}.jsonl"
+    """The theme's versions, oldest first, each numbered by its line, so two
+    Studios appending at once still agree on every number."""
     try:
-        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        lines = (VERSIONS / f"{slug}.jsonl").read_text().splitlines()
     except OSError:
         return []
+    return [json.loads(line) | {"id": n} for n, line in enumerate(line for line in lines if line.strip())]
 
 
 def files_at(entries, version):
@@ -403,13 +401,13 @@ def changes(before, after):
 
 def record(slug, entries, label, files, restores=None):
     """One version more: the files a change wrote, and when."""
-    entry = {"id": len(entries), "at": datetime.now().astimezone().isoformat(timespec="seconds"), "label": label, "files": files}
+    entry = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "label": label, "files": files}
     if restores is not None:
         entry["restores"] = restores
     VERSIONS.mkdir(parents=True, exist_ok=True)
     with (VERSIONS / f"{slug}.jsonl").open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry) + "\n")
-    entries.append(entry)
+    entries.append(entry | {"id": len(entries)})
 
 
 def origin(entry):
@@ -476,8 +474,8 @@ def edit(slug, patch=None, texts=None, label=None, refresh=True, restores=None):
         settings[materials.ALIASES.get(key, key)] = checked(key, value)
     texts = dict(texts or {})
     for name, text in texts.items():
-        if not writable(name):
-            raise Refused(f"the Studio does not write {name!r}")
+        if not writable(name) or (name == "colors.toml" and restores is None):
+            raise Refused(f"the Studio does not write {name!r} whole")
         if name.endswith(".frag") and text is not None and restores is None:
             check_shader(name, text)
 

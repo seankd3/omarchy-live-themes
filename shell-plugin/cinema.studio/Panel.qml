@@ -308,7 +308,6 @@ Item {
     root.apply({ material: m.name, _clear: Object.keys(m.values) })
   }
 
-  // The theme back one version, through the door that kept it.
   function undo() {
     if (root.studio && root.studio.undo !== null) root.run(["undo", "--theme", root.studio.slug], true)
   }
@@ -657,7 +656,6 @@ Item {
             width: parent.width
             height: Math.max(themeMenu.implicitHeight, closeButton.implicitHeight)
 
-            // Searchable by name, family, mode and material.
             SearchableDropdown {
               id: themeMenu
               anchors.left: parent.left

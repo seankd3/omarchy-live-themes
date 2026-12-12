@@ -6,17 +6,26 @@ its own so no material of the real user's is read or written:
 - a material's name, scope, keys and values, a lens's name and an upload's
   bytes and name are each refused when they are anything but what they say;
 - /api/materials, /api/lenses and /api/lens/<name> give what is on disk;
+- /api/themes lists the checkout's and Omarchy's themes once each, in
+  themes/families.toml's families and order, and the workbench opens one
+  only Omarchy has;
 - every theme's settings are tools/materials.py's, and kanagawa (a lens on
-  lacquer) and wii (opaque porcelain) are what they say;
+  lacquer) and wii (opaque porcelain) are what they say; /api/fields gives
+  the door's own spans;
 - a material saved to the user's library, and one saved to a theme, resolve
   through tools/materials.py as the studio said they would;
-- an upload lands in the theme's backgrounds/ under a name of slug letters.
+- an upload lands in the theme's backgrounds/ under a name of slug letters;
+- an edit goes through the panel's door: what it refuses is refused, a
+  shader that does not compile is never kept, each change is a version, and
+  Undo and restore walk them, material.toml too;
+- every theme is in exactly one family, and README names each.
 
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
-dark, and holds the page to what it draws: the five lens and film themes
-move on their own, a setting dragged changes the glass, an ink edited
-redraws the apps, Menu opens Omarchy's menu legibly over kanagawa,
-and it saves the five views a reviewer reads.
+dark, on the user's own copies of the themes it changes, and holds the page
+to what it draws: the five lens and film themes move on their own, a setting
+dragged changes the glass, an ink edited redraws the apps, Menu opens
+Omarchy's menu legibly over kanagawa, and it saves the five views a reviewer
+reads.
 
     tools/check-studio [--shots DIR]
 """
@@ -214,7 +223,8 @@ def writes(studio, home):
             continue
         code, res = s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {"backdrop.frag": source}})
         check(code == 400 and (target / "backdrop.frag").read_text() == (ROOT / "lenses/still.frag").read_text(), f"{why} is refused, the shader in use kept ({res.get('error', '')[:60]})")
-    check(s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {"../colors.toml": "x"}})[0] == 400, "a scene that is no shader file of the theme's is refused")
+    for name in ("../colors.toml", "colors.toml", "material.toml", "backgrounds/../../x.frag"):
+        check(s.json("POST", f"/api/theme/{slug}/edit", {"scenes": {name: "x"}})[0] == 400, f"a scene named {name!r}, no shader file of the theme's, is refused")
     _, a = s.json("POST", f"/api/theme/{slug}/edit", {"patch": {"glass": "0.5"}})
     _, b = s.json("POST", f"/api/theme/{slug}/edit", {"patch": {"accent": "#AA3300", "elevation": "glow"}})
     check(b.get("raw", {}).get("glass") == "0.5" and b["raw"].get("accent") == "#aa3300" and b["raw"].get("elevation") == "glow", "edits land in colors.toml, checked and lowercased")
@@ -381,7 +391,7 @@ def slide(key, value):
 
 
 def shots(studio, out, home):
-    binary = next((b for b in ("chromium", "chromium-browser", "google-chrome") if shutil.which(b)), None)
+    binary = next((b for b in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable") if shutil.which(b)), None)
     if not binary:
         raise SystemExit("--shots needs chromium on PATH")
     out.mkdir(parents=True, exist_ok=True)
@@ -471,7 +481,7 @@ def shots(studio, out, home):
           document.getElementById('materialName').value = 'warm-glaze';
           document.getElementById('materialForm').requestSubmit();
         })()""")
-        time.sleep(1.0)
+        time.sleep(4.0)
         saved = home / "home/.config/omarchy/materials/warm-glaze.toml"
         tile = browser.eval("[...document.querySelectorAll('#materialGrid .mat')].find(b => b.dataset.name === 'warm-glaze')?.className || ''")
         pill = browser.eval("document.getElementById('identityPill').textContent")

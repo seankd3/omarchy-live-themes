@@ -411,8 +411,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self._send_json(save_wallpaper(slug, body))
             if action == "edit":
                 scenes = body.get("scenes") or {}
-                if not isinstance(scenes, dict):
-                    raise themes.Refused("scenes are {file: source}")
+                if not isinstance(scenes, dict) or not all(str(name).endswith(".frag") for name in scenes):
+                    raise themes.Refused("scenes are {shader file: source}")
                 themes.edit(slug, body.get("patch") or {}, scenes)
             elif action == "undo":
                 themes.undo(slug)
