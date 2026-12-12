@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Local visual Theme Studio for Omarchy Live Themes.
 
-Serves a browser-based material and world workbench with a real-time WebGL2
-desktop preview: the plugin's own glass (plugin/glass.glsl, its CinemaTheme
-block filled as main.cpp fills it), the theme's film or lens (lenses/), and
-its settings resolved by the engine's one rule (tools/materials.py). Live
-WCAG contrast and glass-gap checks (tools/theme-build.py), materials of the
-user's own, wallpapers, shader editing, theme creation, and live apply.
+Serves a browser workbench whose one stage is the desktop, drawn in WebGL2
+as the engine draws it: the plugin's own glass (plugin/glass.glsl, its
+CinemaTheme block filled as main.cpp fills it), the theme's film or lens
+(lenses/), and its settings resolved by the engine's one rule
+(tools/materials.py). Every change goes through tools/themes.py, the door
+the shell panel's studio-ctl goes through too: checked there, kept as a
+version Undo and Versions put back, and shown on the desktop when the theme
+is applied. A control being dragged is shown on the applied desktop at once
+and written when let go.
 
     tools/studio [--port 4173] [--no-open]
     tools/live-theme studio
@@ -15,7 +18,6 @@ user's own, wallpapers, shader editing, theme creation, and live apply.
 import argparse
 import base64
 import hmac
-import importlib.util
 import json
 import mimetypes
 import os
@@ -33,14 +35,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import materials  # noqa: E402
+import themes  # noqa: E402
 
-THEMES_DIR = ROOT / "themes"
-LENSES_DIR = ROOT / "lenses"
 STUDIO_DIR = ROOT / "studio"
-STOCK_THEMES = Path(os.environ.get("OMARCHY_PACKAGED_THEMES_PATH") or "/usr/share/omarchy/themes")
-STATE_THEME_NAME = Path.home() / ".local/state/omarchy/current/theme.name"
-USER_THEMES_DIR = Path.home() / ".config/omarchy/themes"
-FOOT_HOOK = Path.home() / ".config/omarchy/hooks/theme-set.d/omarchy-cinema-foot"
 
 # A secret for this run alone, written into the page the studio serves: a
 # POST without it is refused, so no other site open in the browser can write
@@ -49,437 +46,75 @@ FOOT_HOOK = Path.home() / ".config/omarchy/hooks/theme-set.d/omarchy-cinema-foot
 # at 127.0.0.1 cannot read the page, and the secret with it.
 TOKEN = secrets.token_urlsafe(32)
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
-COLOR_KEY_ORDER = [
-    ("Mode", ["mode"]),
-    ("Material & World", ["material", "lens", "light_angle"]),
-    ("Accent & Selection", ["accent", "selection", "muted"]),
-    ("Surfaces (Glass Layers)", ["background", "dark_background", "darker_background", "lighter_background"]),
-    ("Ink", ["foreground", "dark_foreground", "light_foreground", "bright_foreground"]),
-    ("Window Borders", ["active_border_color", "active_tab_background", "hyprland_active_border", "hyprland_inactive_border"]),
-    ("Semantic & ANSI", ["red", "yellow", "orange", "green", "cyan", "blue", "magenta", "brown"]),
-    ("Bright ANSI", ["bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta"]),
-    ("Glass & Motion", ["glass", "frost", "reach", "rest_fps"]),
-    ("Surface", ["tooth", "tooth_scale", "tooth_stretch", "tooth_order", "specular", "gloss", "rim", "rim_width", "refract", "emission"]),
-    ("Material Tokens", ["radius", "rounding_power", "control_shape", "line", "line_width", "elevation", "shadow_sharp", "density", "label_font", "label_case", "label_tracking", "label_weight", "alert", "motion"]),
-]
-# What a material may hold: any setting that is no colour and names no
-# material or lens (SPEC.md, "Materials"), each a short word or number.
-MATERIAL_KEYS = {k for group, keys in COLOR_KEY_ORDER if group in ("Glass & Motion", "Surface", "Material Tokens") for k in keys} | {"light_angle"}
-VALUE_RE = re.compile(r"^[A-Za-z0-9#.+-]{1,32}$")
 WALLPAPER_MAX = 12 * 1024 * 1024
 IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"))
 
 
-def load_theme_builder():
-    spec = importlib.util.spec_from_file_location("theme_build", ROOT / "tools/theme-build.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-TB = load_theme_builder()
-
-
 def contract_version():
-    header = (ROOT / "plugin/contract.glsl").read_text().splitlines()
-    for line in header[:5]:
+    for line in (ROOT / "plugin/contract.glsl").read_text().splitlines()[:5]:
         m = re.match(r"^// omarchy-cinema contract ([1-9][0-9]*)$", line.strip())
         if m:
             return m.group(1)
-    return "17"
+    raise SystemExit("plugin/contract.glsl names no contract")
 
 
-def active_theme_slug():
-    try:
-        return STATE_THEME_NAME.read_text().strip()
-    except OSError:
-        return ""
-
-
-def lenses():
-    """The engine's lenses, each with its title and first sentence (its
-    header comment, "// Woodblock Sea (lens, from Kanagawa): the ...")."""
-    out = []
-    for path in sorted(LENSES_DIR.glob("*.frag")):
-        head = []
-        for line in path.read_text().splitlines()[1:]:
-            if not line.startswith("//"):
-                break
-            head.append(line[2:].strip())
-        text = " ".join(head)
-        m = re.match(r"^([^(:.]+?)\s*(?:\(([^)]*)\))?[:.]\s*(.*)$", text)
-        title, origin, rest = (m.group(1), m.group(2) or "", m.group(3)) if m else (path.stem, "", text)
-        sentence = re.split(r"(?<=[.!?;:])\s", rest, maxsplit=1)[0].rstrip(";:")
-        out.append({"name": path.stem, "title": title, "origin": origin.replace("lens, ", "").replace("lens", "").strip(), "description": sentence})
+def scenes(folder, world):
+    """The theme's own shaders, which the studio edits, and the lens it
+    draws when that is the engine's (lenses/<name>.frag, read only)."""
+    out = {}
+    if (folder / "backdrop.frag").is_file():
+        out["backdrop.frag"] = (folder / "backdrop.frag").read_text()
+    for p in sorted((folder / "backgrounds").glob("*.frag")) if (folder / "backgrounds").is_dir() else []:
+        out[f"backgrounds/{p.name}"] = p.read_text()
+    if world != "backdrop.frag":
+        out[f"lenses/{world}.frag"] = themes.lens_source(world)
     return out
 
 
-def lens_source(name):
-    path = LENSES_DIR / f"{name}.frag"
-    return path.read_text() if materials.NAME.fullmatch(name or "") and path.is_file() else None
-
-
-def material_catalog():
-    """Every material a theme can name: the engine's and the user's, each
-    with its settings as the rule reads them (engine file under user file),
-    where it comes from, and the line its file opens with."""
-    user = materials.user_materials()
-    names = {p.stem for d in (materials.ENGINE, user) if d.is_dir() for p in d.glob("*.toml") if materials.NAME.fullmatch(p.stem)}
-    out = []
-    for name in sorted(names):
-        builtin = (materials.ENGINE / f"{name}.toml").is_file()
-        own = (user / f"{name}.toml").is_file()
-        first = ((user if own else materials.ENGINE) / f"{name}.toml").read_text().split("\n", 1)[0]
-        about = re.sub(r"^#\s*[^:]*:\s*", "", first) if first.startswith("#") else ""
-        base = re.search(r"\bstarted from ([a-z0-9-]+)", first)
-        out.append({
-            "name": name,
-            "source": "builtin" if builtin else "user",
-            "customized": builtin and own,
-            "base": base.group(1) if base else None,
-            "description": about,
-            "settings": materials.material(name),
-        })
-    return out
-
-
-def resolve(colors, own):
-    """A theme's settings by the engine's rule (tools/materials.py), what
-    its colors.toml leaves to the layers under it (inherited), and which
-    layer each key comes from: colors, theme (material.toml), user or
-    builtin."""
-    name = materials.name_of(colors, own)
-    inherited = materials.merge({"material": colors["material"]} if "material" in colors else {}, own)
-    inherited.pop("material", None)
-    engine = materials.read(materials.ENGINE / f"{name}.toml") if name else {}
-    user = materials.read(materials.user_materials() / f"{name}.toml") if name else {}
-    layer = {k: "theme" if k in own else "user" if k in user else "builtin" for k in inherited if k in own or k in user or k in engine}
-    resolved = materials.merge(colors, own)
-    return resolved, inherited, {k: "colors" if k in colors else layer[k] for k in resolved}, layer
-
-
-def is_film(theme_dir, settings, named):
-    """film.lua's rule (tools/film): a backdrop.frag, a material.toml, or a
-    lens or material named."""
-    return (theme_dir / "backdrop.frag").is_file() or named or bool(materials.NAME.fullmatch(settings.get("lens", "")))
-
-
-def active_lens(theme_dir, settings):
-    """The film a theme's backgrounds without a sibling .frag draw
-    (tools/film): its lens, else its backdrop.frag, else the still lens."""
-    lens = settings.get("lens", "")
-    if lens_source(lens) is not None:
-        return lens
-    return "backdrop.frag" if (theme_dir / "backdrop.frag").is_file() else "still"
-
-
-def wallpaper_dirs(theme_dir):
-    """Where a theme's backgrounds are: its own, the user's for it, and the
-    stock theme's of its name (SPEC.md, "The wallpaper")."""
-    return (theme_dir / "backgrounds", Path.home() / ".config/omarchy/backgrounds" / theme_dir.name, STOCK_THEMES / theme_dir.name / "backgrounds")
-
-
-def theme_wallpapers(theme_dir):
-    found = []
-    seen = set()
-    for base in wallpaper_dirs(theme_dir):
-        if not base.is_dir():
-            continue
-        for p in sorted(base.iterdir()):
-            if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and p.name != "omarchy.webp" and p.name not in seen:
-                seen.add(p.name)
-                found.append(p.name)
-    return found
-
-
-def theme_scenes(theme_dir, lens):
-    """The theme's own shaders, which the studio edits and saves, and the
-    lens it draws when that is the engine's (lenses/<name>.frag, read only)."""
-    scenes = {}
-    main_frag = theme_dir / "backdrop.frag"
-    if main_frag.is_file():
-        scenes["backdrop.frag"] = main_frag.read_text()
-    bg_dir = theme_dir / "backgrounds"
-    if bg_dir.is_dir():
-        for p in sorted(bg_dir.glob("*.frag")):
-            scenes[f"backgrounds/{p.name}"] = p.read_text()
-    if lens != "backdrop.frag":
-        scenes[f"lenses/{lens}.frag"] = lens_source(lens)
-    return scenes
-
-
-def build_theme_dir(theme_dir):
-    _, files = TB.generate_files(theme_dir)
-    stock = STOCK_THEMES / theme_dir.resolve().name
-    for name, stock_wins in TB.TARGETS:
-        if stock_wins and (stock / name).is_file():
-            files.pop(name, None)
-            (theme_dir / name).unlink(missing_ok=True)
-    for name, content in files.items():
-        materials.write_atomic(theme_dir / name, content)
-    return list(files.keys())
-
-
-def rebuild(theme_dir):
-    """Every file a theme's colors.toml makes: its app themes, its folder
-    icons, and its dictation popup's QML."""
-    written = build_theme_dir(theme_dir)
-    subprocess.run([sys.executable, str(ROOT / "tools/folders.py"), str(theme_dir)], check=False, capture_output=True)
-    osd_dir = theme_dir / f"osd-{theme_dir.name}"
-    if (theme_dir / "voxtype-osd.toml").is_file() and osd_dir.is_dir():
-        shutil.copy2(ROOT / "osd/FilmOsd.qml", osd_dir / "FilmOsd.qml")
-    return written
-
-
-def compute_preview(slug, colors, own=None):
-    """What the theme looks like with these colors.toml settings over its
-    material.toml (`own`): settings resolved, where each comes from, its
-    contract, theme.css and contrast."""
-    if own is None:
-        own = materials.read(THEMES_DIR / slug / "material.toml") if SLUG_RE.match(slug) else {}
-    colors = {k: str(v) for k, v in colors.items() if v is not None and str(v) != ""}
-    resolved, inherited, sources, layer = resolve(colors, own)
-    contract, flat = TB.resolve_material(resolved, slug)
-    theme_css = TB.render_template("theme.css.tpl", flat)
-    glasses = (contract["glass"]["base"], contract["glass"]["raised"], contract["glass"]["sunken"], contract["glass"]["deep"])
-    surfaces = (contract["surface"]["base"], contract["surface"]["hover"], contract["surface"]["selected"], contract["surface"]["muted"], contract["surface"]["overlay"])
-    text_base = contract["text"]["base"]
-    text_muted = contract["text"]["muted"]
-    min_fg_glass = min(TB.contrast(text_base, g) for g in glasses)
-    min_muted_glass = min(TB.contrast(text_muted, g) for g in glasses)
-    accent_contrast = TB.contrast(contract["text"]["onAccent"], contract["accent"]["fill"])
-    min_surface_gap = min(TB.glass_gap(s, glasses) for s in surfaces)
-    focus_contrast = TB.contrast(contract["focus"], contract["glass"]["base"])
-    return {
-        "resolved_colors": resolved,
-        "inherited": inherited,
-        "sources": sources,
-        "inherited_sources": layer,
-        "material": materials.name_of(colors, own),
-        "contract": contract,
-        "flat": flat,
-        "themeCss": theme_css,
-        "metrics": {
-            "fgOnGlass": round(min_fg_glass, 2),
-            "mutedOnGlass": round(min_muted_glass, 2),
-            "onAccent": round(accent_contrast, 2),
-            "focusOnGlass": round(focus_contrast, 2),
-            "minGlassGap": int(min_surface_gap),
-        },
-    }
-
-
-def list_themes():
-    active = active_theme_slug()
-    items = []
-    for d in sorted(THEMES_DIR.iterdir()):
-        if not d.is_dir() or not (d / "colors.toml").is_file():
-            continue
-        raw, named = materials.settings(d)
-        if not is_film(d, raw, named):
-            continue
-        bg = raw.get("background", "#0a0d12")
-        accent = raw.get("accent", "#39c8ff")
-        fg = raw.get("foreground", "#ffffff")
-        mode = raw.get("mode", "dark")
-        glass = float(raw.get("glass", "0.85") or "0.85")
-        frost = raw.get("frost", "3")
-        is_showcase = not (STOCK_THEMES / d.name).is_dir()
-        items.append({
-            "slug": d.name,
-            "displayName": d.name.replace("-", " ").title(),
-            "mode": mode,
-            "background": bg,
-            "accent": accent,
-            "foreground": fg,
-            "glass": glass,
-            "frost": frost,
-            "material": raw.get("material", ""),
-            "lens": active_lens(d, raw),
-            "showcase": is_showcase,
-            "active": d.name == active,
-            "hasPreview": (d / "preview.png").is_file(),
-        })
-    items.sort(key=lambda x: (not x["showcase"], x["slug"]))
-    return items
-
-
-def read_theme_payload(slug):
-    theme_dir = THEMES_DIR / slug
-    if not (theme_dir / "colors.toml").is_file():
-        return None
-    colors_text = (theme_dir / "colors.toml").read_text()
-    colors = materials.parse(colors_text)
-    own = materials.read(theme_dir / "material.toml")
-    preview = compute_preview(slug, colors, own)
-    lens = active_lens(theme_dir, preview["resolved_colors"])
-    scenes = theme_scenes(theme_dir, lens)
-    problems = []
+def payload(slug):
+    """A theme as the workbench draws it: its own settings and what its
+    material gives under them, its shaders, wallpapers, contrasts, problems
+    and versions."""
+    folder, stock = themes.locate(slug)
+    raw = materials.read(folder / "colors.toml")
+    own = materials.read(folder / "material.toml")
+    seen = themes.look(slug, raw, own)
+    world = themes.world(folder, seen["resolved"])
     try:
-        problems = TB.verify_theme(theme_dir)
+        problems = themes.builder().verify_theme(folder) if not stock else []
     except Exception as e:
         problems = [str(e)]
     return {
-        "slug": slug,
-        "displayName": slug.replace("-", " ").title(),
-        "active": slug == active_theme_slug(),
-        "raw_colors": colors,
-        "resolved_colors": preview["resolved_colors"],
-        "sources": preview["sources"],
-        "inherited": preview["inherited"],
-        "inherited_sources": preview["inherited_sources"],
-        "material": preview["material"],
-        "has_theme_material": (theme_dir / "material.toml").is_file(),
-        "theme_material": own,
-        "active_lens": lens,
-        "colorsToml": colors_text,
-        "scenes": scenes,
-        "wallpapers": theme_wallpapers(theme_dir),
-        "hasGlyphs": (theme_dir / "glyphs.png").is_file(),
-        "contract": preview["contract"],
-        "flat": preview["flat"],
-        "themeCss": preview["themeCss"],
-        "metrics": preview["metrics"],
-        "problems": problems,
+        "slug": slug, "displayName": themes.label(slug), "active": slug == themes.active_slug(), "stockOnly": stock,
+        "raw": raw, "resolved": seen["resolved"], "inherited": seen["inherited"], "inheritedSources": seen["inheritedSources"],
+        "material": seen["material"], "themeMaterial": own, "hasThemeMaterial": (folder / "material.toml").is_file(),
+        "world": world, "scenes": scenes(folder, world), "wallpapers": themes.wallpapers(folder),
+        "hasGlyphs": (folder / "glyphs.png").is_file(), "contract": seen["contract"], "metrics": seen["metrics"],
+        "floors": seen["floors"], "problems": problems, **themes.versions(slug),
     }
-
-
-def save_and_build(slug, colors, scenes=None):
-    theme_dir = THEMES_DIR / slug
-    if not theme_dir.is_dir():
-        raise ValueError(f"Theme '{slug}' does not exist")
-    toml_path = theme_dir / "colors.toml"
-    existing = toml_path.read_text() if toml_path.is_file() else ""
-    toml_path.write_text(materials.serialize(existing, colors, COLOR_KEY_ORDER))
-
-    if isinstance(scenes, dict):
-        for rel, src in scenes.items():
-            if rel == "backdrop.frag":
-                target = theme_dir / "backdrop.frag"
-            elif rel.startswith("backgrounds/") and rel.endswith(".frag") and "/" not in rel[len("backgrounds/"):]:
-                target = theme_dir / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-            else:
-                continue
-            target.write_text(src)
-
-    written = rebuild(theme_dir)
-    problems = TB.verify_theme(theme_dir)
-    shader_errors = []
-    check_film = ROOT / "tools/check-film"
-    if check_film.is_file() and shutil.which("glslangValidator"):
-        res = subprocess.run([str(check_film), str(theme_dir)], capture_output=True, text=True)
-        if res.returncode != 0:
-            shader_errors = [line for line in (res.stderr + "\n" + res.stdout).splitlines() if line.strip()]
-
-    return {
-        "ok": not problems and not shader_errors,
-        "written": written,
-        "problems": problems,
-        "shaderErrors": shader_errors,
-        "theme": read_theme_payload(slug),
-    }
-
-
-def save_material(body):
-    """A material of the user's own (~/.config/omarchy/materials/<name>.toml)
-    or the theme's own (themes/<slug>/material.toml, on `base`): only the
-    keys a material holds, each a word or number. A library material holds
-    every setting, its base's under its own, since the rule gives a user's
-    file no base; a theme's names its base and holds what differs."""
-    name, scope, base = body.get("name", ""), body.get("scope", "user"), body.get("base") or ""
-    settings = body.get("settings") or {}
-    if not SLUG_RE.match(name):
-        raise ValueError("A material's name is lowercase letters, digits and hyphens (e.g. my-glaze)")
-    if base and not (SLUG_RE.match(base) and materials.material(base)):
-        raise ValueError(f"No material '{base}' to start from")
-    if scope not in ("user", "theme") or not isinstance(settings, dict):
-        raise ValueError("Scope is user or theme")
-    for key, value in settings.items():
-        if key not in MATERIAL_KEYS:
-            raise ValueError(f"'{key}' is not a material setting")
-        if not VALUE_RE.match(str(value)):
-            raise ValueError(f"'{key}' must be a word or number")
-    head = f"# {name.replace('-', ' ').capitalize()}: made in Theme Studio" + (f", started from {base}" if base else "") + ".\n"
-    if scope == "user":
-        folder = materials.user_materials()
-        target = folder / f"{name}.toml"
-        merged = (materials.material(base) if base else {}) | {k: str(v) for k, v in settings.items()}
-        lines = "".join(f'{k} = "{v}"\n' for k, v in merged.items() if k in MATERIAL_KEYS)
-    else:
-        slug = body.get("slug", "")
-        if not SLUG_RE.match(slug) or not (THEMES_DIR / slug).is_dir():
-            raise ValueError("No such theme")
-        folder = THEMES_DIR / slug
-        target = folder / "material.toml"
-        lines = (f'base = "{base}"\n' if base else "") + "".join(f'{k} = "{v}"\n' for k, v in settings.items())
-    if target.resolve().parent != folder.resolve():
-        raise ValueError("Refused: outside the materials folder")
-    folder.mkdir(parents=True, exist_ok=True)
-    materials.write_atomic(target, head + lines)
-    return {"ok": True, "path": str(target), "scope": scope, "name": name, "materials": material_catalog()}
 
 
 def save_wallpaper(slug, body):
     """An image into the theme's backgrounds/: a PNG, JPEG or WebP by its
     bytes, at most WALLPAPER_MAX, named from `filename` in slug letters and
     never over another."""
-    theme_dir = THEMES_DIR / slug
-    if not theme_dir.is_dir():
-        raise ValueError(f"Theme '{slug}' does not exist")
+    folder = themes.editable(slug)
     data = str(body.get("data", ""))
     data = data.split(",", 1)[1] if data.startswith("data:") else data
     if len(data) > WALLPAPER_MAX * 4 // 3 + 4:
-        raise ValueError("Image is larger than 12 MB")
+        raise themes.Refused("Image is larger than 12 MB")
     blob = base64.b64decode(data, validate=True)
     ext = next((e for magic, e in IMAGE_TYPES if blob.startswith(magic)), ".webp" if blob[:4] == b"RIFF" and blob[8:12] == b"WEBP" else None)
     if not ext:
-        raise ValueError("Expected a PNG, JPEG or WebP image")
+        raise themes.Refused("Expected a PNG, JPEG or WebP image")
     stem = re.sub(r"[^a-z0-9]+", "-", Path(str(body.get("filename", ""))).stem.lower()).strip("-")[:48] or "wallpaper"
-    folder = theme_dir / "backgrounds"
-    folder.mkdir(parents=True, exist_ok=True)
-    target, n = folder / f"{stem}{ext}", 1
+    target, n = folder / "backgrounds" / f"{stem}{ext}", 1
+    target.parent.mkdir(parents=True, exist_ok=True)
     while target.exists():
         n += 1
-        target = folder / f"{stem}-{n}{ext}"
+        target = folder / "backgrounds" / f"{stem}-{n}{ext}"
     target.write_bytes(blob)
-    return {"ok": True, "filename": target.name, "wallpapers": theme_wallpapers(theme_dir)}
-
-
-def apply_live(slug):
-    theme_dir = THEMES_DIR / slug
-    if not theme_dir.is_dir():
-        raise ValueError(f"Theme '{slug}' does not exist")
-    USER_THEMES_DIR.mkdir(parents=True, exist_ok=True)
-    link = USER_THEMES_DIR / slug
-    if link.is_symlink() or not link.exists():
-        link.unlink(missing_ok=True)
-        link.symlink_to(theme_dir)
-
-    # Ensure film.lua installed beside backdrop.so stays in sync when running from a checkout.
-    installed_film = Path.home() / ".local/lib/omarchy-cinema/film.lua"
-    if installed_film.parent.is_dir() and (ROOT / "film.lua").is_file():
-        try:
-            shutil.copy2(ROOT / "film.lua", installed_film)
-        except OSError:
-            pass
-
-    if active_theme_slug() == slug and shutil.which("omarchy-theme-refresh"):
-        res = subprocess.run(["omarchy-theme-refresh"], capture_output=True, text=True)
-    elif shutil.which("omarchy-theme-set"):
-        res = subprocess.run(["omarchy-theme-set", slug], capture_output=True, text=True)
-    else:
-        return {"ok": False, "error": "omarchy-theme-set is not installed on PATH"}
-
-    if FOOT_HOOK.is_file():
-        subprocess.run(["bash", str(FOOT_HOOK)], capture_output=True, text=True)
-    return {
-        "ok": res.returncode == 0,
-        "stdout": res.stdout.strip(),
-        "stderr": res.stderr.strip(),
-        "active": active_theme_slug(),
-    }
+    return {"ok": True, "filename": target.name, "wallpapers": themes.wallpapers(folder)}
 
 
 def starter_shader(slug, preset):
@@ -630,46 +265,48 @@ vec4 backdrop(vec2 px) {{
 """
 
 
-def create_theme(slug, mode="dark", clone_from="", preset="ambient"):
-    slug = slug.strip().lower()
-    if not SLUG_RE.match(slug):
-        raise ValueError("Slug must be lowercase letters, digits, and hyphens (e.g. my-theme)")
-    target = THEMES_DIR / slug
-    if target.exists():
-        raise ValueError(f"Theme '{slug}' already exists")
+# What a theme's colors.toml makes, which a copy of it makes again.
+GENERATED = ("icons", "theme.json", "theme.css", "t3code.*", "gtk.css", "btop.theme", "shell*.toml", "folders.json", "obsidian.css",
+             "vscode-theme.json", "qtengine.colors", "chromium.theme", "helix.toml", "claude.json", "FilmOsd.qml", "preview.png")
 
+
+def create_theme(slug, mode="dark", clone_from="", preset="ambient"):
+    """A theme of the user's own, in ~/.config/omarchy/themes/: a copy of
+    another theme's own files, or tools/live-theme's starter with the
+    backdrop preset picked."""
+    slug = str(slug).strip().lower()
+    if not themes.SLUG.fullmatch(slug):
+        raise themes.Refused("A name is lowercase letters, digits and hyphens (e.g. my-theme)")
+    target = themes.USER_THEMES / slug
+    if target.exists() or (themes.CHECKOUT / slug).exists() or (themes.STOCK / slug).exists():
+        raise themes.Refused(f"Theme '{slug}' already exists")
     if clone_from:
-        src = THEMES_DIR / clone_from
-        if not src.is_dir():
-            raise ValueError(f"Source theme '{clone_from}' not found")
-        shutil.copytree(src, target, ignore=shutil.ignore_patterns("icons", "theme.json", "theme.css", "t3code.*", "gtk.css", "btop.theme", "shell*.toml", "folders.json", "obsidian.css", "vscode-theme.json", "qtengine.colors", "chromium.theme", "helix.toml", "claude.json", "FilmOsd.qml"))
+        source, _ = themes.locate(clone_from)
+        shutil.copytree(source, target, ignore=shutil.ignore_patterns(*GENERATED))
     else:
-        flag = "--light" if mode == "light" else "--dark"
-        res = subprocess.run([str(ROOT / "tools/live-theme"), "new", str(target), flag], capture_output=True, text=True)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr.strip() or res.stdout.strip() or "Failed to scaffold theme")
+        done = subprocess.run([str(ROOT / "tools/live-theme"), "new", str(target), "--light" if mode == "light" else "--dark"], capture_output=True, text=True)
+        if done.returncode != 0:
+            raise themes.Refused(done.stderr.strip() or done.stdout.strip() or "The starter theme could not be made")
         if preset != "ambient":
             (target / "backdrop.frag").write_text(starter_shader(slug, preset))
-
-    build_theme_dir(target)
-    folders_py = ROOT / "tools/folders.py"
-    if folders_py.is_file():
-        subprocess.run([sys.executable, str(folders_py), str(target)], check=False, capture_output=True)
-    return read_theme_payload(slug)
+    themes.rebuild(target)
+    return slug
 
 
 class StudioHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def _send_json(self, payload, status=HTTPStatus.OK):
-        body = json.dumps(payload).encode("utf-8")
+    def _send(self, data, ctype, status=HTTPStatus.OK):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(data)
+
+    def _send_json(self, payload, status=HTTPStatus.OK):
+        self._send(json.dumps(payload).encode(), "application/json; charset=utf-8", status)
 
     def _trusted(self, writes):
         """Whether the request is the studio page's own: sent to this server
@@ -682,136 +319,109 @@ class StudioHandler(BaseHTTPRequestHandler):
             return False
         return not writes or hmac.compare_digest(self.headers.get("X-Studio-Token", ""), TOKEN)
 
-    def _send_text(self, text):
-        body = text.encode("utf-8")
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
     def _send_file(self, path):
         if not path.is_file():
-            self.send_error(HTTPStatus.NOT_FOUND)
-            return
+            return self.send_error(HTTPStatus.NOT_FOUND)
         data = path.read_bytes()
-        ctype, _ = mimetypes.guess_type(str(path))
-        if path.suffix in (".glsl", ".frag", ".toml"):
-            ctype = "text/plain; charset=utf-8"
+        ctype = "text/plain; charset=utf-8" if path.suffix in (".glsl", ".frag", ".toml") else mimetypes.guess_type(str(path))[0]
         if path == STUDIO_DIR / "index.html":
             data = data.replace(b'<meta charset="utf-8">', f'<meta charset="utf-8">\n<meta name="studio-token" content="{TOKEN}">'.encode(), 1)
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", ctype or "application/octet-stream")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    def _read_json(self):
-        length = int(self.headers.get("Content-Length", "0"))
-        if length > 25 * 1024 * 1024:
-            raise ValueError("Payload too large")
-        raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        self._send(data, ctype or "application/octet-stream")
 
     def do_GET(self):
         if not self._trusted(writes=False):
             return self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
-        parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
-
-        if path in ("/", "/index.html", "/theme-studio", "/theme-studio/"):
-            return self._send_file(STUDIO_DIR / "index.html")
-        if path == "/api/themes":
-            return self._send_json({"themes": list_themes(), "active": active_theme_slug(), "contractVersion": contract_version()})
-        if path == "/api/materials":
-            folder = materials.user_materials()
-            shown = f"~/{folder.relative_to(Path.home())}" if folder.is_relative_to(Path.home()) else str(folder)
-            return self._send_json({"materials": material_catalog(), "userDir": shown})
-        if path == "/api/lenses":
-            return self._send_json({"lenses": lenses()})
-        if path.startswith("/api/lens/"):
-            source = lens_source(urllib.parse.unquote(path[len("/api/lens/"):]))
-            if source is None:
-                return self._send_json({"error": "No such lens"}, HTTPStatus.NOT_FOUND)
-            return self._send_text(source)
-        if path.startswith("/api/theme/"):
-            slug = urllib.parse.unquote(path[len("/api/theme/"):]).strip("/")
-            if not SLUG_RE.match(slug):
-                return self._send_json({"error": "Invalid theme slug"}, HTTPStatus.BAD_REQUEST)
-            data = read_theme_payload(slug)
-            if not data:
-                return self._send_json({"error": f"Theme '{slug}' not found"}, HTTPStatus.NOT_FOUND)
-            return self._send_json(data)
-        if path.startswith("/api/presets/"):
-            parts = path[len("/api/presets/"):].split("/")
-            preset = parts[0] if parts else "ambient"
-            slug = parts[1] if len(parts) > 1 and SLUG_RE.match(parts[1]) else "custom-theme"
-            return self._send_json({"source": starter_shader(slug, preset)})
-        if path.startswith("/api/wallpaper/"):
-            rest = path[len("/api/wallpaper/"):].split("/", 1)
-            if len(rest) == 2 and SLUG_RE.match(rest[0]) and "/" not in rest[1] and ".." not in rest[1]:
-                slug, fname = rest[0], urllib.parse.unquote(rest[1])
-                for base in wallpaper_dirs(THEMES_DIR / slug):
-                    candidate = base / fname
-                    if candidate.is_file():
-                        return self._send_file(candidate)
-            return self.send_error(HTTPStatus.NOT_FOUND)
-
-        # Static assets from studio/, play/scene.js, plugin/*.glsl, themes/*
-        safe_roots = {
-            "/studio/": STUDIO_DIR,
-            "/plugin/": ROOT / "plugin",
-            "/play/": ROOT / "play",
-            "/themes/": THEMES_DIR,
-        }
-        for prefix, root_dir in safe_roots.items():
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            if path in ("/", "/index.html", "/theme-studio", "/theme-studio/"):
+                return self._send_file(STUDIO_DIR / "index.html")
+            if path == "/api/themes":
+                return self._send_json({"themes": themes.catalog(), "active": themes.active_slug(), "contractVersion": contract_version()})
+            if path == "/api/fields":
+                return self._send_json({"fields": themes.FIELDS, "materialKeys": sorted(themes.MATERIAL_KEYS), "preview": sorted(themes.PREVIEW)})
+            if path == "/api/materials":
+                folder = materials.user_materials()
+                shown = f"~/{folder.relative_to(Path.home())}" if folder.is_relative_to(Path.home()) else str(folder)
+                return self._send_json({"materials": themes.material_catalog(), "userDir": shown})
+            if path == "/api/lenses":
+                return self._send_json({"lenses": themes.lenses()})
+            if path.startswith("/api/lens/"):
+                source = themes.lens_source(urllib.parse.unquote(path[len("/api/lens/"):]))
+                if source is None:
+                    return self._send_json({"error": "No such lens"}, HTTPStatus.NOT_FOUND)
+                return self._send(source.encode(), "text/plain; charset=utf-8")
+            if path.startswith("/api/theme/"):
+                return self._send_json(payload(urllib.parse.unquote(path[len("/api/theme/"):]).strip("/")))
+            if path.startswith("/api/presets/"):
+                parts = path[len("/api/presets/"):].split("/")
+                slug = parts[1] if len(parts) > 1 and themes.SLUG.fullmatch(parts[1]) else "custom-theme"
+                return self._send_json({"source": starter_shader(slug, parts[0])})
+            if path.startswith("/api/wallpaper/"):
+                rest = path[len("/api/wallpaper/"):].split("/", 1)
+                if len(rest) == 2 and "/" not in rest[1] and ".." not in rest[1]:
+                    folder, _ = themes.locate(rest[0])
+                    for base in themes.wallpaper_dirs(folder):
+                        if (base / urllib.parse.unquote(rest[1])).is_file():
+                            return self._send_file(base / urllib.parse.unquote(rest[1]))
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            if path.startswith("/api/glyphs/"):
+                folder, _ = themes.locate(path[len("/api/glyphs/"):])
+                return self._send_file(folder / "glyphs.png")
+        except themes.Refused as e:
+            return self._send_json({"error": str(e)}, HTTPStatus.NOT_FOUND)
+        # Static assets: the page, play/scene.js and the engine's shaders.
+        for prefix, base in {"/studio/": STUDIO_DIR, "/plugin/": ROOT / "plugin", "/play/": ROOT / "play"}.items():
             if path.startswith(prefix):
-                rel = urllib.parse.unquote(path[len(prefix):])
-                target = (root_dir / rel).resolve()
-                if root_dir.resolve() in target.parents or target == root_dir.resolve():
+                target = (base / urllib.parse.unquote(path[len(prefix):])).resolve()
+                if base.resolve() in target.parents:
                     return self._send_file(target)
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self):
         if not self._trusted(writes=True):
             return self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
-        parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
+        path = urllib.parse.urlsplit(self.path).path
         try:
-            body = self._read_json()
-            if path == "/api/preview":
-                return self._send_json(compute_preview(body.get("slug", "preview"), body.get("colors", {})))
+            length = int(self.headers.get("Content-Length", "0"))
+            if length > 25 * 1024 * 1024:
+                raise themes.Refused("Payload too large")
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise themes.Refused("A request is a JSON object")
+            if path == "/api/look":
+                slug = body.get("slug", "")
+                folder, _ = themes.locate(slug)
+                colors = {str(k): str(v) for k, v in (body.get("colors") or {}).items() if v is not None}
+                return self._send_json(themes.look(slug, colors, materials.read(folder / "material.toml")))
             if path == "/api/materials/save":
-                return self._send_json(save_material(body))
+                saved = themes.save_material(body.get("name", ""), body.get("base") or "", body.get("scope", "user"), body.get("settings") or {}, body.get("slug", ""))
+                return self._send_json({"ok": True, "path": str(saved), "materials": themes.material_catalog()})
             if path == "/api/themes/create":
-                theme = create_theme(
-                    body.get("slug", ""),
-                    mode=body.get("mode", "dark"),
-                    clone_from=body.get("cloneFrom", ""),
-                    preset=body.get("preset", "ambient"),
-                )
-                return self._send_json({"ok": True, "theme": theme}, HTTPStatus.CREATED)
-            m = re.match(r"^/api/theme/([^/]+)/(save|apply|upload-wallpaper)$", path)
-            if m:
-                slug, action = urllib.parse.unquote(m.group(1)), m.group(2)
-                if not SLUG_RE.match(slug):
-                    return self._send_json({"error": "Invalid theme slug"}, HTTPStatus.BAD_REQUEST)
-                if action == "save":
-                    res = save_and_build(slug, body.get("colors", {}), body.get("scenes"))
-                    return self._send_json(res)
-                if action == "apply":
-                    if "colors" in body:
-                        save_res = save_and_build(slug, body.get("colors", {}), body.get("scenes"))
-                    else:
-                        save_res = None
-                    apply_res = apply_live(slug)
-                    return self._send_json({"ok": apply_res["ok"], "apply": apply_res, "save": save_res})
-                if action == "upload-wallpaper":
-                    return self._send_json(save_wallpaper(slug, body))
-            self.send_error(HTTPStatus.NOT_FOUND)
-        except Exception as e:
+                slug = create_theme(body.get("slug", ""), body.get("mode", "dark"), body.get("cloneFrom", ""), body.get("preset", "ambient"))
+                return self._send_json(payload(slug), HTTPStatus.CREATED)
+            m = re.fullmatch(r"/api/theme/([a-z0-9-]+)/(show|edit|undo|restore|apply|upload-wallpaper)", path)
+            if not m:
+                return self.send_error(HTTPStatus.NOT_FOUND)
+            slug, action = m.groups()
+            if action == "show":
+                if slug == themes.active_slug():
+                    themes.preview(body.get("patch"))
+                return self._send_json({"ok": True})
+            if action == "upload-wallpaper":
+                return self._send_json(save_wallpaper(slug, body))
+            if action == "edit":
+                scenes = body.get("scenes") or {}
+                if not isinstance(scenes, dict):
+                    raise themes.Refused("scenes are {file: source}")
+                themes.edit(slug, body.get("patch") or {}, scenes)
+            elif action == "undo":
+                themes.undo(slug)
+            elif action == "restore":
+                themes.restore(slug, body.get("version"))
+            elif action == "apply":
+                themes.switch(slug)
+            return self._send_json(payload(slug))
+        except (themes.Refused, ValueError) as e:
             self._send_json({"ok": False, "error": str(e)}, HTTPStatus.BAD_REQUEST)
 
 
@@ -825,12 +435,9 @@ def main():
     ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer((args.host, args.port), StudioHandler)
     url = f"http://{args.host}:{server.server_address[1]}"
-    print(f"Omarchy Theme Studio listening on {url} (themes: {THEMES_DIR})", flush=True)
+    print(f"Omarchy Theme Studio listening on {url}", flush=True)
     if not args.no_open and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+        webbrowser.open(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

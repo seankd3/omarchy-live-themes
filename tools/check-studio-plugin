@@ -7,6 +7,9 @@ theme folder of its own, so nothing of the real user's is read or written:
   omarchy-plugin-validate's verdict where Omarchy is installed, and every
   string the panel shows in i18n/en.json;
 - the panel (Panel.qml and StudioSlider.qml) shows no text as rich text,
+  picks a theme by searching names, families, modes and materials, undoes
+  through studio-ctl with nothing kept of its own, opens the workbench on its
+  theme,
   animates only for Style.duration(), and starts no shell; it is a card in
   the top-right corner as tall as its tab, in three tabs (Surface, Color,
   World) on 1, 2 and 3; Transparency is 1 - glass, so dragging right makes
@@ -14,14 +17,16 @@ theme folder of its own, so nothing of the real user's is read or written:
   dragged and hold the value they were let go at, and so does a colour the
   picker drags; the mood turns, saturates, spreads and lifts the palette in
   OKLCH;
-- state is the theme as tools/materials.py and theme-build.py read it, its
+- state is the theme as tools/materials.py and theme-build.py read it, every
+  theme offered once each, described by family, mode and material, its
   palette each of its six inks and eight syntax colours as the theme shows
   it, set or not;
 - apply picks a material whole, sets a slider (on its step), an ink, a
   syntax colour and a lens, gives a key back to the material or the theme's
   default, keeps colors.toml's comments,
-  order and older key names, and refuses a value out of its span, an ink that is no colour,
-  a name that is a path, and a key the panel never sets;
+  order and older key names, and refuses a value out of its span (glass
+  under 0.2 too), an ink or border that is no colour, a value that breaks
+  its line, a name that is a path, and a key no Studio sets;
 - preview puts a dragged setting into the applied theme as Omarchy staged
   it, keeping its older key name, tells Hyprland (`cinema live`, a config
   reload where the plugin is older, the corners and frost by Lua unless a
@@ -36,7 +41,10 @@ theme folder of its own, so nothing of the real user's is read or written:
   reloads Hyprland's config, with no omarchy-theme-refresh and no folder
   icons; an ink, a material, or glass turning solid refreshes every app;
 - save-material writes the user's material and puts the theme on it;
-  revert puts colors.toml back as it was, byte for byte;
+- every change is a version kept on disk, the theme as found first and a
+  change made outside the Studio one of its own: undo, from a new process
+  each time, steps back one version at a time to colors.toml as found, byte
+  for byte, and restore puts back any version;
 - an Omarchy theme is never written: its colors.toml is copied into the
   user's folder first;
 - the menu entry goes into a new menu, and into one of the user's with
@@ -169,6 +177,13 @@ def plugin():
           and "SplitParser" in live and "liveProcess.write(JSON.stringify(root.pendingPreview)" in qml,
           "previews go down one studio-ctl live pipe, open while the panel is")
     check("ctlProcess.command = [" in qml and '"preview", "--json"' not in qml, "no preview starts a process of its own")
+    menu = next((b for b in blocks(qml, "SearchableDropdown") if "id: themeMenu" in b), "")
+    check("options: root.studio ? root.studio.themes : []" in menu and "Dropdown {" not in qml.replace("SearchableDropdown {", ""),
+          "the theme picker searches the catalog's names and descriptions")
+    check('root.run(["undo", "--theme", root.studio.slug], true)' in qml and "snapshot" not in qml and '"revert"' not in qml
+          and "event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)" in qml,
+          "Undo, and Ctrl+Z, go back one version kept by the door; the panel keeps no copy of its own")
+    check('root.run(["open-web", "--theme", root.studio.slug])' in qml, "the workbench opens on the panel's theme")
 
     grades = re.findall(r'\{ key: "(\w+)", min: (-?\d+), max: (-?\d+), unit: "(.)", gradient: "(\w+)" \}', qml)
     check([g[:4] for g in grades] == [("hue", "-180", "180", "°"), ("vibrance", "-50", "50", "%"), ("contrast", "-50", "50", "%"), ("brightness", "-30", "30", "%")]
@@ -254,10 +269,15 @@ def door(strings, used):
         check(s["slug"] == "gruvbox" and s["material"] == "smoked" and s["activeLens"] == "oil-brushstrokes" and not s["stockOnly"],
               "state names gruvbox's material and lens")
         check(s["resolved"] == merged, "state's settings are tools/materials.py's")
-        check(s["snapshot"] == original, "state's snapshot is colors.toml's text")
+        check(s["undo"] is None, "a theme the Studio never changed has nothing to undo")
         check(set(s["metrics"]) == set(s["floors"]) and all(s["metrics"][k] >= s["floors"][k] for k in s["floors"]), "gruvbox clears every floor")
-        check({t["value"] for t in s["themes"]} == {"gruvbox", "plain-night"} and [t["value"] for t in s["themes"] if t["active"]] == ["gruvbox"],
-              "state lists the user's and Omarchy's themes, gruvbox applied")
+        listed = [t["value"] for t in s["themes"]]
+        check({"gruvbox", "plain-night"} | {p.name for p in (ROOT / "themes").iterdir() if (p / "colors.toml").is_file()} == set(listed)
+              and len(listed) == len(set(listed)) and [t["value"] for t in s["themes"] if t["active"]] == ["gruvbox"],
+              "state lists the user's, the checkout's and Omarchy's themes once each, gruvbox applied")
+        described = {t["value"]: t["description"] for t in s["themes"]}
+        check(described["gruvbox"] == "Flagship dark · Dark · smoked" and described["plain-night"] == "Omarchy · Dark · no material · still",
+              f"each theme is described by family, mode and material, for the picker's search ({described['gruvbox']!r})")
         check({"oil-brushstrokes", "still"} <= {lens["value"] for lens in s["lenses"]}, "state lists the engine's lenses")
         check({m["name"] for m in s["materials"]} == {p.stem for p in (ROOT / "materials").glob("*.toml")}, "state lists every material")
         keys = {c["key"] for c in s["controls"]}
@@ -326,7 +346,9 @@ def door(strings, used):
         held = colors.read_text()
         for patch, why in (({"glass": 5}, "a slider out of its span"), ({"accent": "red"}, "an ink that is no colour"),
                            ({"lens": "../x"}, "a lens that is a path"), ({"material": "a/b"}, "a material that is a path"),
-                           ({"hyprland_active_border": "x"}, "a key the panel never sets"), ({"_clear": "glass"}, "a _clear that is no list"),
+                           ({"hyprland_active_border": "x"}, "a border that is no colour"), ({"rest_fps": 30}, "a key no Studio sets"),
+                           ({"tooth": '0.3"\nlens = "still'}, "a value that breaks its line"), ({"glass": 0.1}, "glass under the floor both Studios hold"),
+                           ({"_clear": "glass"}, "a _clear that is no list"),
                            ({"mode": "dim"}, "a mode that is neither")):
             code, _, err = run(env, "apply", "--no-refresh", "--json", json.dumps(patch))
             check(code == 1 and err.startswith("studio-ctl: ") and colors.read_text() == held, f"apply refuses {why}")
@@ -344,8 +366,29 @@ def door(strings, used):
             code, _, _ = run(env, "save-material", "--no-refresh", "--json", json.dumps({"name": name}))
             check(code == 1, f"save-material refuses the name {name!r}")
 
-        code, s, err = run(env, "revert", "--no-refresh", "--json", json.dumps({"snapshot": original}))
-        check(code == 0 and colors.read_text() == original and s["material"] == "smoked", f"revert puts colors.toml back byte for byte {err}")
+        # Every change above was a version, kept on disk: undo, a new
+        # process each time as each panel is, steps back through them to
+        # colors.toml as the Studio found it, byte for byte.
+        log = home / ".local/state/omarchy-cinema/versions/gruvbox.jsonl"
+        kept = [json.loads(line) for line in log.read_text().splitlines()]
+        check(kept[0]["label"] == "As found" and kept[0]["files"]["colors.toml"] == original and s["undo"] == len(kept) - 2,
+              f"each change is a version after the first, the theme as found ({len(kept)} versions)")
+        steps = 0
+        while s["undo"] is not None and steps < 40:
+            code, s, err = run(env, "undo", "--no-refresh")
+            steps += 1
+        check(code == 0 and colors.read_text() == original and s["material"] == "smoked" and steps == len(kept) - 1,
+              f"undo steps back one version at a time, {steps} steps, to colors.toml as found, byte for byte {err}")
+        code, _, err = run(env, "undo", "--no-refresh")
+        check(code == 1 and "no change to undo" in err, f"undo with nothing left refuses {err}")
+        code, s, err = run(env, "restore", "--no-refresh", "--json", json.dumps({"version": len(kept) - 1}))
+        check(code == 0 and s["material"] == "my-glaze", f"restore puts back a later version: Versions is a way forward too {err}")
+        colors.write_text(original.replace("# ", "#  ", 1))
+        code, s, err = run(env, "apply", "--no-refresh", "--json", '{"glass": 0.6}')
+        log_now = [json.loads(line) for line in log.read_text().splitlines()]
+        check(code == 0 and log_now[-2]["label"] == "Changed outside the Studio" and log_now[-2]["files"]["colors.toml"] == original.replace("# ", "#  ", 1),
+              f"a change made outside the Studio is kept as a version before the next one {err}")
+        colors.write_text(original)
 
         colors.write_text(re.sub(r'^glass = "[^"]*"', 'glass = "clear"', original, flags=re.M))
         code, s, err = run(env, "state")

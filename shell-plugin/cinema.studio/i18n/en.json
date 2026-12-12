@@ -60,7 +60,7 @@
   "light.rim": "Rim",
   "web": "Open Web Workbench ↗",
   "webTip": "Edit shaders and upload wallpapers in the browser studio",
-  "revert": "Revert",
-  "revertTip": "Put the theme back as it was when the studio opened",
+  "undo": "Undo",
+  "undoTip": "Put the theme back one version (Ctrl+Z); every change is kept, here and in the workbench",
   "done": "Done"
 }

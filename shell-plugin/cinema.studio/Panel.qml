@@ -20,11 +20,10 @@ Item {
   property var manifest: null
   property bool opened: false
 
-  // The theme's state as studio-ctl last gave it, and its colors.toml as
-  // the panel first saw it, which Revert puts back.
+  // The theme's state as studio-ctl last gave it: its settings, its palette,
+  // the themes to switch to, and the version Undo puts back (null for none),
+  // kept by the door across panels, the browser workbench and logins.
   property var studio: null
-  property string snapshot: ""
-  property string snapshotSlug: ""
   property string problem: ""
 
   // Calls wait in `queue` and run one at a time, in the order asked, each
@@ -48,7 +47,6 @@ Item {
   readonly property color surface: Commons.Color.popups.background
   readonly property bool editing: materialName.activeFocus || paletteFocus
   property bool paletteFocus: false
-  readonly property bool modified: !!studio && studio.snapshot !== snapshot
 
   // The tabs, 1, 2 and 3 on the keyboard.
   readonly property var tabs: ["surface", "color", "world"]
@@ -124,7 +122,6 @@ Item {
 
   function open(payloadJson) {
     root.opened = true
-    root.snapshotSlug = ""
     root.problem = ""
     if (payloadJson) {
       try {
@@ -255,12 +252,8 @@ Item {
     try { answer = JSON.parse(out) } catch (e) { }
     if (!answer || typeof answer.slug !== "string") return
     root.problem = ""
-    var anchors = call.anchors || !root.grading || root.snapshotSlug !== answer.slug
+    var anchors = call.anchors || !root.grading || !root.studio || root.studio.slug !== answer.slug
     root.studio = answer
-    if (root.snapshotSlug !== answer.slug) {
-      root.snapshotSlug = answer.slug
-      root.snapshot = answer.snapshot
-    }
     if (anchors) root.anchor()
   }
 
@@ -309,12 +302,15 @@ Item {
   // is the value the answer brings back.
   function snap(v, step) { return step > 0 ? Math.round(Math.round(v / step) * step * 1e6) / 1e6 : v }
 
+  // A material picked lands whole: the theme's own settings of the keys it
+  // holds go, as the browser workbench picks one.
   function pickMaterial(m) {
-    var clear = Object.keys(m.values)
-    var controls = root.studio ? root.studio.controls : []
-    for (var i = 0; i < controls.length; i++)
-      if (controls[i].key !== "radius" && clear.indexOf(controls[i].key) === -1) clear.push(controls[i].key)
-    root.apply({ material: m.name, _clear: clear })
+    root.apply({ material: m.name, _clear: Object.keys(m.values) })
+  }
+
+  // The theme back one version, through the door that kept it.
+  function undo() {
+    if (root.studio && root.studio.undo !== null) root.run(["undo", "--theme", root.studio.slug], true)
   }
 
   function saveMaterial() {
@@ -619,6 +615,9 @@ Item {
           if (root.editing) focusScope.forceActiveFocus()
           else if (root.paletteKey !== "") root.paletteKey = ""
           else root.requestClose()
+        } else if (!root.editing && event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
+          event.accepted = true
+          root.undo()
         } else if (!root.editing && event.key >= Qt.Key_1 && event.key < Qt.Key_1 + root.tabs.length) {
           event.accepted = true
           root.tab = event.key - Qt.Key_1
@@ -658,7 +657,8 @@ Item {
             width: parent.width
             height: Math.max(themeMenu.implicitHeight, closeButton.implicitHeight)
 
-            Dropdown {
+            // Searchable by name, family, mode and material.
+            SearchableDropdown {
               id: themeMenu
               anchors.left: parent.left
               anchors.right: pill.left
@@ -1675,7 +1675,7 @@ Item {
                   foreground: root.ink
                   text: strings.t("web")
                   tooltipText: strings.t("webTip")
-                  onClicked: root.run(["open-web"])
+                  onClicked: if (root.studio) root.run(["open-web", "--theme", root.studio.slug])
                 }
               }
             }
@@ -1705,12 +1705,12 @@ Item {
               Button {
                 anchors.left: parent.left
                 bordered: true
-                enabled: root.modified
+                enabled: !!root.studio && root.studio.undo !== null
                 opacity: enabled ? 1 : 0.4
                 foreground: root.ink
-                text: strings.t("revert")
-                tooltipText: strings.t("revertTip")
-                onClicked: root.run(["revert", "--theme", root.snapshotSlug, "--json", JSON.stringify({ snapshot: root.snapshot })], true)
+                text: strings.t("undo")
+                tooltipText: strings.t("undoTip")
+                onClicked: root.undo()
               }
               Button {
                 id: doneButton
