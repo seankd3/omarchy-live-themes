@@ -38,12 +38,15 @@ switches. For each film:
   7 sheet     DIR/qa-sheet.png: each film's empty, tiled, floating and menu
               captures with its verdicts; DIR/results.json; a table on stdout.
 
-Exits 1 on any failure. --reuse analyses DIR's captures again without a
-desktop or the GPU. It runs in tools/yield, as every GPU tool does: while
-someone is at the screen it waits in yield's queue (exit 75), and DIR fills
-when it runs. DIR is the hidden desktop's --out, the one directory the
-sandbox writes through, so the captures and the desktop's logs (desktop.log,
-hypr.*/) land in it.
+Each capture keeps the colors.toml and shell.toml its session drew from
+(facts.json's theme), and every verdict reads them there, never this
+checkout's. Exits 1 on any failure. --reuse analyses DIR's captures again
+without a desktop or the GPU, on any checkout. A run that draws asks
+tools/yield before anything else, as every GPU tool does: while someone is
+at the screen it waits in yield's queue (exit 75), and DIR fills when it
+runs. DIR is the hidden desktop's --out, the one directory the sandbox
+writes through, so the captures and the desktop's logs (desktop.log, hypr.*/)
+land in it.
 """
 import json
 import os
@@ -71,10 +74,10 @@ def film(theme):
     return sh(str(ROOT / "tools/film"), str(theme)).stdout.strip()
 
 
-def colors(slug):
+def palette(text):
     """colors.toml's quoted string values, read as film.lua reads them."""
     out = {}
-    for line in (ROOT / "themes" / slug / "colors.toml").read_text().splitlines():
+    for line in text.splitlines():
         m = re.match(r'^\s*([\w]+)\s*=\s*"(.*?)"', line)
         if m:
             out[m[1]] = m[2]
@@ -164,6 +167,8 @@ def inside(out, slugs):
         facts["options"] = {n: option(n) for n in ("general:gaps_out", "general:gaps_in", "decoration:rounding", "general:border_size")}
         facts["monitors"] = [{k2: m[k2] for k2 in ("x", "y", "width", "height", "scale", "reserved")} for m in hj("monitors")]
         facts["layers"] = hj("layers")
+        theme = Path.home() / ".local/state/omarchy/current/theme"
+        facts["theme"] = {n: (theme / n).read_text() for n in ("colors.toml", "shell.toml") if (theme / n).exists()}
         ws = hj("activeworkspace")["id"]
         lua(f"o.workspace_mode({{ workspace = '{ws}', mode = 'dwindle' }})")
         grab(caps / "empty-before.png")
@@ -253,8 +258,6 @@ def load(path):
 def check(slug, out, gpu):
     import numpy as np
     caps = out / "caps" / slug
-    pal = colors(slug)
-    shell = tomllib.loads((ROOT / "themes" / slug / "shell.toml").read_text())
     res = {"slug": slug, "checks": {}}
     C = res["checks"]
 
@@ -274,6 +277,11 @@ def check(slug, out, gpu):
             put(n, False, "no capture (the desktop did not reach this film)")
         return res
     F = json.loads(facts_path.read_text())
+    # A capture from before facts.json kept the session's theme: the sandbox
+    # installed this checkout's colors.toml as it is, and the shell.toml it
+    # generated went with the sandbox.
+    theme = F["theme"] if "theme" in F else {"colors.toml": (ROOT / "themes" / slug / "colors.toml").read_text()}
+    pal = palette(theme["colors.toml"])
     res["applied"] = F["applied"]
     put("1 config", F["plugin"] and not F["configerrors"],
         ("plugin not loaded; " if not F["plugin"] else "") + (F["configerrors"][:120] or "no config errors"))
@@ -380,6 +388,10 @@ def check(slug, out, gpu):
     # 5. Legibility: text on its glass over the palette's dark shades and the
     # brightest world under the bar and between the windows, then the bar as
     # captured.
+    if "shell.toml" not in theme:
+        put("5 legible", False, "the capture kept no shell.toml from its session; capture again")
+        return res
+    shell = tomllib.loads(theme["shell.toml"])
     glass = float(pal.get("glass", 0.85))
     worst = []
 
@@ -504,8 +516,7 @@ def sheet(results, out):
     S.save(out / "qa-sheet.png")
 
 
-def main():
-    args = sys.argv[1:]
+def main(args):
     if args[:1] == ["--inside"]:
         inside(Path(args[1]), args[2:])
         return 0
@@ -513,13 +524,6 @@ def main():
     opt = {o: args[args.index(o) + 1] if o in args else d for o, d in valued.items()}
     out = Path(opt["--out"])
     reuse = "--reuse" in args
-    slugs = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] not in valued)]
-    if "--all" in args or not slugs:
-        slugs = sorted(p.name for p in (ROOT / "themes").iterdir() if film(p))
-    for slug in slugs:
-        if not film(ROOT / "themes" / slug):
-            print(f"qa-desktop: {slug} is not a film theme", file=sys.stderr)
-            return 2
     if not reuse:
         within = subprocess.run([DOOR, "--within"], stdout=subprocess.PIPE, text=True)
         if within.returncode:
@@ -527,6 +531,13 @@ def main():
         fits = subprocess.run([DOOR, "--within", opt["--size"]]).returncode
         if fits:
             return fits
+    named = [a for k, a in enumerate(args) if not a.startswith("--") and (k == 0 or args[k - 1] not in valued)]
+    library = "--all" in args or not named
+    asked = sorted(p.name for p in (ROOT / "themes").iterdir()) if library else named
+    slugs = [slug for slug in asked if film(ROOT / "themes" / slug)]
+    if not library and slugs != asked:
+        print(f"qa-desktop: {next(s for s in asked if s not in slugs)} is not a film theme", file=sys.stderr)
+        return 2
     out.mkdir(parents=True, exist_ok=True)
     gpu_file = out / "gpu.json"
     if not reuse:
@@ -560,4 +571,5 @@ def main():
     return 1 if any(not c["ok"] for r in results for c in r["checks"].values()) else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
