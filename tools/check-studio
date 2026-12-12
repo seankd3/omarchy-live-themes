@@ -21,7 +21,8 @@ its own so no material of the real user's is read or written:
 - every theme is in exactly one family, and README names each.
 
 With --smoke it checks startup, toolbar actions, saving and undo, and the
-response to Texture and Gloss. Each pixel counts in proportion to its
+response to Texture and Gloss, Prism motion and steering, and a wallpaper
+export from the playground. Each pixel counts in proportion to its
 largest RGB change, up to full weight at three levels.
 
 With --shots DIR it also opens the studio in headless Chromium at 1440x900,
@@ -311,12 +312,12 @@ class Chromium:
             raise RuntimeError(f"{expression[:60]}: {res['exceptionDetails'].get('exception', {}).get('description', res['exceptionDetails'])}")
         return res["result"].get("value")
 
-    def open(self, url, timeout=60):
+    def open(self, url, timeout=60, ready="document.documentElement.dataset.ready === '1'"):
         self.send("Page.navigate", {"url": url}, session=True)
         end = time.time() + timeout
         while time.time() < end:
             try:
-                if self.eval("document.documentElement.dataset.ready === '1'"):
+                if self.eval(ready):
                     return
             except RuntimeError:
                 pass
@@ -423,6 +424,80 @@ def slide(key, value):
     }})()"""
 
 
+def check_playground(browser, studio):
+    # Serve one film from the checkout. No gallery or external repositories.
+    files = {"/" + name: (ROOT / name).read_text() for name in (
+        "themes/optical-prism/colors.toml", "themes/optical-prism/backdrop.frag", "materials/liquid-glass.toml")}
+    fixture = """const files = %s, localFetch = window.fetch;
+    window.fetch = async path => {
+      const url = new URL(path, location.href);
+      if (url.origin !== location.origin) return new Response('', {status: 404});
+      if (url.pathname in files) return new Response(files[url.pathname]);
+      return localFetch(path);
+    };
+    HTMLAnchorElement.prototype.click = function () { window.download = this.href; };
+""" % json.dumps(files)
+    script = browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": fixture}, session=True)
+    try:
+        browser.open(studio.url + "/play/index.html?film=../themes/optical-prism/",
+                     ready="!!(document.querySelector('#source')?.value || document.querySelector('#log')?.textContent)")
+        status = browser.eval("document.getElementById('status').textContent")
+        log = browser.eval("document.getElementById('log').textContent")
+        check(status.startswith("Flint glass") and not log, f"playground compiles Prism and its glass: {status} {log}")
+        if log or not status.startswith("Flint glass"):
+            return
+        exported = browser.eval("""(async () => {
+          const t = performance.now(), desk = document.querySelector('#desk'), r = desk.getBoundingClientRect();
+          performance.now = () => t;
+          const capture = async () => {
+            await new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f)));
+            window.download = null;
+            await document.querySelector('#still').onclick();
+            const image = await createImageBitmap(await (await localFetch(window.download)).blob());
+            if (image.width !== Math.round(screen.width * devicePixelRatio) ||
+                image.height !== Math.round(screen.height * devicePixelRatio)) return null;
+            const ctx = new OffscreenCanvas(120, 75).getContext('2d');
+            ctx.drawImage(image, 0, 0, 120, 75);
+            return ctx.getImageData(0, 0, 120, 75).data;
+          };
+          try {
+            const away = await capture();
+            desk.dispatchEvent(new PointerEvent('pointermove', {
+              clientX: r.left + screen.width * 0.46, clientY: r.top + screen.height * 0.43
+            }));
+            const over = await capture();
+            return !!away && !!over && away.some((v, i) => i % 4 === 0 && v > 150) &&
+                   away.some((v, i) => i % 4 === 0 && v < 50) && away.every((v, i) => v === over[i]);
+          } finally { delete performance.now; }
+        })()""")
+        check(exported, "playground exports the same nonblank screen-size wallpaper with and without the pointer")
+    finally:
+        browser.send("Page.removeScriptToEvaluateOnNewDocument", script, session=True)
+
+
+def check_prism(browser):
+    # Advance only the film clock, then hold it still to isolate the pointer.
+    browser.eval("window.fixed = performance.now(); performance.now = () => window.fixed")
+    try:
+        before = sample(browser)
+        browser.eval("window.fixed += 3000")
+        away = sample(browser)
+        browser.eval("""(() => {
+          const desk = document.querySelector('#desk'), r = desk.getBoundingClientRect();
+          desk.dispatchEvent(new PointerEvent('pointermove', {
+            clientX: r.left + r.width * 0.46, clientY: r.top + r.height * 0.43
+          }));
+        })()""")
+        over = sample(browser)
+        browser.eval("document.querySelector('#desk').dispatchEvent(new PointerEvent('pointerleave'))")
+        left = sample(browser)
+    finally:
+        browser.eval("delete performance.now; delete window.fixed")
+    drift, tilt, reset = changed(before, away), changed(away, over), changed(away, left)
+    check(drift > 0.002, f"prism light moves at rest ({drift:.2%})")
+    check(tilt > 0.01 and reset == 0, f"the pointer steers the beam ({tilt:.2%}) and leaves no trace ({reset:.2%})")
+
+
 def check_popups(browser, slug):
     # Omarchy appends any inline T3 CSS last. Test the resulting cascade.
     t, files = themes.builder().generate_files(ROOT / "themes" / slug)
@@ -448,7 +523,10 @@ def check_popups(browser, slug):
 def check_chrome(browser, studio, slug):
     _, theme = studio.json("GET", f"/api/theme/{slug}")
     t = theme["contract"]
-    actual = browser.eval("""(() => {
+    # The shader can be ready before the theme's CSS transitions finish.
+    actual = browser.eval("""(async () => {
+      const transitions = document.getAnimations().filter(a => a instanceof CSSTransition);
+      await Promise.allSettled(transitions.map(a => a.finished));
       const style = selector => getComputedStyle(document.querySelector(selector));
       const rgb = value => '#' + value.match(/\\d+/g).map(v => (+v).toString(16).padStart(2,'0')).join('');
       const button = style('#applyBtn');
@@ -470,6 +548,7 @@ def shots(studio, out, home):
         for slug in ("matte-black", "optical-prism", "wii"):
             check_popups(browser, slug)
         browser.open(f"{studio.url}/?theme=optical-prism&gray=1&empty=1")
+        check_prism(browser)
         check(browser.eval("""(() => {
             const desk = document.querySelector("#desk"), bar = document.querySelector(".hud");
             const ready = desk.classList.contains("gray") && document.querySelector("#emptyBtn.active");
@@ -506,6 +585,7 @@ def shots(studio, out, home):
             check_edit(browser, slide(key, "100"), f"matte-black: {key} at 100")
         browser.open(f"{studio.url}/?theme=wii")
         check_chrome(browser, studio, "wii")
+        check_playground(browser, studio)
         if not out:
             return
         out.mkdir(parents=True, exist_ok=True)

@@ -210,6 +210,7 @@ const engine = Object.fromEntries(
 const CONTRACT_VERSION = /^\/\/ omarchy-cinema contract (\d+)/m.exec(engine.contract)[1];
 
 const canvas = $("desk");
+const pointer = Scene.trackPointer(canvas);
 const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: true });
 
 const VERTEX = `#version 300 es
@@ -848,8 +849,11 @@ function shadowOf(r, lit, alpha) {
   drawQuad();
 }
 
-function render(t, target = { fb: null, width: canvas.width, height: canvas.height }, bare = state.emptyView) {
-  const u = Scene.uniforms(buildScene(t, bare), num(state.settings, "reach", Infinity));
+function render(t, target = { fb: null, width: canvas.width, height: canvas.height }, captureStill = false) {
+  const bare = captureStill || state.emptyView;
+  const view = buildScene(t, bare);
+  if (!captureStill) view.cursor = pointer(t);
+  const u = Scene.uniforms(view, num(state.settings, "reach", Infinity));
   const all = [0, 0, ...size];
   const c = targets(target);
   uploadTheme(c.plan.preUpsample);

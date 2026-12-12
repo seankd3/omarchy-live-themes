@@ -295,6 +295,13 @@ vec4 frame(vec2 px, Window w) {
     float crop = line(d - 6.0, 0.9) * step(0.0, d) * step(max(corner.x, corner.y), 16.0) * (focus ? 0.9 : 0.4);
     float flare = focus ? windowFlare(w.i, 0.8) : 0.0;
     vec3 ink = focus ? mix(INDIGO, VERMILION, min(flare * 0.9, 1.0)) : GRAPHITE;
+    // Pick out the closest registration mark in red as the pen approaches.
+    if (cursor.xy != vec2(0.0) && max(corner.x, corner.y) < 16.0) {
+        vec2 at = w.rect.xy + step(w.rect.zw * 0.5, rel) * w.rect.zw;
+        float mark = 1.0 - smoothstep(12.0, 76.0, distance(cursor.xy, at));
+        ink = mix(ink, VERMILION, mark);
+        crop = max(crop, line(d - 6.0, 1.5) * mark);
+    }
     float a = max(rim, crop);
     return vec4(ink * a, a);
 }

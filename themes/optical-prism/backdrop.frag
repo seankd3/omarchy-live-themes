@@ -18,13 +18,30 @@ vec3 spectrum(float t) {
     return clamp(rgb, 0.0, 1.0);
 }
 
-vec3 rays(vec2 p, float width, float strength) {
-    // The spectrum widens as the red and violet rays diverge.
-    float t = (p.y - p.x * 0.075) / width;
+// One exit point for the crystal, the light on the bench and the glints
+// where that light crosses a window. Tilt the fan by moving over the prism.
+const vec2 EXIT = vec2(28.0, 14.0);
+vec2 refraction(vec2 origin, float scale) {
+    vec2 hand = (cursor.xy - origin) / scale + vec2(24.0, 22.0);
+    float nearGlass = 1.0 - smoothstep(55.0, 260.0, length(hand));
+    vec2 tilt = clamp(hand / 120.0, -1.0, 1.0) * nearGlass;
+    vec2 drift = orbit(24.0, 1.0);
+    return vec2(0.075 + 0.018 * drift.y + 0.12 * tilt.y,
+                0.38 + 0.023 * drift.x + 0.14 * tilt.x);
+}
+
+vec3 rays(vec2 p, vec2 optics) {
+    vec2 r = p - EXIT;
+    if (r.x <= 0.0) return vec3(0.0);
+    float width = 22.0 + r.x * optics.y;
+    float t = (r.y - r.x * optics.x) / width;
     if (t < 0.0 || t > 1.0) return vec3(0.0);
     float aperture = smoothstep(0.0, 0.055, t) * (1.0 - smoothstep(0.93, 1.0, t));
     float ridges = 0.70 + 0.30 * abs(fract(t * 7.0 + 0.5) * 2.0 - 1.0);
-    return spectrum(t) * (strength * aperture * ridges);
+    float start = smoothstep(0.0, 34.0, r.x);
+    float fade = 1.0 - smoothstep(460.0, 1380.0, r.x);
+    float pool = square(band(r.x - 590.0, 480.0)) * square(band(t - 0.68, 0.36));
+    return spectrum(t) * (start * fade * aperture * (0.95 * ridges + 0.22 * pool));
 }
 
 float acrossEdge(vec2 p, vec2 a, vec2 b) {
@@ -37,7 +54,7 @@ float facet(vec2 p, vec2 a, vec2 b, vec2 c) {
 }
 
 // Two faces of the triangular crystal. The joined edge is the exit bevel.
-vec3 crystal(vec2 p, float aa) {
+vec3 crystal(vec2 p, float aa, vec2 optics) {
     const vec2 peak = vec2(-48.0, -143.0);
     const vec2 heel = vec2(-145.0, 70.0);
     const vec2 toe = vec2(56.0, 70.0);
@@ -50,16 +67,18 @@ vec3 crystal(vec2 p, float aa) {
     float bevel = band(face, aa + 1.6);
     float seam = band(acrossEdge(p, peak, toe), aa + 1.25);
     float polish = band(acrossEdge(p, heel, peak) - 9.0, 7.0) * smoothstep(-70.0, 30.0, p.y);
-    float reflection = square(band(p.y + p.x * 0.40 + 35.0, 94.0));
+    float reflection = square(band(p.y + p.x * 0.40 + 35.0 - (optics.x - 0.075) * 480.0, 94.0));
     float entry = band(p.y + 12.0 + p.x * 0.09, 5.0 + aa);
     float internal = band(p.y - p.x * 0.23 - 15.0, 9.0 + aa);
     vec3 body = FLINT * (0.14 + 0.34 * reflection + 0.18 * step(front, side));
     body += SILVER * (0.58 * bevel + 0.44 * seam + 0.32 * polish);
     body += SILVER * (0.34 * entry + 0.42 * internal);
+    float glint = square(band(length(p - EXIT), 32.0));
+    body += mix(SILVER, accent, 0.42) * (glint * (0.55 + optics.y));
     return body * smoothstep(-aa, aa, face);
 }
 
-vec3 bench(vec2 p, float aa) {
+vec3 bench(vec2 p, float aa, vec2 optics) {
     vec3 light = vec3(0.0);
     if (p.x < -105.0) {
         float arrival = p.y + 12.0 + p.x * 0.09;
@@ -73,20 +92,9 @@ vec3 bench(vec2 p, float aa) {
             light += SILVER * (shaft * start * end);
         }
     }
-    if (p.x > 28.0 && p.y > -24.0) {
-        vec2 r = p - vec2(28.0, 14.0);
-        float width = 22.0 + r.x * 0.38;
-        float start = smoothstep(0.0, 34.0, r.x);
-        float fade = 1.0 - smoothstep(460.0, 1380.0, r.x);
-        light += rays(r, width, 0.95 * start * fade);
-        if (r.x > 140.0 && r.y < r.x * 0.55) {
-            float pool = square(band(r.x - 590.0, 480.0));
-            light += spectrum(clamp(r.y / width - 0.18, 0.0, 1.0))
-                   * (0.34 * pool * square(band(r.y - r.x * 0.34, 135.0)));
-        }
-    }
+    light += rays(p, optics);
     if (p.x > -148.0 && p.x < 86.0 && p.y > -146.0 && p.y < 73.0) {
-        light += crystal(p, aa);
+        light += crystal(p, aa, optics);
     }
     return light;
 }
@@ -146,15 +154,6 @@ vec4 backdrop(vec2 px) {
             float aura = square(band(edge - 2.0, 118.0)) * smoothstep(-8.0, 0.0, edge);
             light += tint * (aura * hot * focusAlpha);
         }
-
-        float dx = beyond.x;
-        if (dx > 0.0 && dx < 220.0 && px.y >= focused.y - 20.0 && px.y <= focused.y + focused.w + 20.0) {
-            float beamY = origin.y - 12.0 * scale - 0.09 * (focused.x - origin.x);
-            float hit = clamp(beamY, focused.y + focused.w * 0.2, focused.y + focused.w * 0.8);
-            float lit = 0.45 + 0.55 * band(hit - beamY, 220.0);
-            light += rays(vec2(dx, px.y - hit), 18.0 + dx * 0.48,
-                          0.52 * focusAlpha * lit * square(band(dx, 220.0)));
-        }
     }
 
     vec2 motion = focusVelocity();
@@ -170,7 +169,7 @@ vec4 backdrop(vec2 px) {
         }
     }
 
-    if (p.y > -170.0 && p.y < 540.0) light += bench(p, aa);
+    if (p.y > -170.0) light += bench(p, aa, refraction(origin, scale));
     vec3 plate = background + vec3(0.026, 0.040, 0.072)
                * square(band((px.y - origin.y) / resolution.y, 0.68));
     if (spread == 0.0 && abs(p.y) < 380.0) {
@@ -200,9 +199,15 @@ vec4 frame(vec2 px, Window w) {
     float rim = band(d - 0.6, 1.7);
     float gleam = 0.52 + 0.29 * max(-n.y, 0.0) + 0.12 * max(n.x, 0.0);
     vec3 edge = mix(FLINT, SILVER, focus ? gleam : gleam * 0.38);
+    float scale = resolution.y / 1440.0;
+    vec2 origin = resolution * vec2(0.46, 0.48);
+    vec2 p = (px - origin) / scale;
+    vec3 beam = rays(p, refraction(origin, scale));
+    float hit = max(beam.r, max(beam.g, beam.b));
+    edge = mix(edge, beam + 0.18 * SILVER, min(hit, 1.0) * (focus ? 0.95 : 0.65));
     float wake = clamp(-dot(w.velocity, n) * 0.0005, 0.0, 0.36);
     float glow = focus ? 0.14 + 0.10 * w.lift + 0.22 * windowFlare(w.i, 0.7) : 0.0;
-    float halo = (glow + wake) * square(band(d - 1.0, 15.0));
+    float halo = (glow + wake + 0.23 * hit) * square(band(d - 1.0, 15.0));
     vec4 glass = vec4(edge * halo, halo);
     if (side > 0.0) {
         float shift = 4.0 + 4.0 * side;
