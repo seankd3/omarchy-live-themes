@@ -91,7 +91,7 @@ draw, from that app's own SVG or PNG, so no app icon is left unstyled.
 
 The sets are Omarchy templates in its icon roles (`icon_main`, `icon_paper`,
 `icon_contrast` and the rest), so one set takes the colors of whichever theme
-is applied, all 32 here and every stock one. `./install` puts them in
+is applied, including stock themes. `./install` puts them in
 `~/.config/omarchy/icons/`. Pick one in the icon set switcher, or with
 `omarchy icons set glass` (`hud`, `porcelain`, or `papercraft` to go back).
 
@@ -102,14 +102,34 @@ vector glyph sent upstream to Omarchy.
 
 ## Install
 
-Try the [playground](https://seankd3.github.io/omarchy-live-themes/play/)
-first. The desktop install adds the theme collection, stock theme overlays,
-Studio, app hooks and a native Hyprland plugin. It targets Omarchy edge
-with Hyprland 0.57. CI builds the package on x86_64 and aarch64.
+[Try the playground](https://seankd3.github.io/omarchy-live-themes/play/)
+in a browser, or clone the collection once for either desktop option.
 
-1. `git clone https://github.com/seankd3/omarchy-live-themes ~/omarchy-live-themes`
-2. `~/omarchy-live-themes/install`
-3. At your next login, pick a theme with Super+Ctrl+T or `omarchy theme set wii`.
+```sh
+git clone https://github.com/seankd3/omarchy-live-themes ~/omarchy-live-themes
+```
+
+### Try one theme on stock Omarchy
+
+Each showcase theme includes a palette, a preview and a still wallpaper.
+Link one from a trusted checkout and pick it with Super+Ctrl+T. This uses
+Omarchy's own app templates and needs no build or new login.
+
+```sh
+mkdir -p ~/.config/omarchy/themes
+ln -sT ~/omarchy-live-themes/themes/optical-prism ~/.config/omarchy/themes/optical-prism
+```
+
+The command leaves an existing theme alone. Keep the checkout while using
+the link. To remove the trial, switch to another theme and unlink only the
+link you created. You can also keep the link and install Cinema below.
+
+### Add motion, glass and Studio
+
+Run `~/omarchy-live-themes/install` for the theme collection, stock theme
+overlays, Studio, app hooks and native Hyprland plugin. It targets Omarchy
+edge with Hyprland 0.57. CI builds the package on x86_64 and aarch64.
+At your next login, pick a theme with Super+Ctrl+T or `omarchy theme set wii`.
 
 ### Update while you work
 
@@ -167,8 +187,8 @@ reads the theme from one uniform block and cross-fades to the new look in
 280 ms. Each monitor draws only as much as it must: Off under a fullscreen
 window, Still when nothing moves, Paced for slow ambient motion (60 Hz on AC,
 6 Hz on battery), Live while you drag. A GPU watchdog steps a film that is
-too heavy down to smaller, then slower, then still, so no shader can wedge
-the desktop. `hyprctl cinema` shows what each monitor is doing.
+too heavy down to smaller, then slower, then still. A driver hang can still
+interrupt the session. `hyprctl cinema` shows what each monitor is doing.
 
 ## Make your own theme or add app support
 
@@ -186,6 +206,10 @@ minutes:
     `shell.toml`, `shell.bar.toml`, `icons/`, and the app themes for
     Obsidian, VS Code, Qt, Chromium, Helix, and Claude Code from
     `colors.toml` alone.
+  - `tools/live-theme publish optical-prism ../omarchy-optical-prism-theme` builds a
+    local Git repository from the committed theme. Include a still wallpaper
+    in `backgrounds/` and a `preview.png` before sharing it. Test the repo
+    with `omarchy theme install` in a clean profile.
   - `tools/live-theme check-app path/to/app.css` audits any third-party app's
     stylesheet against light (`wii`) and dark (`tron-legacy`) contracts.
 - **Universal app protocol:** [docs/theme-protocol.md](docs/theme-protocol.md)
@@ -218,11 +242,11 @@ These themes are fan homages. Iron Man and J.A.R.V.I.S. (Marvel), Tron:
 Legacy (Disney), Oblivion (Universal Pictures), Neon Genesis Evangelion
 (khara), The Matrix (Warner Bros.), Tesla Roadster (Tesla) and Wii (Nintendo) belong to
 their owners. This project is not affiliated with or endorsed by any of
-them, and it ships no film imagery: every wallpaper
-(`themes/*/backgrounds/0-*.png`) is that film's own `backdrop.frag` drawn by
-`tools/preview.py`, each `preview.png` is a capture of a hidden desktop by
-`tools/theme-previews`, the folder icons are drawn by `tools/folders.py`, and
-The Matrix's `glyphs.png` is JetBrains Mono (SIL Open Font License 1.1)
+them, and ships no film imagery. Still backgrounds for the original
+scenes come from the same shaders as the live desktop, captured in Studio
+or with `tools/preview.py`. Nancy Grace Roman uses astronomical images from
+the Roman and James Webb space telescopes. `tools/folders.py` draws the folder
+icons. The Matrix's `glyphs.png` is JetBrains Mono (SIL Open Font License 1.1)
 drawn by `tools/glyphs.py`.
 
 MIT licence (LICENSE).

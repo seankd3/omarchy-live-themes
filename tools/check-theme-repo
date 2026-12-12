@@ -26,7 +26,10 @@ def check(slug, tmp, env, install):
         subprocess.run(["omarchy", "theme", "install", repo], check=True, env=env)
         current = tmp / ".local/state/omarchy/current"
         assert (current / "theme.name").read_text().strip() == slug, slug
-        for asset in ("colors.toml", "shell.toml", "theme.json", "backdrop.frag"):
+        # Omarchy merges shell.bar.toml into shell.toml, changing comments and spacing.
+        shell = tomllib.loads((repo / "shell.toml").read_text())
+        assert tomllib.loads((current / "theme/shell.toml").read_text()) == shell, slug
+        for asset in ("colors.toml", "theme.json", "backdrop.frag"):
             assert filecmp.cmp(repo / asset, current / "theme" / asset, shallow=False), (slug, asset)
         assert filecmp.cmp(stills[0], current / "background", shallow=False), slug
         print(f"{slug}: Omarchy selected {stills[0].name}")
@@ -38,7 +41,9 @@ def check(slug, tmp, env, install):
         toggle.touch()
         subprocess.run(publish, env=env, check=True)
         assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], env=env) == before
-        assert subprocess.run([*publish[:-2], "tektronix", repo], env=env).returncode != 0
+        other = [ROOT / "tools/theme-repo", "tektronix", repo]
+        result = subprocess.run(other, env=env, text=True, capture_output=True)
+        assert result.returncode != 0 and "not an export" in result.stderr
         assert subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], env=env) == before
 
 
