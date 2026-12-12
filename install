@@ -578,7 +578,8 @@ fi
 # in the record for the next uninstall.
 if [[ -n $remove && -f $state/record ]]; then
   : >"$state/left"
-  while IFS=$'\t' read -r kind path was ours config; do
+  while IFS= read -r entry; do
+    IFS=$'\t' read -r kind path was ours config <<<"$entry"
     case $kind in
       line) [[ -f $path ]] && take_line "$path" "$was" ;;
       made)
@@ -594,7 +595,7 @@ if [[ -n $remove && -f $state/record ]]; then
         # from earlier installs lack the original file name.
         voice_config=${config:-$default_voice_config}
         if ! voice_ready || ! value=$(voice_setting get "$path"); then
-          printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$path" "$was" "$ours" "$voice_config" >>"$state/left"
+          printf '%s\n' "$entry" >>"$state/left"
         elif [[ $value == "$ours" ]]; then
           voice_setting unset "$path" >/dev/null
           [[ $(voice_setting get "$path") == "$was" ]] || voice_setting set "$path" "$was" >/dev/null
@@ -608,7 +609,9 @@ if [[ -n $remove && -f $state/record ]]; then
     rm "$state/left"
     echo "Voxtype settings still need restoring. Check the user config and run ./install --uninstall again ($state/record)." >&2
   else
-    rm -rf "$state"
+    # Studio's saved versions and the benchmark queue also live here.
+    rm "$state/record" "$state/left"
+    rmdir "$state" 2>/dev/null || true
   fi
 fi
 

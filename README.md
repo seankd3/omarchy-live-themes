@@ -173,7 +173,8 @@ Log out, and from the console (step 2):
 `~/omarchy-live-themes/install --uninstall`. It takes away what the install added
 and only that, keeps what you changed since, and puts back the Voxtype settings
 it changed. An overlaid stock theme returns to its stock appearance.
-A separately installed theme stays selected. If removing Cinema also
+A separately installed theme stays selected. Studio keeps your saved
+versions in `~/.local/state/omarchy-cinema/versions/`. If removing Cinema also
 removes the selected theme, Omarchy switches to Tokyo Night.
 
 ## Materials

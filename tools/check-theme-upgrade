@@ -52,20 +52,33 @@ for phase in install update; do
   fi
   echo "$phase kept the standalone theme and linked the collection"
 done
+state=~/.local/state/omarchy-cinema
+mkdir -p "$state/versions"
+echo '{"files":{}}' >"$state/versions/optical-prism.jsonl"
+cp "$state/versions/optical-prism.jsonl" /tmp/history
 if [[ -f $voice ]]; then
   # An unreadable setting is not a user edit. Retry from a session whose
   # configuration directory points at a different profile.
   echo '[invalid' >"$voice"
   ./install --uninstall
-  grep -q 'osd.style' ~/.local/state/omarchy-cinema/record
+  grep -q 'osd.style' "$state/record"
   cp /tmp/installed.toml "$voice"
   XDG_CONFIG_HOME=~/alternate ./install --uninstall
   cmp /tmp/installed.toml "$other"
+  [[ $(voxtype --config "$voice" config get osd.style) == "$original" ]]
+  [[ ! -e $state/record ]]
+  # Older records had no profile path. A failed retry must not invent one.
+  cp /tmp/installed.toml "$voice"
+  printf 'setting\tosd.style\t%s\t~/.local/state/omarchy/current/theme\n' "$original" >"$state/record"
+  XDG_CONFIG_HOME=~/missing ./install --uninstall
+  ./install --uninstall
   [[ $(voxtype --config "$voice" config get osd.style) == "$original" ]]
 else
   ./install --uninstall
 fi
 preserved
+cmp /tmp/history "$state/versions/optical-prism.jsonl"
+[[ ! -e $state/record ]]
 [[ ! -L $themes/wii ]]
 if [[ -d ~/.local/share/omarchy-cinema ]]; then
   find ~/.local/share/omarchy-cinema -type f
