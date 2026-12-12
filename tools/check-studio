@@ -54,6 +54,8 @@ import materials  # noqa: E402
 
 CONTRACT = re.search(r"^// omarchy-cinema contract (\d+)$", (ROOT / "plugin/contract.glsl").read_text(), re.M).group(1)
 
+LENS_THEMES = ("kanagawa", "gruvbox", "nord", "tokyo-night")
+
 failures = []
 
 
@@ -153,6 +155,10 @@ def doors(studio, home):
     for slug in listed:
         _, t = s.json("GET", f"/api/theme/{slug}")
         folder = ROOT / "themes" / slug if slug in checkout else home / "stock" / slug
+        if slug in LENS_THEMES:
+            check("preview.png" in t["wallpapers"] and
+                  s.request("GET", f"/api/wallpaper/{slug}/preview.png") == (200, (folder / "preview.png").read_bytes()),
+                  f"{slug}: the lens can load its packaged wallpaper")
         if t.get("resolved") != materials.settings(folder)[0]:
             wrong.append(slug)
     check(not wrong, f"{len(listed)} themes resolve as tools/materials.py does" + (f" (not {wrong})" if wrong else ""))
@@ -459,7 +465,7 @@ def shots(studio, out, home):
             return
         out.mkdir(parents=True, exist_ok=True)
         # The worlds move on their own.
-        for slug in ("kanagawa", "gruvbox", "nord", "tokyo-night", "everforest"):
+        for slug in (*LENS_THEMES, "everforest"):
             browser.open(f"{studio.url}/?theme={slug}&empty=1")
             time.sleep(0.6)
             a = sample(browser)
@@ -560,6 +566,10 @@ def main():
     (home / "home").mkdir()
     (home / "stock/plain-night").mkdir(parents=True)
     (home / "stock/plain-night/colors.toml").write_text('background = "#101418"\nforeground = "#dde3ea"\naccent = "#5fb3ff"\n')
+    for slug in LENS_THEMES:
+        backgrounds = home / "stock" / slug / "backgrounds"
+        backgrounds.mkdir(parents=True)
+        shutil.copy(ROOT / "themes" / slug / "preview.png", backgrounds)
     for slug in ("wii", "matte-black", "kanagawa", "optical-prism") if args.shots or args.smoke else ():
         shutil.copytree(ROOT / "themes" / slug, home / "home/.config/omarchy/themes" / slug, ignore=shutil.ignore_patterns("icons"))
     os.environ.update({k: env[k] for k in ("HOME", "XDG_CONFIG_HOME", "OMARCHY_PACKAGED_THEMES_PATH")})
