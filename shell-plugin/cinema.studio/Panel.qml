@@ -21,9 +21,6 @@ Item {
   property var manifest: null
   property bool opened: false
 
-  // The theme's state as studio-ctl last gave it: its settings, its palette,
-  // the themes to switch to, and the version Undo puts back (null for none),
-  // kept by the door across panels, the browser workbench and logins.
   property var studio: null
   property string problem: ""
 
@@ -306,8 +303,6 @@ Item {
   // is the value the answer brings back.
   function snap(v, step) { return step > 0 ? Math.round(Math.round(v / step) * step * 1e6) / 1e6 : v }
 
-  // A material picked lands whole: the theme's own settings of the keys it
-  // holds go, as the browser workbench picks one.
   function pickMaterial(m) {
     root.apply({ material: m.name, _clear: Object.keys(m.values) })
   }

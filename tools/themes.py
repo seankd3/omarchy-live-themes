@@ -70,8 +70,6 @@ def builder():
     return _builder
 
 
-# ---- What an edit may set
-
 def number(lo, hi, step, default):
     return {"kind": "number", "min": lo, "max": hi, "step": step, "default": default}
 
@@ -86,11 +84,7 @@ INKS = ("background", "dark_background", "darker_background", "lighter_backgroun
         "accent", "active_border_color", "active_tab_background")
 SYNTAX = ("red", "orange", "yellow", "green", "cyan", "blue", "magenta", "brown",
           "bright_red", "bright_yellow", "bright_green", "bright_cyan", "bright_blue", "bright_magenta")
-# Each setting either Studio sets, and what its value must be: a number on
-# its span (the span the engine clamps it to, plugin/main.cpp's
-# MATERIAL_KEYS, film.lua and theme-build.py, and its value with no setting),
-# one of its words, a colour, a Hyprland border, or a material or lens that
-# exists. Glass starts at 0.2: under it no text on the glass holds 4.5:1.
+# Below 0.2 glass, text on the backdrop can fall below 4.5:1.
 FIELDS = {
     "mode": choice("dark", "dark", "light"),
     "material": {"kind": "material"},
@@ -127,13 +121,8 @@ FIELDS = {
     "label_weight": choice("500", "300", "400", "500", "600", "700"),
     "alert": choice("red", "red", "orange", "yellow", "cyan", "accent", "foreground"),
 }
-# What a material may hold: every setting that is no colour and names no
-# material or lens (SPEC.md, "Materials").
 MATERIAL_KEYS = {k for k, f in FIELDS.items() if f["kind"] in ("number", "choice") and k != "mode"}
-# The surface: what no app's palette reads, so a change to it alone rebuilds
-# no folder icon and refreshes no app.
 SURFACE = {"glass", "frost", "refract", "specular", "rim", "tooth", "radius", "light_angle"}
-# What a preview may show: the surface, and the inks the engine reads.
 PREVIEW = SURFACE | {"background", "accent", "muted"}
 ENGINE = PREVIEW - {"radius"}
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
@@ -156,7 +145,6 @@ def checked(key, value, *, snap=True):
             raise Refused(f"{key} must be a number") from None
         if not field["min"] <= n <= field["max"]:
             raise Refused(f"{key} must be between {field['min']} and {field['max']}")
-        # A material captures the existing number, even between slider stops.
         if not snap:
             return str(int(n)) if n.is_integer() else str(n)
         return f"{round(round(n / field['step']) * field['step'], 6):g}"
@@ -172,8 +160,6 @@ def checked(key, value, *, snap=True):
         raise Refused(f"{key} cannot be {value!r}")
     return text.lower() if kind == "colour" else text
 
-
-# ---- Where themes are, and which a person is offered
 
 def active_slug():
     try:
@@ -203,7 +189,6 @@ def offered(slug):
 
 
 def families():
-    """themes/families.toml: each family's title and themes, in order."""
     return tomllib.loads((CHECKOUT / "families.toml").read_text())
 
 
@@ -212,8 +197,6 @@ def label(slug):
 
 
 def is_film(folder, settings, named):
-    """film.lua's rule (tools/film): a backdrop.frag, a material.toml, or a
-    lens or material named."""
     return (folder / "backdrop.frag").is_file() or named or bool(materials.NAME.fullmatch(settings.get("lens", "")))
 
 
@@ -247,8 +230,6 @@ def catalog():
     out.sort(key=lambda t: (order.index(t["family"]), t["label"]))
     return out
 
-
-# ---- Lenses, materials and a theme's world
 
 def lens_names():
     return sorted(p.stem for p in LENSES.glob("*.frag"))
@@ -324,7 +305,6 @@ def resolve(colors, own):
     return resolved, inherited, {k: "colors" if k in colors else layer[k] for k in resolved}, layer
 
 
-# The contrasts each Studio shows, and the floor theme-build.py holds each to.
 FLOORS = {"fgOnGlass": 4.5, "mutedOnGlass": 4.5, "onAccent": 4.5, "focusOnGlass": 3, "minGlassGap": 10}
 
 
@@ -368,10 +348,7 @@ def wallpapers(folder):
     return found
 
 
-# ---- The theme's files, and its versions
-
 def own_files(folder):
-    """The theme's own files the Studio writes, by name, and their text."""
     names = ["colors.toml", "material.toml", "backdrop.frag"]
     if (folder / "backgrounds").is_dir():
         names += [f"backgrounds/{p.name}" for p in sorted((folder / "backgrounds").glob("*.frag"))]
@@ -401,8 +378,6 @@ def history(slug, write=False):
 
 
 def files_at(entries, version):
-    """The theme's files as they were at a version: for each, the text the
-    latest version up to it wrote."""
     out = {}
     for entry in entries[:version + 1]:
         out.update(entry["files"])
@@ -414,7 +389,6 @@ def changes(before, after):
 
 
 def record(log, entries, label, files, restores=None):
-    """One version more: the files a change wrote, and when."""
     entry = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "label": label, "files": files}
     if restores is not None:
         entry["restores"] = restores
@@ -454,7 +428,6 @@ def editable(slug):
 
 
 def check_shader(name, text):
-    """Check the contract and compile with the same engine as tools/check-film."""
     if not isinstance(text, str) or not text.startswith("// omarchy-cinema contract"):
         raise Refused(f"{name}: its first line must be // omarchy-cinema contract <n>")
     if not shutil.which("glslangValidator"):
@@ -519,7 +492,6 @@ def write_version(slug, log, entries, settings, texts, label, refresh, restores=
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             materials.write_atomic(folder / name, text)
     record(log, entries, label, changed, restores)
-    # A restore has no slider patch. Classify the files it actually changed.
     surface = changed.keys() == {"colors.toml"} and surface_only(folder, before["colors.toml"], after["colors.toml"])
     publish(slug, folder, surface, refresh)
     return folder
@@ -542,7 +514,7 @@ def restore(slug, version, refresh=True):
         return write_version(slug, log, entries, {}, texts, f"Back to {entry['label']} ({when})", refresh, origin(entry))
 
 
-def save_material(name, base, scope, settings, slug=""):
+def save_material(name, base, scope, settings, slug="", refresh=True):
     """A material of the user's own (~/.config/omarchy/materials/<name>.toml)
     or the theme's own (its material.toml, on `base`, through the door):
     only the keys a material holds, each checked as an edit checks it. A
@@ -555,6 +527,8 @@ def save_material(name, base, scope, settings, slug=""):
         raise Refused(f"No material '{base}' to start from")
     if scope not in ("user", "theme") or not isinstance(settings, dict):
         raise Refused("Scope is user or theme")
+    if slug:
+        locate(slug)
     own = {}
     for key, value in settings.items():
         if key not in MATERIAL_KEYS:
@@ -565,22 +539,21 @@ def save_material(name, base, scope, settings, slug=""):
     if scope == "theme":
         edit(slug, {"material": None, "_clear": list(own)},
              texts={"material.toml": head + (f'base = "{base}"\n' if base else "") + "".join(f'{k} = "{v}"\n' for k, v in own.items())},
-             label=f"material.toml on {base or 'nothing'}")
+             label=f"material.toml on {base or 'nothing'}", refresh=refresh)
         return locate(slug)[0] / "material.toml"
     folder = materials.user_materials()
     merged = {k: v for k, v in ((materials.material(base) if base else {}) | own).items() if k in MATERIAL_KEYS}
     folder.mkdir(parents=True, exist_ok=True)
     materials.write_atomic(folder / f"{name}.toml", head + "".join(f'{k} = "{v}"\n' for k, v in merged.items()))
+    if slug:
+        edit(slug, {"material": name, "_clear": list(merged)}, refresh=refresh)
     return folder / f"{name}.toml"
 
-
-# ---- Building and showing
 
 def surface_only(folder, before, after):
     old, new = materials.parse(before), materials.parse(after)
     if not changes(old, new).keys() <= SURFACE:
         return False
-    # Crossing into or out of opaque glass also changes terminal settings.
     material = materials.read(folder / "material.toml")
     try:
         was, now = (float(materials.merge(values, material).get("glass", 0.85)) >= 1 for values in (old, new))
@@ -626,10 +599,6 @@ def staged_theme(slug):
 
 
 def publish(slug, folder, surface, refresh):
-    """The theme's files built after a change, and, when it is applied, the
-    desktop shown it: a surface change restaged and Hyprland's config
-    reloaded, any other through omarchy-theme-refresh, so every app takes
-    its palette."""
     if surface:
         names = ["colors.toml", *build(folder)]
         if not refresh:
@@ -676,16 +645,10 @@ def hypr(request):
         return ""
 
 
-# Whether the plugin in Hyprland reads the theme on `cinema live`, asked once
-# a process; and when an older one last had Hyprland's config reloaded, which
-# is held to once each RELOAD_EVERY seconds.
 engine = {"live": True, "reloaded": -RELOAD_EVERY}
 
 
 def tell_engine():
-    """The plugin reads the staged theme again: at once where it answers
-    `cinema live`; one loaded before it, until the next login, by a config
-    reload, waited for so the latest preview always lands."""
     if engine["live"]:
         engine["live"] = not hypr("/cinema live").startswith("unknown")
         if engine["live"]:
@@ -696,9 +659,6 @@ def tell_engine():
 
 
 def show(changes):
-    """Hyprland shows the staged theme's surface at once: the plugin reads it
-    again with no cross-fade, and the corners and frost are set as film.lua
-    sets them, the corners not while a Corners toggle holds them."""
     lua = []
     if "radius" in changes and not any((STATE / f"toggles/hypr/corners-{s}.lua").is_file() for s in ("rounded", "sharp")):
         lua.append(f"rounding = {changes['radius']}")

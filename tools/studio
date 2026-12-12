@@ -1,15 +1,7 @@
 #!/usr/bin/env python3
 """Local visual Theme Studio for Omarchy Live Themes.
 
-Serves a browser workbench whose one stage is the desktop, drawn in WebGL2
-as the engine draws it: the plugin's own glass (plugin/glass.glsl, its
-CinemaTheme block filled as main.cpp fills it), the theme's film or lens
-(lenses/), and its settings resolved by the engine's one rule
-(tools/materials.py). Every change goes through tools/themes.py, the door
-the shell panel's studio-ctl goes through too: checked there, kept as a
-version Undo and Versions put back, and shown on the desktop when the theme
-is applied. A control being dragged is shown on the applied desktop at once
-and written when let go.
+Theme settings and shader edits share history with the shell panel.
 
     tools/studio [--port 4173] [--no-open]
     tools/live-theme studio
@@ -59,8 +51,6 @@ def contract_version():
 
 
 def scenes(folder, world):
-    """The theme's own shaders, which the studio edits, and the lens it
-    draws when that is the engine's (lenses/<name>.frag, read only)."""
     out = {}
     if (folder / "backdrop.frag").is_file():
         out["backdrop.frag"] = (folder / "backdrop.frag").read_text()
@@ -72,9 +62,6 @@ def scenes(folder, world):
 
 
 def payload(slug):
-    """A theme as the workbench draws it: its own settings and what its
-    material gives under them, its shaders, wallpapers, contrasts, problems
-    and versions."""
     folder, stock = themes.locate(slug)
     raw = materials.read(folder / "colors.toml")
     own = materials.read(folder / "material.toml")
@@ -265,15 +252,11 @@ vec4 backdrop(vec2 px) {{
 """
 
 
-# What a theme's colors.toml makes, which a copy of it makes again.
 GENERATED = ("icons", "theme.json", "theme.css", "t3code.*", "gtk.css", "btop.theme", "shell*.toml", "folders.json", "obsidian.css",
              "vscode-theme.json", "qtengine.colors", "chromium.theme", "helix.toml", "claude.json", "FilmOsd.qml", "preview.png")
 
 
 def create_theme(slug, mode="dark", clone_from="", preset="ambient"):
-    """A theme of the user's own, in ~/.config/omarchy/themes/: a copy of
-    another theme's own files, or tools/live-theme's starter with the
-    backdrop preset picked."""
     slug = str(slug).strip().lower()
     if not themes.SLUG.fullmatch(slug):
         raise themes.Refused("A name is lowercase letters, digits and hyphens (e.g. my-theme)")
@@ -371,7 +354,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self._send_file(folder / "glyphs.png")
         except themes.Refused as e:
             return self._send_json({"error": str(e)}, HTTPStatus.NOT_FOUND)
-        # Static assets: the page, play/scene.js and the engine's shaders.
         for prefix, base in {"/studio/": STUDIO_DIR, "/plugin/": ROOT / "plugin", "/play/": ROOT / "play"}.items():
             if path.startswith(prefix):
                 target = (base / urllib.parse.unquote(path[len(prefix):])).resolve()
@@ -396,8 +378,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 colors = {str(k): str(v) for k, v in (body.get("colors") or {}).items() if v is not None}
                 return self._send_json(themes.look(slug, colors, materials.read(folder / "material.toml")))
             if path == "/api/materials/save":
-                saved = themes.save_material(body.get("name", ""), body.get("base") or "", body.get("scope", "user"), body.get("settings") or {}, body.get("slug", ""))
-                return self._send_json({"ok": True, "path": str(saved), "materials": themes.material_catalog()})
+                slug = body.get("slug", "")
+                saved = themes.save_material(body.get("name", ""), body.get("base") or "", body.get("scope", "user"), body.get("settings") or {}, slug)
+                return self._send_json({"ok": True, "path": str(saved), "materials": themes.material_catalog(),
+                                        "theme": payload(slug) if slug else None})
             if path == "/api/themes/create":
                 slug = create_theme(body.get("slug", ""), body.get("mode", "dark"), body.get("cloneFrom", ""), body.get("preset", "ambient"))
                 return self._send_json(payload(slug), HTTPStatus.CREATED)

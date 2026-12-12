@@ -18,9 +18,6 @@ const params = new URLSearchParams(location.search);
 
 // ---- The settings, as data
 
-// What each setting may be, from the one table both Studios' door checks
-// (tools/themes.py's FIELDS): a number's span, step and value with no
-// setting, a choice's words. The inspector's rows only name and lay them out.
 const { fields: FIELDS, materialKeys: MATERIAL_KEYS, preview: PREVIEW_KEYS } = await (await fetch("/api/fields")).json();
 const range = (key, label, extra = {}) => {
   const field = FIELDS[key];
@@ -164,17 +161,17 @@ const state = {
   lenses: [],
   userDir: "~/.config/omarchy/materials",
   slug: "",
-  active: false,       // whether the theme is the one on the desktop
-  raw: {},             // colors.toml's own keys, with the drafts held over them
-  held: {},            // controls moved and not yet let go: key -> value, null to take it out
-  inherited: {},       // what its material gives (tools/themes.py, resolve())
+  active: false,
+  raw: {},
+  held: {},
+  inherited: {},
   inheritedSources: {},
   material: "",
   themeMaterial: {},
   hasThemeMaterial: false,
   settings: {},        // inherited under raw: what everything draws
-  scenes: {},          // the theme's own shaders, as kept
-  shaderDraft: {},     // a shader being written: file -> source, until Use shader
+  scenes: {},
+  shaderDraft: {},
   lensSources: {},
   wallpapers: [],
   wallpaper: "",
@@ -928,10 +925,6 @@ function tick() {
   wake();
 }
 
-// ---- Edits: the one model both Studios share. A control being moved is a
-// draft, drawn here at once and shown on the desktop when the theme is the
-// one applied; let go, it goes through the door (tools/themes.py), which
-// keeps it as a version Undo and Versions put back.
 
 let lookTimer = 0;
 function lookSoon(delay = 90) {
@@ -953,8 +946,6 @@ async function lookAgain() {
   }
 }
 
-// Keep previews, releases and theme changes in order. Each pending
-// preview carries only the last position of each slider.
 let pending = Promise.resolve(), preview = null;
 function enqueue(action) {
   preview = null;
@@ -990,7 +981,6 @@ function draft(key, value) {
   wake();
 }
 
-// A change let go, through the door; the theme comes back as it now is.
 function commit(patch, scenes) {
   for (const [k, v] of Object.entries(patch)) if (k !== "_clear") draft(k, v);
   for (const k of patch._clear || []) if (!(k in patch)) draft(k, null);
@@ -1171,8 +1161,6 @@ function renderMaterials() {
   drawSwatches();
 }
 
-// A material picked lands whole: the theme's own settings of the keys it
-// holds go, as the panel picks one.
 function pickMaterial(name) {
   const clear = Object.keys(materialSettings(name)).filter(k => k in state.raw);
   if (name === "@theme" || (name === "" && state.hasThemeMaterial)) return commit({ material: null });
@@ -1580,7 +1568,6 @@ function renderPaletteBadges() {
   });
 }
 
-// ---- Shader tab: a shader is kept when it compiles and Use shader is pressed
 
 function syncShaderTab() {
   const lens = isLens(state.scene);
@@ -1616,7 +1603,6 @@ async function useShader() {
   syncUseShader();
 }
 
-// ---- Checks: the contrasts and the theme's problems, in one place
 
 const METRICS = [["fgOnGlass", "Text on glass", ":1"], ["mutedOnGlass", "Muted text on glass", ":1"], ["onAccent", "Text on the accent", ":1"], ["focusOnGlass", "Focus ring on glass", ":1"], ["minGlassGap", "Closest glass layers", "/255"]];
 function issues() {
@@ -1647,7 +1633,6 @@ function openChecks() {
   $("healthDialog").showModal();
 }
 
-// ---- Themes: the catalog both Studios list, by family
 
 async function refreshThemeList(selectSlug) {
   const data = await api("/api/themes");
@@ -1687,7 +1672,6 @@ async function refreshMaterials() {
   state.userDir = data.userDir;
 }
 
-// The theme as the door last answered, with the controls still held over it.
 async function take(data) {
   const moved = state.slug === data.slug && state.active !== data.active;
   const materialsChanged = data.material !== state.material || data.hasThemeMaterial !== state.hasThemeMaterial;
@@ -1737,7 +1721,6 @@ async function loadTheme(slug) {
   history.replaceState(null, "", `?${new URLSearchParams({ ...Object.fromEntries(params), theme: slug })}`);
 }
 
-// ---- History: Undo, Versions, and putting the theme on the desktop
 
 const stamp = at => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 function syncHistory() {
@@ -1790,26 +1773,26 @@ function openMaterialDialog() {
   $("materialName").focus();
 }
 
-// The tuned settings kept as a material, and the theme put on it: the
-// library's named in colors.toml, the theme's own as its material.toml.
 async function saveMaterial(e) {
   e.preventDefault();
   $("materialError").textContent = "";
   const name = $("materialName").value.trim().toLowerCase();
   const base = $("materialBase").value;
   const scope = document.querySelector('input[name="materialScope"]:checked').value;
-  const tuned = tunedKeys();
-  try {
-    const res = await api("/api/materials/save", { name, base, scope, slug: state.slug, settings: Object.fromEntries(tuned.map(k => [k, state.raw[k]])) });
-    state.materials = res.materials;
-    $("materialDialog").close();
-    if (scope === "user") await commit({ material: name, _clear: tuned });
-    else await take(await api(`/api/theme/${encodeURIComponent(state.slug)}`));
-    renderMaterials();
-    toast(scope === "user" ? `Saved ${name} to your library, and ${title(state.slug)} is on it` : `Saved ${title(state.slug)}'s own material.toml`);
-  } catch (err) {
-    $("materialError").textContent = err.message;
-  }
+  const slug = state.slug;
+  const settings = Object.fromEntries(tunedKeys().map(k => [k, state.raw[k]]));
+  await enqueue(async () => {
+    try {
+      const res = await api("/api/materials/save", { name, base, scope, slug, settings });
+      state.materials = res.materials;
+      if (state.slug === slug) await take(res.theme);
+      renderMaterials();
+      $("materialDialog").close();
+      toast(scope === "user" ? `Saved ${name} to your library` : `Saved ${title(slug)}'s material`);
+    } catch (err) {
+      $("materialError").textContent = err.message;
+    }
+  });
 }
 
 // ---- Wiring
@@ -1996,7 +1979,6 @@ addEventListener("keydown", e => {
 addEventListener("keyup", e => { if (e.key === "v") speaking = false; });
 new ResizeObserver(() => arrange()).observe(canvas);
 
-// ---- Boot, and the page's own address: ?theme=&tab=&wallpaper=&gray=1&empty=1&menu=1&dialog=material|new|versions
 
 renderAxes();
 buildCompass();

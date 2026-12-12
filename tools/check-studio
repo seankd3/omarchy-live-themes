@@ -137,8 +137,6 @@ def doors(studio, home):
     status, src = s.request("GET", "/api/lens/woodblock-sea")
     check(status == 200 and src.decode() == (ROOT / "lenses/woodblock-sea.frag").read_text(), "/api/lens/woodblock-sea serves its source")
 
-    # The catalog both Studios list: every theme once, in its family, and
-    # each theme's settings the rule's.
     _, listing = s.json("GET", "/api/themes")
     listed = [t["slug"] for t in listing.get("themes", [])]
     checkout = {p.name for p in (ROOT / "themes").iterdir() if (p / "colors.toml").is_file()}
@@ -186,8 +184,6 @@ def writes(studio, home):
     check(seen.get("resolved") == materials.settings(theme)[0], "a theme naming it resolves in the studio as tools/materials.py resolves it")
     shutil.rmtree(theme)
 
-    # A theme of the user's own, made for the check in its HOME: its own
-    # material, an upload, and every change through the door.
     slug = "check-studio"
     target = home / "home/.config/omarchy/themes" / slug
     target.mkdir(parents=True)
@@ -215,8 +211,6 @@ def writes(studio, home):
     check(s.json("POST", f"/api/theme/{slug}/upload-wallpaper", {"filename": "a.png", "data": big})[0] == 400, "an upload over 12 MB is refused")
     check(sorted(p.name for p in (target / "backgrounds").iterdir()) == ["evil-name-2.png", "evil-name.png"], "nothing else reached backgrounds/")
 
-    # The workbench writes through the panel's door: what the panel refuses
-    # it refuses, each change is a version, and Undo walks them back.
     held = (target / "colors.toml").read_text()
     for patch, why in (({"glass": "0.1"}, "glass under the panel's floor"), ({"tooth": '0.3"\nlens = "still'}, "a value that breaks its line"),
                        ({"accent": "red"}, "an ink that is no colour"), ({"rest_fps": "30"}, "a key no Studio sets"), ({"alert": "pink"}, "a word that is no choice")):
@@ -247,7 +241,6 @@ def writes(studio, home):
     check(s.json("POST", f"/api/theme/{slug}/show", {"patch": {"glass": "0.4"}})[0] == 200 and (target / "colors.toml").read_text() == before,
           "a drag shown on a theme not on the desktop writes nothing")
 
-    # Every theme is shown in one family, and README names each.
     data = tomllib.loads((ROOT / "themes/families.toml").read_text())
     placed = [t for fam in data.values() for t in fam["themes"]]
     checkout = sorted(p.name for p in (ROOT / "themes").iterdir() if (p / "colors.toml").is_file())
@@ -373,8 +366,6 @@ def changed(a, b, levels=3):
 
 
 def edited(browser, act, *, animate=False):
-    """Compare an edit against the same instant in the moving world.
-    Let time run for interactions that animate the windows themselves."""
     if not animate:
         browser.eval("(() => { const t = performance.now(); performance.now = () => t; })()")
     try:
@@ -405,7 +396,7 @@ def shots(studio, out, home):
     profile = tempfile.mkdtemp(prefix="check-studio-chromium-")
     browser = Chromium(binary, profile)
     try:
-        browser.open(f"{studio.url}/?theme=kanagawa&gray=1&empty=1")
+        browser.open(f"{studio.url}/?theme=optical-prism&gray=1&empty=1")
         check(browser.eval("""(() => {
             const desk = document.querySelector("#desk"), bar = document.querySelector(".hud");
             const ready = desk.classList.contains("gray") && document.querySelector("#emptyBtn.active");
@@ -416,8 +407,25 @@ def shots(studio, out, home):
         })()"""), "the toolbar switches views and leaves the entire preview visible")
         frame = sample(browser)
         check(not frame["error"] and frame["sd"] > 4, f"the workbench starts and draws a theme (spread {frame['sd']:.1f}, {frame['error'] or 'no shader errors'})")
-        browser.eval(slide("Transparency", "60"))
-        check(browser.eval("document.querySelector('.axis-value').textContent") == "60%", "transparency increases to the right, as in the panel")
+        browser.eval(slide("Transparency", "29"))
+        check(browser.eval("document.querySelector('.axis-value').textContent") == "29%", "transparency increases to the right, as in the panel")
+        # A release and a material save can happen before either request returns.
+        browser.eval("""(() => {
+            document.querySelector('.axis input[type=range]').dispatchEvent(new Event('change'));
+            document.querySelector('#newMaterialBtn').click();
+            document.querySelector('#materialName').value = 'prism';
+            document.querySelector('[name=materialScope][value=theme]').checked = true;
+            document.querySelector('#materialForm').requestSubmit();
+        })()""")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not browser.eval("document.querySelectorAll('#versionsList li').length >= 3"):
+            time.sleep(0.1)
+        _, saved = studio.json("GET", "/api/theme/optical-prism")
+        check(saved["themeMaterial"].get("glass") == "0.71" and "glass" not in saved["raw"],
+              "the material receives the last slider release with no override left behind")
+        _, previous = studio.json("POST", "/api/theme/optical-prism/undo", {})
+        check(not previous["hasThemeMaterial"] and previous["raw"].get("glass") == "0.71",
+              "one Undo removes the material and leaves the preceding slider edit")
         if not out:
             return
         out.mkdir(parents=True, exist_ok=True)
@@ -498,7 +506,6 @@ def shots(studio, out, home):
         browser.shot(out / "05-menu-overlay.png")
         print(f"     saved {out / '05-menu-overlay.png'}")
 
-        # Save a new material from its own theme, after visiting the menu.
         browser.open(f"{studio.url}/?theme=matte-black&dialog=material")
         browser.eval("""(() => {
           document.getElementById('materialName').value = 'warm-glaze';
@@ -530,9 +537,7 @@ def main():
     (home / "home").mkdir()
     (home / "stock/plain-night").mkdir(parents=True)
     (home / "stock/plain-night/colors.toml").write_text('background = "#101418"\nforeground = "#dde3ea"\naccent = "#5fb3ff"\n')
-    # The themes the shots change, the user's own copies, so the checkout
-    # is never written.
-    for slug in ("wii", "matte-black", "kanagawa") if args.shots or args.smoke else ():
+    for slug in ("wii", "matte-black", "kanagawa", "optical-prism") if args.shots or args.smoke else ():
         shutil.copytree(ROOT / "themes" / slug, home / "home/.config/omarchy/themes" / slug, ignore=shutil.ignore_patterns("icons"))
     os.environ.update({k: env[k] for k in ("HOME", "XDG_CONFIG_HOME", "OMARCHY_PACKAGED_THEMES_PATH")})
     studio = Studio(env)

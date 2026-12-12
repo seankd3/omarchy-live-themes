@@ -368,9 +368,6 @@ def door(strings, used):
             code, _, _ = run(env, "save-material", "--no-refresh", "--json", json.dumps({"name": name}))
             check(code == 1, f"save-material refuses the name {name!r}")
 
-        # Every change above was a version, kept on disk: undo, a new
-        # process each time as each panel is, steps back through them to
-        # colors.toml as the Studio found it, byte for byte.
         log = home / ".local/state/omarchy-cinema/versions/gruvbox.jsonl"
         kept = [json.loads(line) for line in log.read_text().splitlines()]
         check(kept[0]["label"] == "As found" and kept[0]["files"]["colors.toml"] == original and s["undo"] == len(kept) - 2,

@@ -36,7 +36,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import themes  # noqa: E402
 
 WEB = ("127.0.0.1", 4173)
-# The surface the panel sculpts, a slider each, in order.
 CONTROLS = ("glass", "frost", "refract", "specular", "rim", "tooth", "radius")
 # The palette the panel edits, in the order it shows them: the theme's own
 # inks, then the colours every app's syntax and terminal take. Every theme
@@ -106,14 +105,11 @@ def state(slug=None):
 
 
 def save_material(slug, body, refresh):
-    """The theme's surface as it looks now, kept as a material of the
-    user's own, and the theme put on it."""
     if not isinstance(body, dict):
         fail("a material is {name, base}")
     current = state(slug)
     settings = {k: v for k, v in current["resolved"].items() if k in themes.MATERIAL_KEYS}
-    saved = themes.save_material(body.get("name", ""), body.get("base") or current["material"], "user", settings)
-    themes.edit(slug, {"material": saved.stem, "_clear": list(themes.materials.material(saved.stem))}, refresh=refresh)
+    themes.save_material(body.get("name", ""), body.get("base") or current["material"], "user", settings, slug, refresh)
 
 
 def live():
@@ -168,11 +164,6 @@ def parsed(text):
 
 
 def command(argv):
-    """The answer to the command line. A preview, the panel's argv exactly,
-    is answered before argparse loads."""
-    if argv[:2] == ["preview", "--json"] and len(argv) == 3:
-        themes.preview(themes.active_slug(), parsed(argv[2]))
-        return {"ok": True}
     import argparse
     ap = argparse.ArgumentParser(prog="studio-ctl", description="The Theme Studio panel's door to a theme.")
     sub = ap.add_subparsers(dest="command", required=True)

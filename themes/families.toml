@@ -1,8 +1,3 @@
-# The families the Theme Studio's pickers and README.md show the themes in,
-# in this order. A theme in none is Omarchy's own ("Omarchy") or the user's
-# ("Yours"). tools/check-studio holds every theme here to one family, and
-# README.md to naming each one.
-
 [worlds]
 title = "Showcase worlds"
 themes = ["jarvis", "tron-legacy", "oblivion", "evangelion", "the-matrix", "roadster", "wii", "nancy-grace-roman"]
